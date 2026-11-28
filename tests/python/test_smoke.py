@@ -214,7 +214,7 @@ def test_module_smoke_still_checks_noneditable_install_outside_checkout():
         assert 'uv run --locked --no-dev --no-editable --project "$GITHUB_WORKSPACE" python -m btk --help' in step['run']
 
 
-def test_browser_jobs_use_test_dependencies_without_dev_pip():
+def test_browser_jobs_use_browser_test_dependencies():
     import tomllib
 
     project = tomllib.loads((ROOT / 'pyproject.toml').read_text())

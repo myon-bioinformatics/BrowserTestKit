@@ -9,13 +9,12 @@ description = "browser-test-kit's stdlib-only scripts, installed as top-level mo
 requires-python = ">=3.11"
 
 # Test-only. The default dev group is the browserless lane; browser adds Playwright.
-# browser-test retains collection dependencies but omits development-only pip.
+# browser-test retains collection dependencies but omits the pages group.
 # Floors stay open-ended (>=). Resolved versions are pinned in uv.lock.
 [dependency-groups]
 dev = [
     "pytest>=9.0.3",
     "PyYAML>=6.0.3",
-    "pip>=26.2",
     { include-group = "pages" },
 ]
 # The review pages (platform matrix, app digest) are built with PySaiyanWeBoo's pysaiyanweboo; the pin is a commit.
