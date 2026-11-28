@@ -20,13 +20,12 @@ def test_metadata_has_one_runtime_floor():
     for name in ('dev', 'browser', 'browser-test'):
         assert project['tool']['uv']['dependency-groups'][name]['requires-python'] == '>=3.11'
     assert 'pillow' not in str(project['dependency-groups']['dev'])
-    assert 'pip>=26.2' in project['dependency-groups']['dev']
     assert 'pytest>=9.0.3' in project['dependency-groups']['dev']
     # pyproject.toml's groups (resolved in uv.lock) are the only dependency list; no requirements-*.txt copies.
     assert not list(ROOT.glob('requirements*.txt'))
 
 
-def test_lock_has_no_legacy_pillow_or_pip():
+def test_lock_has_no_pillow():
     lock = tomllib.loads((ROOT / 'uv.lock').read_text())
     assert lock["requires-python"] == ">=3.11"
     assert lock.get("supported-markers", []) == []
@@ -34,8 +33,6 @@ def test_lock_has_no_legacy_pillow_or_pip():
     assert 'pillow' not in names
     for package in lock['package']:
         version = tuple(map(int, package['version'].split('.')))
-        if package['name'] == 'pip':
-            assert version >= (26, 2)
         if package['name'] == 'pytest':
             assert version >= (9, 0, 3)
 
@@ -73,8 +70,8 @@ def test_built_wheel_image_diff_outside_checkout(tmp_path, layout):
         pytest.skip('Run uv build first to exercise the installed CLI')
     for index, wheel in enumerate(wheels):
         target = tmp_path / f'installed-{index}'
-        subprocess.run([sys.executable, '-m', 'pip', 'install', '--no-deps', '--no-index',
-                        '--ignore-installed', '--' + layout, str(target), str(wheel)],
+        subprocess.run(['uv', 'pip', 'install', '--python', sys.executable, '--no-deps', '--no-index',
+                        '--' + layout, str(target), str(wheel)],
                        check=True, capture_output=True, timeout=60)
         module_path = target if layout == 'target' else sysconfig.get_path(
             'purelib', vars={'base': str(target), 'platbase': str(target)})
@@ -161,7 +158,7 @@ def test_installed_legacy_modules_outside_checkout(tmp_path):
     if not wheels:
         pytest.skip('Build the wheel first to exercise installed compatibility')
     target = tmp_path / 'installed'
-    subprocess.run([sys.executable, '-m', 'pip', 'install', '--no-deps', '--no-index',
+    subprocess.run(['uv', 'pip', 'install', '--python', sys.executable, '--no-deps', '--no-index',
                     '--target', str(target), str(wheels[-1])], check=True,
                    capture_output=True, timeout=60)
     env = cli_args.build_env({'PYTHONPATH': str(target)})
