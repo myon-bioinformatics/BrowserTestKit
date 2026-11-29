@@ -302,6 +302,11 @@ class RuntimeTests(TemporaryTests):
         self.assertTrue(all(call.kwargs["timeout"] == 15 for call in command.call_args_list))
         return result
 
+    def test_node_digest_covers_the_entire_executable(self):
+        data = bytes(range(256)) * 8192 + b"end"
+        self.node.write_bytes(data)
+        self.assertEqual(self.probe()["node_sha256"], nano.sha256(data))
+
     def test_explicit_node_and_abi_are_recorded(self):
         value = self.probe()
         self.assertEqual(value["node_version"], "v26.0.0")
