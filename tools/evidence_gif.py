@@ -717,6 +717,7 @@ def fetch_command(args: argparse.Namespace, argv: list[str]) -> list[str] | None
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0], formatter_class=argparse.RawDescriptionHelpFormatter,
                                      epilog=__doc__.split("\n\n", 1)[1])
+    parser.suggest_on_error = True  # 🤔 argparse 3.14+: "maybe you meant" for --browser; older Pythons ignore it
     parser.add_argument("out", type=Path, help="GIF to write; the receipt goes next to it as .json")
     parser.add_argument("--shot", action="append", default=[], metavar="LABEL|URL|WxH", help="one shot (repeatable)")
     parser.add_argument("--plan", type=Path, help="JSON list of shots (with steps); a receipt is one. 🧾 Without --shot/--plan: <out>.json's plan")

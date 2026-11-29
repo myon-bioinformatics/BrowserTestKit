@@ -764,6 +764,11 @@ def test_cli_usage_errors_exit_2(capsys):
     with pytest.raises(SystemExit) as exit_info:
         eg.main(["out.gif"])
     assert exit_info.value.code == 2 and "no shots" in capsys.readouterr().err
+    with pytest.raises(SystemExit) as exit_info:
+        eg.main(["out.gif", "--browser", "chromum"])
+    err = capsys.readouterr().err
+    assert exit_info.value.code == 2 and "chromium" in err
+    assert ("maybe you meant 'chromium'" in err) == (sys.version_info >= (3, 14))       # 🤔 argparse's own suggestion
 
 
 def test_guide_builds_the_pages_workflow_guide_and_the_plan_defaults_to_a_tour_or_the_last_receipt(tmp_path, monkeypatch):
