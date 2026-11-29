@@ -8,6 +8,10 @@ version = "0.1.0"
 description = "browser-test-kit's stdlib-only scripts, installed as top-level modules for `python -m <script>`"
 requires-python = ">=3.11"
 
+# 🎞️ `uvx --from "browser-test-kit-tools @ git+…" --with playwright --with "pysaiyanweboo @ git+…" evidence-gif out.gif --guide`
+[project.scripts]
+evidence-gif = "evidence_gif:main"
+
 # Test-only. The default dev group is the browserless lane; browser adds Playwright.
 # browser-test retains collection dependencies but omits the pages group.
 # Floors stay open-ended (>=). Resolved versions are pinned in uv.lock.

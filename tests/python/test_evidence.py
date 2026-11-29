@@ -766,6 +766,48 @@ def test_cli_usage_errors_exit_2(capsys):
     assert exit_info.value.code == 2 and "no shots" in capsys.readouterr().err
 
 
+def test_guide_builds_the_pages_workflow_guide_and_the_plan_defaults_to_a_tour_or_the_last_receipt(tmp_path, monkeypatch):
+    """📘 --guide: PySaiyanWeBoo's guide_inputs + guide_site in a temporary folder (the repository from git); 🧾 / 🧭 the default plan."""
+    html = ('<label class="ui-tab" for="ui-tabs-guide-0">🎞 GIF</label><label class="ui-tab" for="ui-tabs-guide-1"><b>🧩</b> 機能</label>'
+            '<label class="ui-tab" for="ui-tabs-inner-0">x</label>')
+    tour = eg.guide_tour(html, "/g/index.html")
+    assert [s["label"] for s in tour] == ["🖥️ 🎞 GIF", "🖥️ 🧩 機能", "📱 🎞 GIF"] and tour[1]["steps"][0] == {"click": "label[for='ui-tabs-guide-1']"}
+    assert [s["viewport"] for s in eg.guide_tour("<h1>no tabs</h1>")] == ["1280x800", "392x848"]
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    assert eg.git_repository(tmp_path) is None
+    subprocess.run(["git", "-C", str(tmp_path), "remote", "add", "origin", "git@github.com:o/r.git"], check=True)
+    assert eg.git_repository(tmp_path) == "o/r"
+    built = {}
+
+    def guide_site(**words):
+        built.update(words)
+        (Path(words["site"]) / "g").mkdir()
+        (Path(words["site"]) / "g/index.html").write_text(html, encoding="utf-8")
+    pswb = pytest.importorskip("pysaiyanweboo")
+    monkeypatch.setattr(pswb, "guide_inputs", lambda root: {"page": "docs/g.json", "dir": "g"}, raising=False)
+    monkeypatch.setattr(pswb, "guide_site", guide_site, raising=False)
+    monkeypatch.chdir(tmp_path)
+    with eg.guide() as (site, url):
+        assert url == "/g/index.html" and (site / "g/index.html").is_file()
+    assert built["repository"] == "o/r" and built["page"] == "docs/g.json" and not site.exists()     # the temporary site is gone
+    seen = []
+
+    def record(out, shots, **options):
+        seen.append(([s["label"] for s in shots], options["serve_dir"]))
+        raise RuntimeError("recorded")
+    monkeypatch.setattr(eg, "record", record)
+    with pytest.raises(SystemExit):
+        eg.main(["a.gif", "--guide"])
+    assert seen[-1][0] == ["🖥️ 🎞 GIF", "🖥️ 🧩 機能", "📱 🎞 GIF"] and seen[-1][1].name.startswith("btk-guide-")
+    (tmp_path / "a.json").write_text(json.dumps({"plan": [{"label": "🧾", "url": "/g/index.html"}]}), encoding="utf-8")
+    with pytest.raises(SystemExit):
+        eg.main(["a.gif", "--guide"])                                                  # the last receipt is the recipe
+    assert seen[-1][0] == ["🧾"]
+    with pytest.raises(SystemExit) as exit_info:
+        eg.main(["a.gif", "--guide", "--serve", "."])
+    assert exit_info.value.code == 2 and len(seen) == 2
+
+
 def gif_blocks(data: bytes) -> dict:
     """The GIF's structure, read here with the standard library (independent of the encoder): screen, loop, comment, frames."""
     assert data[:6] == b"GIF89a" and data[-1:] == b";"

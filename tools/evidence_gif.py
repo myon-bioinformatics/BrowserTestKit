@@ -6,6 +6,12 @@
     uv run --group pages python tools/evidence_gif.py docs/evidence/browser.gif --serve . --plan shots.json --force
     uv run --group pages python tools/evidence_gif.py runs/browser.gif --serve . --plan shots.json --git-commit --timestamp   # runs/browser-288cbed-20261113T021500Z.gif
 
+📘 In any repository with a guide, one line, nothing checked out or built by hand (the Pages workflow's guide, a tour of its tabs
+or the last receipt's plan, Chromium fetched on a first run):
+
+    uvx --from "browser-test-kit-tools @ git+https://github.com/myon-bioinformatics/BrowserTestKit@main" --with playwright \\
+        --with "pysaiyanweboo @ git+https://github.com/myon-bioinformatics/PySaiyanWeBoo@main" evidence-gif docs/evidence/browser.gif --guide --force
+
 A shot is ``label|url|WIDTHxHEIGHT`` or, in ``--plan`` JSON, ``{"label", "url", "viewport", "steps", "hold", "allow"}``. A step is
 ``{"click": sel}``, ``{"fill": [sel, text]}``, ``{"select": [sel, value]}``, ``{"press": key}``, ``{"scroll": y}``, ``{"wait": ms}``,
 ``{"eval": js}`` (each adds a frame showing what it did), and three that shape the GIF itself:
@@ -39,6 +45,12 @@ delta frames and LZW — the GIF crosses the socket once, pixels never come back
 ``--max-frames`` (⏺ frames are cut first), ``--hold`` / ``--last-hold`` (ms per frame / on the last frame). GIF delays are
 centiseconds, at least 2 (browsers stretch 0–1 cs to 10 cs), rounded on the real timeline so the total stays true.
 
+📘 ``--guide [PAGE]`` builds the guide the repository's Pages workflow publishes (PySaiyanWeBoo's ``guide_inputs`` +
+``guide_site``: the same page, assets, features and folder; the repository from ``git remote``) in a temporary folder and serves
+it. 🧾 Without ``--shot`` / ``--plan`` the plan is the one in ``<out>.json`` (the last receipt), else, with ``--guide``, every tab
+of the guide at 1280x800 and the first at 392x848. ⬇️ ``--executable auto`` runs ``playwright install <browser>`` when no
+browser is on disk.
+
 Next to the GIF a receipt ``<name>.json`` records every shot's status, page errors and ``generator`` (the page's
 ``<meta name="generator">``), the encoder's report, what crossed the socket (``transfer``), the browser, and the plan itself
 under ``plan`` — ``--plan <name>.json`` re-records the same GIF (the receipt is the recipe).
@@ -61,7 +73,9 @@ import json
 import mimetypes
 from pathlib import Path
 import re
+import subprocess
 import sys
+import tempfile
 import threading
 import time
 
@@ -109,7 +123,7 @@ def parse_shot(text: str) -> dict:
 def check_plan(shots: list, *, hold: int = 1200) -> list[dict]:
     """Shots with their viewport parsed; raises ValueError on anything this tool would not run."""
     if not shots:
-        raise ValueError("no shots (use --shot or --plan)")
+        raise ValueError("no shots (use --shot, --plan or --guide)")
     checked = []
     for shot in shots:
         if not isinstance(shot, dict) or not isinstance(shot.get("url"), str) or not shot["url"]:
@@ -216,6 +230,40 @@ def serve(directory: Path | None):
     finally:
         server.shutdown()
         server.server_close()
+
+
+def git_repository(root: Path | str = ".") -> str | None:
+    """``owner/name`` of ``root``'s ``origin`` remote (https, ssh or a proxy URL), or None."""
+    try:
+        url = subprocess.run(["git", "-C", str(root), "remote", "get-url", "origin"], capture_output=True, text=True, check=True).stdout.strip()
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    found = re.search(r"([^/:]+)/([^/:]+?)(?:\.git)?/?$", url)
+    return f"{found[1]}/{found[2]}" if found else None
+
+
+@contextlib.contextmanager
+def guide(page: str = "", root: Path | str = "."):
+    """📘 ``(site, url)``: the guide the Pages workflow publishes, built by PySaiyanWeBoo in a temporary folder that goes afterwards."""
+    try:
+        import pysaiyanweboo as pswb
+        words = pswb.guide_inputs(root)
+    except (ImportError, AttributeError) as exc:
+        raise RuntimeError(WEB_UI_HINT + " (one with guide_inputs)") from exc
+    words["page"] = page or words.get("page") or "docs/guide.page.json"
+    with tempfile.TemporaryDirectory(prefix="btk-guide-") as site:
+        pswb.guide_site(site=site, root=root, repository=git_repository(root), **words)
+        yield Path(site), "/" + (f"{words['dir'].strip('/')}/" if words.get("dir") else "") + "index.html"
+
+
+def guide_tour(html: str, url: str = "/index.html") -> list[dict]:
+    """🧭 The default plan for a guide: every tab of its first tab row at 1280x800, then the first tab at 392x848."""
+    tabs = list(dict.fromkeys(re.findall(r'<label class="ui-tab" for="(ui-tabs-[\w-]+)">(.*?)</label>', html, re.S)))
+    row = tabs[0][0].rpartition("-")[0] if tabs else None
+    tabs = [(at, re.sub(r"<[^>]+>", "", name).strip() or at) for at, name in tabs if at.rpartition("-")[0] == row]
+    shots = [{"label": f"🖥️ {name}", "url": url, "viewport": "1280x800", "steps": [{"click": f"label[for='{at}']"}, {"scroll": 360}]}
+             for at, name in tabs] or [{"label": "🖥️ 📘", "url": url, "viewport": "1280x800"}]
+    return shots + [{"label": f"📱 {tabs[0][1] if tabs else '📘'}", "url": url, "viewport": "392x848"}]
 
 
 def is_local(url: str) -> bool:
@@ -513,6 +561,11 @@ def record(out: Path, shots: list[dict], *, serve_dir: Path | None = None, width
         engine = getattr(pw, browser_name)
         if executable == "auto":
             found = _sibling("btk").find_browser(browser_name, engine.executable_path)
+            if found["source"] == "missing":                               # ⬇️ a first run: Playwright's own build, once
+                print(f"⬇️ playwright install {browser_name}", file=sys.stderr)
+                if subprocess.run([sys.executable, "-m", "playwright", "install", browser_name]).returncode:
+                    raise RuntimeError(f"playwright install {browser_name} failed; give --executable PATH")
+                found = {"source": "installed", "path": None}
         elif executable == "bundled":
             found = {"source": "playwright", "path": None}
         else:
@@ -625,8 +678,10 @@ def main(argv: list[str] | None = None) -> int:
                                      epilog=__doc__.split("\n\n", 1)[1])
     parser.add_argument("out", type=Path, help="GIF to write; the receipt goes next to it as .json")
     parser.add_argument("--shot", action="append", default=[], metavar="LABEL|URL|WxH", help="one shot (repeatable)")
-    parser.add_argument("--plan", type=Path, help="JSON list of shots (with steps)")
+    parser.add_argument("--plan", type=Path, help="JSON list of shots (with steps); a receipt is one. 🧾 Without --shot/--plan: <out>.json's plan")
     parser.add_argument("--serve", type=Path, metavar="DIR", help="serve DIR on 127.0.0.1 for URLs starting with /")
+    parser.add_argument("--guide", nargs="?", const="", metavar="PAGE",
+                        help="📘 build and serve the guide the Pages workflow publishes (PAGE: its spec when not the workflow's); no plan: a tour of its tabs")
     parser.add_argument("--map", action="append", default=[], metavar="PREFIX=DIR",
                         help="answer URLs under PREFIX from DIR (a pinned CDN asset served locally; repeatable)")
     parser.add_argument("--width", type=int, default=720, help="canvas width (default 720)")
@@ -651,12 +706,29 @@ def main(argv: list[str] | None = None) -> int:
                              "bundled: Playwright's only; PATH: that browser")
     parser.add_argument("--last-hold", type=int, default=2000, help="ms the last frame stays before the loop restarts (default 2000)")
     args = parser.parse_args(argv)
+    with contextlib.ExitStack() as stack:
+        return _run(parser, args, stack)
+
+
+def _run(parser: argparse.ArgumentParser, args: argparse.Namespace, stack: contextlib.ExitStack) -> int:
     try:
         raw = [parse_shot(s) for s in args.shot]
         if args.plan:
             loaded = json.loads(args.plan.read_text(encoding="utf-8"))
             raw += loaded["plan"] if isinstance(loaded, dict) else loaded     # a receipt is also a plan
-        shots = check_plan(raw, hold=args.hold)
+        tour = None
+        if args.guide is not None:
+            if args.serve is not None:
+                raise ValueError("--guide serves the guide it builds: drop --serve")
+            args.serve, url = stack.enter_context(guide(args.guide))
+            tour = guide_tour((args.serve / url.lstrip("/")).read_text(encoding="utf-8"), url)
+        last = args.out.with_suffix(".json")
+        if not raw and last.is_file():                                    # 🧾 the last receipt is the recipe
+            loaded = json.loads(last.read_text(encoding="utf-8"))
+            raw = (loaded.get("plan") if isinstance(loaded, dict) else loaded) or []
+            print(f"🧾 {last} × {len(raw)}")
+        shots = check_plan(raw or tour or [], hold=args.hold)
+        raw = raw or tour
         maps = [parse_map(m) for m in args.map]
         max_bytes = parse_bytes(args.max_bytes)
         if args.serve is not None and not args.serve.is_dir():
@@ -665,7 +737,7 @@ def main(argv: list[str] | None = None) -> int:
             raise ValueError("--colors 2-255, --max-frames at least one per shot, --width/--height multiples of 8")
         out, still_paths = output_names(args.out, shots, stills=args.stills, stills_prefix=args.stills_prefix, stills_suffix=args.stills_suffix,
                                         run_details=tuple(dict.fromkeys(args.run_details)), force=args.force)
-    except (ValueError, OSError, argparse.ArgumentTypeError) as exc:
+    except (ValueError, OSError, RuntimeError, argparse.ArgumentTypeError) as exc:
         parser.exit(2, f"⛔ {exc}\n")
     try:
         receipt = record(out, shots, serve_dir=args.serve, width=args.width, height=args.height, sha=args.sha, plan=raw, maps=maps,
