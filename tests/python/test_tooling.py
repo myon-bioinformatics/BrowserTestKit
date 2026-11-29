@@ -599,15 +599,23 @@ def test_find_browser_same_revision_in_other_cache_needs_explicit_path(tmp_path)
 # ═══ · python m ══════════════════════════════════════════════════════════════════════════════════════════
 
 SCRIPTS = Path(__file__).resolve().parents[2] / "tools"
+LIBRARY_MODULES = {"browser_parity"}
 
 
-@pytest.mark.parametrize("module", sorted(path.stem for path in SCRIPTS.glob("*.py")))
+@pytest.mark.parametrize("module", sorted({path.stem for path in SCRIPTS.glob("*.py")} - LIBRARY_MODULES))
 def test_every_script_runs_as_a_module(module: str, tmp_path: Path) -> None:
-    """pyproject.toml installs each tools/*.py as a top-level module; each must support `python -m NAME --help`."""
+    """Each installed command supports `python -m NAME --help`."""
     env = cli_args.build_env({"PYTHONPATH": str(SCRIPTS), "PYTHONDONTWRITEBYTECODE": "1"})
     done = cli_args.run_cli(module, "--help", python_options=("-S", "-m"), cwd=tmp_path, env=env, timeout=60)
     assert done.returncode == 0, done.stderr
     assert "usage" in done.stdout.lower()
+
+
+@pytest.mark.parametrize("module", sorted(LIBRARY_MODULES))
+def test_library_modules_import_without_site_packages(module: str, tmp_path: Path) -> None:
+    env = cli_args.build_env({"PYTHONPATH": str(SCRIPTS), "PYTHONDONTWRITEBYTECODE": "1"})
+    done = cli_args.run_cli(f"import {module}", python_options=("-S", "-c"), cwd=tmp_path, env=env, timeout=60)
+    assert done.returncode == 0, done.stderr
 
 
 def test_pw_test_bridge_preserves_engines_and_project_relative_paths(tmp_path):
