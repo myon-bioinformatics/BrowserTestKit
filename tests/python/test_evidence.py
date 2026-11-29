@@ -808,6 +808,20 @@ def test_guide_builds_the_pages_workflow_guide_and_the_plan_defaults_to_a_tour_o
     assert exit_info.value.code == 2 and len(seen) == 2
 
 
+def test_a_shell_run_fetches_what_a_gif_lacks_once(monkeypatch):
+    """⬇️ Without Playwright or PySaiyanWeBoo a shell run starts again under uv run --with both; stills need no PySaiyanWeBoo."""
+    monkeypatch.setattr(eg.shutil, "which", lambda name: "/usr/bin/uv")
+    monkeypatch.setitem(sys.modules, "pysaiyanweboo", None)
+    gif, stills = eg.argparse.Namespace(stills=None), eg.argparse.Namespace(stills=Path("s"))
+    command = eg.fetch_command(gif, ["a.gif", "--guide"])
+    assert command[:3] == ["uv", "run", "--no-project"] and command[-2:] == ["a.gif", "--guide"]
+    assert eg.NEEDS["pysaiyanweboo"] in command and "btk-fetched" in command and Path(command[-3]).name == "evidence_gif.py"
+    if importlib.util.find_spec("playwright"):
+        assert eg.fetch_command(stills, []) is None                                     # 🪶 stills only
+    monkeypatch.setattr(eg.sys, "_xoptions", {"btk-fetched": True})
+    assert eg.fetch_command(gif, []) is None                                            # once
+
+
 def gif_blocks(data: bytes) -> dict:
     """The GIF's structure, read here with the standard library (independent of the encoder): screen, loop, comment, frames."""
     assert data[:6] == b"GIF89a" and data[-1:] == b";"

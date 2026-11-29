@@ -9,8 +9,10 @@
 📘 In any repository with a guide, one line, nothing checked out or built by hand (the Pages workflow's guide, a tour of its tabs
 or the last receipt's plan, Chromium fetched on a first run):
 
-    uvx --from "browser-test-kit-tools @ git+https://github.com/myon-bioinformatics/BrowserTestKit@main" --with playwright \\
-        --with "pysaiyanweboo @ git+https://github.com/myon-bioinformatics/PySaiyanWeBoo@main" evidence-gif docs/evidence/browser.gif --guide --force
+    uvx --from git+https://github.com/myon-bioinformatics/BrowserTestKit evidence-gif docs/evidence/browser.gif --guide --force
+
+⬇️ From a shell, what is missing comes by itself: without Playwright or PySaiyanWeBoo the same run starts again under
+``uv run --with`` those two (NEEDS), so only this repository's link is ever written down.
 
 A shot is ``label|url|WIDTHxHEIGHT`` or, in ``--plan`` JSON, ``{"label", "url", "viewport", "steps", "hold", "allow"}``. A step is
 ``{"click": sel}``, ``{"fill": [sel, text]}``, ``{"select": [sel, value]}``, ``{"press": key}``, ``{"scroll": y}``, ``{"wait": ms}``,
@@ -73,6 +75,7 @@ import json
 import mimetypes
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -102,6 +105,8 @@ FRAME_MARK = "data-btk-frame"         # the overlay's attribute: what clear_fram
 ENGINES = ("chromium", "firefox", "webkit")
 BATCH_BYTES = 4 << 20                 # base64 per call to the encoder page: one shot is usually one call
 MIN_EVERY = 20                        # ms: a GIF frame cannot be shorter (2 cs) without browsers stretching it
+NEEDS = {"playwright": "playwright>=1.64.1",       # ⬇️ module → what uv fetches when a shell run lacks it (fetch_command)
+         "pysaiyanweboo": "pysaiyanweboo @ git+https://github.com/myon-bioinformatics/PySaiyanWeBoo@main"}
 WEB_UI_HINT = ("needs PySaiyanWeBoo (pysaiyanweboo): run with `uv run --group pages` here, or install "
                "'pysaiyanweboo @ git+https://github.com/myon-bioinformatics/PySaiyanWeBoo@<commit>'")
 
@@ -673,6 +678,23 @@ def record(out: Path, shots: list[dict], *, serve_dir: Path | None = None, width
     return receipt
 
 
+def fetch_command(args: argparse.Namespace, argv: list[str]) -> list[str] | None:
+    """⬇️ The uv command that runs this again with NEEDS added, when a GIF needs one that is missing; None when nothing is
+    (🪶 --stills needs only Playwright), uv is absent, or this run is already that one (``-X btk-fetched``)."""
+    missing = []
+    for module in NEEDS:
+        try:
+            found = importlib.util.find_spec(module)
+        except ValueError:                                               # sys.modules[module] is None
+            found = None
+        if found is None:
+            missing.append(module)
+    if not missing or (args.stills and missing == ["pysaiyanweboo"]) or "btk-fetched" in sys._xoptions or not shutil.which("uv"):
+        return None
+    return ["uv", "run", "--no-project", *(part for need in NEEDS.values() for part in ("--with", need)),
+            "python", "-X", "btk-fetched", str(Path(__file__).resolve()), *argv]
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0], formatter_class=argparse.RawDescriptionHelpFormatter,
                                      epilog=__doc__.split("\n\n", 1)[1])
@@ -706,6 +728,9 @@ def main(argv: list[str] | None = None) -> int:
                              "bundled: Playwright's only; PATH: that browser")
     parser.add_argument("--last-hold", type=int, default=2000, help="ms the last frame stays before the loop restarts (default 2000)")
     args = parser.parse_args(argv)
+    if argv is None and (command := fetch_command(args, sys.argv[1:])):     # ⬇️ a shell run: fetch what is missing, once
+        print("⬇️ " + " · ".join(NEEDS.values()), file=sys.stderr)
+        return subprocess.run(command).returncode
     with contextlib.ExitStack() as stack:
         return _run(parser, args, stack)
 
