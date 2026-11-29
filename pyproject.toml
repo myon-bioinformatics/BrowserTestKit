@@ -8,7 +8,7 @@ version = "0.1.0"
 description = "browser-test-kit's stdlib-only scripts, installed as top-level modules for `python -m <script>`"
 requires-python = ">=3.11"
 
-# 🎞️ `uvx --from git+https://github.com/myon-bioinformatics/BrowserTestKit evidence-gif out.gif --guide` (evidence_gif.NEEDS: fetched when missing)
+# 🎞️ `uvx --from git+https://github.com/myon-bioinformatics/BrowserTestKit evidence-gif out.gif --guide` (Playwright and PySaiyanWeBoo: fetched when missing, links assembled)
 [project.scripts]
 evidence-gif = "evidence_gif:main"
 

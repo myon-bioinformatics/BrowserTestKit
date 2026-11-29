@@ -12,7 +12,8 @@ or the last receipt's plan, Chromium fetched on a first run):
     uvx --from git+https://github.com/myon-bioinformatics/BrowserTestKit evidence-gif docs/evidence/browser.gif --guide --force
 
 ⬇️ From a shell, what is missing comes by itself: without Playwright or PySaiyanWeBoo the same run starts again under
-``uv run --with`` those two (NEEDS), so only this repository's link is ever written down.
+``uv run --with`` both, each link assembled, not written down (link): github.com/<owner>/<module> for the owner this kit came
+from (or the recorded repository's) when that repository exists, else the PyPI name.
 
 A shot is ``label|url|WIDTHxHEIGHT`` or, in ``--plan`` JSON, ``{"label", "url", "viewport", "steps", "hold", "allow"}``. A step is
 ``{"click": sel}``, ``{"fill": [sel, text]}``, ``{"select": [sel, value]}``, ``{"press": key}``, ``{"scroll": y}``, ``{"wait": ms}``,
@@ -70,9 +71,11 @@ import datetime
 import functools
 import hashlib
 import http.server
+import importlib.metadata
 import importlib.util
 import json
 import mimetypes
+import os
 from pathlib import Path
 import re
 import shutil
@@ -105,8 +108,7 @@ FRAME_MARK = "data-btk-frame"         # the overlay's attribute: what clear_fram
 ENGINES = ("chromium", "firefox", "webkit")
 BATCH_BYTES = 4 << 20                 # base64 per call to the encoder page: one shot is usually one call
 MIN_EVERY = 20                        # ms: a GIF frame cannot be shorter (2 cs) without browsers stretching it
-NEEDS = {"playwright": "playwright>=1.64.1",       # ⬇️ module → what uv fetches when a shell run lacks it (fetch_command)
-         "pysaiyanweboo": "pysaiyanweboo @ git+https://github.com/myon-bioinformatics/PySaiyanWeBoo@main"}
+NEEDS = ("playwright", "pysaiyanweboo")     # ⬇️ what a GIF imports; a shell run lacking one fetches them (fetch_command, link)
 WEB_UI_HINT = ("needs PySaiyanWeBoo (pysaiyanweboo): run with `uv run --group pages` here, or install "
                "'pysaiyanweboo @ git+https://github.com/myon-bioinformatics/PySaiyanWeBoo@<commit>'")
 
@@ -678,6 +680,23 @@ def record(out: Path, shots: list[dict], *, serve_dir: Path | None = None, width
     return receipt
 
 
+def link(module: str, root: Path | str = ".") -> str:
+    """⬇️ What uv fetches for ``module``, assembled: ``git+https://github.com/<owner>/<module>`` (GitHub ignores case) for the first
+    owner — where this kit was installed from, its checkout's origin, the recorded repository's — that has such a repository
+    (git ls-remote), else ``module`` itself (PyPI)."""
+    owners = []
+    with contextlib.suppress(Exception):
+        source = json.loads(importlib.metadata.distribution("browser-test-kit-tools").read_text("direct_url.json"))["url"]
+        owners += re.findall(r"github\.com[/:]([^/]+)/", source)
+    owners += [found.partition("/")[0] for found in (git_repository(TOOLS), git_repository(root)) if found]
+    for owner in dict.fromkeys(owners):
+        url = f"https://github.com/{owner}/{module}"
+        if subprocess.run(["git", "ls-remote", "--exit-code", url, "HEAD"], capture_output=True,
+                          env={**os.environ, "GIT_TERMINAL_PROMPT": "0"}).returncode == 0:
+            return f"git+{url}"
+    return module
+
+
 def fetch_command(args: argparse.Namespace, argv: list[str]) -> list[str] | None:
     """⬇️ The uv command that runs this again with NEEDS added, when a GIF needs one that is missing; None when nothing is
     (🪶 --stills needs only Playwright), uv is absent, or this run is already that one (``-X btk-fetched``)."""
@@ -691,7 +710,7 @@ def fetch_command(args: argparse.Namespace, argv: list[str]) -> list[str] | None
             missing.append(module)
     if not missing or (args.stills and missing == ["pysaiyanweboo"]) or "btk-fetched" in sys._xoptions or not shutil.which("uv"):
         return None
-    return ["uv", "run", "--no-project", *(part for need in NEEDS.values() for part in ("--with", need)),
+    return ["uv", "run", "--no-project", *(part for module in NEEDS for part in ("--with", link(module))),
             "python", "-X", "btk-fetched", str(Path(__file__).resolve()), *argv]
 
 
@@ -729,7 +748,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--last-hold", type=int, default=2000, help="ms the last frame stays before the loop restarts (default 2000)")
     args = parser.parse_args(argv)
     if argv is None and (command := fetch_command(args, sys.argv[1:])):     # ⬇️ a shell run: fetch what is missing, once
-        print("⬇️ " + " · ".join(NEEDS.values()), file=sys.stderr)
+        print("⬇️ " + " · ".join(command[4:4 + 2 * len(NEEDS):2]), file=sys.stderr)
         return subprocess.run(command).returncode
     with contextlib.ExitStack() as stack:
         return _run(parser, args, stack)

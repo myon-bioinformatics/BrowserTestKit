@@ -810,12 +810,24 @@ def test_guide_builds_the_pages_workflow_guide_and_the_plan_defaults_to_a_tour_o
 
 def test_a_shell_run_fetches_what_a_gif_lacks_once(monkeypatch):
     """⬇️ Without Playwright or PySaiyanWeBoo a shell run starts again under uv run --with both; stills need no PySaiyanWeBoo."""
+    asked = []
+
+    def ls_remote(command, **options):                                                   # only o/pysaiyanweboo exists
+        asked.append(command[-2])
+        return subprocess.CompletedProcess(command, 0 if command[-2].endswith("/o/pysaiyanweboo") else 2)
+    monkeypatch.setattr(eg, "git_repository", lambda root=".": "o/r")
+    monkeypatch.setattr(eg.subprocess, "run", ls_remote)
+    assert eg.link("pysaiyanweboo") == "git+https://github.com/o/pysaiyanweboo" and eg.link("playwright") == "playwright"
+    assert asked == ["https://github.com/o/pysaiyanweboo", "https://github.com/o/playwright"]     # one owner, asked once
+    monkeypatch.undo()
+    monkeypatch.setattr(eg, "link", lambda module: f"<{module}>")
     monkeypatch.setattr(eg.shutil, "which", lambda name: "/usr/bin/uv")
     monkeypatch.setitem(sys.modules, "pysaiyanweboo", None)
     gif, stills = eg.argparse.Namespace(stills=None), eg.argparse.Namespace(stills=Path("s"))
     command = eg.fetch_command(gif, ["a.gif", "--guide"])
-    assert command[:3] == ["uv", "run", "--no-project"] and command[-2:] == ["a.gif", "--guide"]
-    assert eg.NEEDS["pysaiyanweboo"] in command and "btk-fetched" in command and Path(command[-3]).name == "evidence_gif.py"
+    assert command[:7] == ["uv", "run", "--no-project", "--with", "<playwright>", "--with", "<pysaiyanweboo>"]
+    assert command[-2:] == ["a.gif", "--guide"] and "btk-fetched" in command and Path(command[-3]).name == "evidence_gif.py"
+    assert command[4:4 + 2 * len(eg.NEEDS):2] == ["<playwright>", "<pysaiyanweboo>"]      # what the ⬇️ line prints
     if importlib.util.find_spec("playwright"):
         assert eg.fetch_command(stills, []) is None                                     # 🪶 stills only
     monkeypatch.setattr(eg.sys, "_xoptions", {"btk-fetched": True})
