@@ -90,20 +90,24 @@ def test_fixture_linux_system_setup_has_its_own_bounded_allowance():
     workflow = yaml.safe_load((ROOT / '.github/workflows/platform-matrix.yml').read_text())
     collect = workflow['jobs']['collect']
     steps = collect['steps']
+    sync = next(step for step in steps if step.get('name') == 'Install the locked collector environment')
     setup = next(step for step in steps if 'playwright install-deps' in step.get('run', ''))
     browsers = next(step for step in steps if step.get('name') == 'Install browsers')
     measure = next(step for step in steps if step.get('name') == 'Collect every engine, profile and mode')
     upload = next(step for step in steps if step.get('uses', '').startswith('actions/upload-artifact@'))
 
+    assert sync['run'] == 'uv sync --locked --only-group "$BTK_COLLECT_GROUP"'
+    assert sync['env']['BTK_COLLECT_GROUP'] == "${{ runner.os == 'Linux' && 'browser' || 'browser-test' }}"
     assert setup['if'] == "runner.os == 'Linux'"
     assert setup['timeout-minutes'] == 20
     assert setup['run'].splitlines() == [
         'sudo DEBIAN_FRONTEND=noninteractive dpkg --configure -a',
-        'uv run --locked --group browser python -m playwright install-deps chromium firefox webkit',
+        'uv run --no-sync python -m playwright install-deps chromium firefox webkit',
     ]
     assert browsers['timeout-minutes'] == 10
     assert collect['timeout-minutes'] == 90
-    assert steps.index(setup) < steps.index(browsers) < steps.index(measure) < steps.index(upload)
+    assert steps.index(sync) < steps.index(setup) < steps.index(browsers) < steps.index(measure) < steps.index(upload)
+    assert all('--no-sync' in step['run'] for step in [browsers, measure])
     assert all(step.get('continue-on-error', False) is False for step in [collect, setup, browsers, measure, upload])
     assert 'exit "$status"' in measure['run']
     assert upload['if'] == 'always()'
