@@ -59,10 +59,10 @@ uv run --group pages --group browser python tools/evidence_gif.py docs/evidence/
 
 `tools/evidence_gif.py` is the shared recorder the other repositories use for their README GIFs: page × viewport × steps (⏺ `record` bursts, 🔍 `zoom` from one capture, 🔲 `frame` marks in a colour and shape, with callouts, numbers and a spotlight; 📸 `--stills` PNGs for slides), captioned in Meiryo, in Chromium, Firefox or WebKit. Only screenshots cross the socket (identical ones skipped, ⏺ `clip` sends just the element); PySaiyanWeBoo's `gif.js` does palette, delta frames and LZW in the browser — no Pillow — under `--colors` / `--max-bytes` / `--max-frames`. Network refused and listed (`external`), pinned CDN assets answered locally with `--map PREFIX=DIR`. See [docs/screenshot-evidence.md](docs/screenshot-evidence.md#readme-gif-evidence-toolsevidence_gifpy).
 
-📘 In a repository whose Pages workflow builds a guide, one line records it — the guide built as CI builds it (PySaiyanWeBoo's `guide_inputs` + `guide_site`: page, assets, ♻️ brand icons, features, folder), served from a temporary folder; 🧾 the plan in the last receipt (`browser.json`), else 🧭 every tab at 1280×800 and the first at 392×848; ⬇️ Chromium fetched on a first run:
+📘 In a repository whose Pages workflow builds a guide, one line records it — the guide built as CI builds it (PySaiyanWeBoo's `guide_inputs` + `guide_site`: page, assets, ♻️ brand icons, features, folder), served from a temporary folder; 🧾 the plan in the last receipt (`browser.json`), else 🧭 every tab at 1280×800 and the first at 392×848; ⬇️ Playwright, PySaiyanWeBoo and Chromium fetched by evidence-gif itself when missing:
 
 ```bash
-uvx --from "browser-test-kit-tools @ git+https://github.com/myon-bioinformatics/BrowserTestKit@main" --with playwright --with "pysaiyanweboo @ git+https://github.com/myon-bioinformatics/PySaiyanWeBoo@main" evidence-gif docs/evidence/browser.gif --guide --force
+uvx --from git+https://github.com/myon-bioinformatics/BrowserTestKit evidence-gif docs/evidence/browser.gif --guide --force
 ```
 
 ## Python support
