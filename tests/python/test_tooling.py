@@ -490,7 +490,8 @@ def test_platform_matrix_keeps_the_unflagged_install(capsys):
     assert 'collect --browser "$browser" --profile "$profile"' in workflow
     assert pip.plan_cli([str(ROOT)]) == 0
     out = capsys.readouterr().out
-    assert "platform-matrix.yml:53 full + shell (job uses both the full build and the shell)" in out
+    install_line = next(i for i, line in enumerate(workflow.splitlines(), 1) if install in line)
+    assert f"platform-matrix.yml:{install_line} full + shell (job uses both the full build and the shell)" in out
     assert "suggest" not in out
 
 
