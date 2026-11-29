@@ -764,6 +764,11 @@ def test_cli_usage_errors_exit_2(capsys):
     with pytest.raises(SystemExit) as exit_info:
         eg.main(["out.gif"])
     assert exit_info.value.code == 2 and "no shots" in capsys.readouterr().err
+    with pytest.raises(SystemExit) as exit_info:
+        eg.main(["out.gif", "--browser", "chromum"])
+    err = capsys.readouterr().err
+    assert exit_info.value.code == 2 and "chromium" in err
+    assert ("maybe you meant 'chromium'" in err) == (sys.version_info >= (3, 14))       # 🤔 argparse's own suggestion
 
 
 def test_guide_builds_the_pages_workflow_guide_and_the_plan_defaults_to_a_tour_or_the_last_receipt(tmp_path, monkeypatch):
@@ -774,9 +779,7 @@ def test_guide_builds_the_pages_workflow_guide_and_the_plan_defaults_to_a_tour_o
     assert [s["label"] for s in tour] == ["🖥️ 🎞 GIF", "🖥️ 🧩 機能", "📱 🎞 GIF"] and tour[1]["steps"][0] == {"click": "label[for='ui-tabs-guide-1']"}
     assert [s["viewport"] for s in eg.guide_tour("<h1>no tabs</h1>")] == ["1280x800", "392x848"]
     subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
-    assert eg.git_repository(tmp_path) is None
-    subprocess.run(["git", "-C", str(tmp_path), "remote", "add", "origin", "git@github.com:o/r.git"], check=True)
-    assert eg.git_repository(tmp_path) == "o/r"
+    subprocess.run(["git", "-C", str(tmp_path), "remote", "add", "origin", "git@github.com:o/r.git"], check=True)   # 🔗 cli_args reads it
     built = {}
 
     def guide_site(**words):
@@ -812,13 +815,13 @@ def test_a_shell_run_fetches_what_a_gif_lacks_once(monkeypatch):
     """⬇️ Without Playwright or PySaiyanWeBoo a shell run starts again under uv run --with both; stills need no PySaiyanWeBoo."""
     asked = []
 
-    def ls_remote(command, **options):                                                   # only o/pysaiyanweboo exists
-        asked.append(command[-2])
-        return subprocess.CompletedProcess(command, 0 if command[-2].endswith("/o/pysaiyanweboo") else 2)
-    monkeypatch.setattr(eg, "git_repository", lambda root=".": "o/r")
-    monkeypatch.setattr(eg.subprocess, "run", ls_remote)
+    def ls_remote(repository, ref="HEAD", **options):                                    # only o/pysaiyanweboo exists
+        asked.append(repository)
+        return "0" * 40 if repository == "o/pysaiyanweboo" else None
+    monkeypatch.setattr(eg.cli_args, "remote_repository", lambda root=".", remote="origin": "o/r")
+    monkeypatch.setattr(eg.cli_args, "ls_remote", ls_remote)
     assert eg.link("pysaiyanweboo") == "git+https://github.com/o/pysaiyanweboo" and eg.link("playwright") == "playwright"
-    assert asked == ["https://github.com/o/pysaiyanweboo", "https://github.com/o/playwright"]     # one owner, asked once
+    assert asked == ["o/pysaiyanweboo", "o/playwright"]                                  # one owner, asked once; links by cli_args
     monkeypatch.undo()
     monkeypatch.setattr(eg, "link", lambda module: f"<{module}>")
     monkeypatch.setattr(eg.shutil, "which", lambda name: "/usr/bin/uv")
