@@ -65,6 +65,24 @@ uv run --group pages --group browser python tools/evidence_gif.py docs/evidence/
 uvx --from git+https://github.com/myon-bioinformatics/BrowserTestKit evidence-gif docs/evidence/browser.gif --guide --force
 ```
 
+## Compare browser behavior across two builds
+
+Call `browser_parity.compare_pages()` to exercise two served pages in Chromium. Keep the scenario and expected results in the repository that owns the UI.
+
+```python
+from browser_parity import compare_pages
+
+def exercise(page, url):
+    page.goto(url)
+    page.get_by_role("button", name="Continue").click()
+    return page.get_by_role("status").inner_text()
+
+reference, candidate = compare_pages(reference_url, candidate_url, exercise)
+assert reference.page_errors == candidate.page_errors == ()
+```
+
+Each run gets a fresh context. The callback receives the page before navigation, so it can install initialization scripts or routes. Sync Playwright and its Chromium are required at execution time. The comparison raises with a readable diff when the callback results differ. Each observation also includes request URLs and page errors for assertions about each build.
+
 ## Python support
 
 [Formal evidence checks](docs/formal-verification.md) pair Lean proofs of one
