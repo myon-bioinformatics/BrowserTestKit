@@ -136,7 +136,7 @@ def _assert_contract(workflow):
     collector = workflow["jobs"]["failure-identity"]
     assert collector["needs"] == ["changes", "python", "node-browserless", "python-browser", "python-browser-optional"]
     assert collector["if"] == (
-        "always() && needs.changes.outputs.product_changed == 'true'"
+        "${{ !cancelled() && needs.changes.outputs.product_changed == 'true' }}"
     )
     assert collector.get("continue-on-error", False) is False
     assert collector["uses"] == COLLECTOR
