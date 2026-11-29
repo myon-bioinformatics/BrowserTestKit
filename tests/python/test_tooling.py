@@ -32,7 +32,10 @@ def test_python_compatibility_lanes_keep_their_executable_support_checks():
     assert 'python -S tools/image_diff.py --help' in commands
     floor = jobs['development-floor']['steps']
     assert next(step for step in floor if step.get('uses', '').startswith('astral-sh/setup-uv@'))['with']['python-version'] == '3.11'
-    assert any(step.get('run') == 'uv sync --locked --all-groups' for step in floor)
+    commands = [step['run'] for step in floor if 'run' in step]
+    assert 'uv sync --locked' in commands
+    test_command = "uv run --no-sync python -m pytest tests/python -q -m 'not browser'"
+    assert commands.index('uv build') < commands.index(test_command)
     assert any(step.get('run') == 'python -S tools/image_diff.py --help' for step in floor)
 
 

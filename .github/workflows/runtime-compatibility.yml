@@ -81,16 +81,14 @@ jobs:
           ref: main
           path: .vendor-sync-tools
           persist-credentials: false
-      - name: Resolve all supported groups from the lock
-        run: uv sync --locked --all-groups
+      - name: Install locked browserless test dependencies
+        run: uv sync --locked
       - name: Image CLI at the supported floor
         run: python -S tools/image_diff.py --help
-      - name: Full browserless regression suite at the supported floor
-        run: uv run --locked python -m pytest tests/python -q -m 'not browser'
-      - name: Build and inspect the distributable package
-        run: |
-          uv build
-          uv run --locked python -m pytest tests/python/test_python_support.py -q
+      - name: Build the distributable package
+        run: uv build
+      - name: Run browserless tests and inspect the wheel at the supported floor
+        run: uv run --no-sync python -m pytest tests/python -q -m 'not browser'
 
   # 🔁 own sources follow main: on schedule / manual run, take main of own repositories and push to main
   follow-main:
