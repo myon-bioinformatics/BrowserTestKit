@@ -51,3 +51,5 @@ package-dir = { "" = "tools" }
 "share/browser-test-kit" = ["tools/browser_execution.mjs", "tools/mirror_facts.mjs"]
 
 "share/browser-test-kit/pillow_min" = ["vendor/pillow_min/pillow_min.py", "vendor/pillow_min/myon-bioinformatics-LICENSE"]
+# 🔗 evidence_gif's links (cli_args.github_links / remote_repository / ls_remote), found by evidence_gif._sibling when installed.
+"share/browser-test-kit/cli_args" = ["vendor/cli_args.py", "vendor/cli_args-LICENSE"]

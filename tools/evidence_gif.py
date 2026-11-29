@@ -75,7 +75,6 @@ import importlib.metadata
 import importlib.util
 import json
 import mimetypes
-import os
 from pathlib import Path
 import re
 import shutil
@@ -90,10 +89,16 @@ TOOLS = Path(__file__).resolve().parent
 
 
 def _sibling(name: str):
-    """A stdlib module next to this file (element_overlay, btk), loaded by path so the tool runs from anywhere."""
+    """A stdlib module next to this file (element_overlay, btk) or vendored (cli_args: ``vendor/`` in a checkout, the wheel's
+    ``share/browser-test-kit/`` installed), loaded by path so the tool runs from anywhere."""
     if name in sys.modules:
         return sys.modules[name]
-    spec = importlib.util.spec_from_file_location(name, TOOLS / f"{name}.py")
+    places = [TOOLS / f"{name}.py", TOOLS.parent / "vendor" / f"{name}.py", TOOLS / "share/browser-test-kit" / name / f"{name}.py"]
+    with contextlib.suppress(importlib.metadata.PackageNotFoundError):
+        installed = importlib.metadata.distribution("browser-test-kit-tools")
+        places += [Path(installed.locate_file(f)) for f in installed.files or () if f.as_posix().endswith(f"share/browser-test-kit/{name}/{name}.py")]
+    path = next((place for place in places if place.is_file()), places[0])
+    spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
     sys.modules[name] = module
     assert spec.loader
@@ -102,6 +107,7 @@ def _sibling(name: str):
 
 
 overlay = _sibling("element_overlay")       # 🔲 marks: the same drawer as element_overlay --format svg --shape
+cli_args = _sibling("cli_args")             # 🔗 remote_repository · github_links · ls_remote: links assembled one way
 SCHEMA = "btk-evidence-gif/2"
 STEP_KEYS = ("click", "fill", "select", "press", "scroll", "wait", "eval", "record", "zoom", "frame")
 FRAME_MARK = "data-btk-frame"         # the overlay's attribute: what clear_frame removes
@@ -239,16 +245,6 @@ def serve(directory: Path | None):
         server.server_close()
 
 
-def git_repository(root: Path | str = ".") -> str | None:
-    """``owner/name`` of ``root``'s ``origin`` remote (https, ssh or a proxy URL), or None."""
-    try:
-        url = subprocess.run(["git", "-C", str(root), "remote", "get-url", "origin"], capture_output=True, text=True, check=True).stdout.strip()
-    except (OSError, subprocess.CalledProcessError):
-        return None
-    found = re.search(r"([^/:]+)/([^/:]+?)(?:\.git)?/?$", url)
-    return f"{found[1]}/{found[2]}" if found else None
-
-
 @contextlib.contextmanager
 def guide(page: str = "", root: Path | str = "."):
     """📘 ``(site, url)``: the guide the Pages workflow publishes, built by PySaiyanWeBoo in a temporary folder that goes afterwards."""
@@ -259,7 +255,7 @@ def guide(page: str = "", root: Path | str = "."):
         raise RuntimeError(WEB_UI_HINT + " (one with guide_inputs)") from exc
     words["page"] = page or words.get("page") or "docs/guide.page.json"
     with tempfile.TemporaryDirectory(prefix="btk-guide-") as site:
-        pswb.guide_site(site=site, root=root, repository=git_repository(root), **words)
+        pswb.guide_site(site=site, root=root, repository=cli_args.remote_repository(root), **words)
         yield Path(site), "/" + (f"{words['dir'].strip('/')}/" if words.get("dir") else "") + "index.html"
 
 
@@ -681,19 +677,17 @@ def record(out: Path, shots: list[dict], *, serve_dir: Path | None = None, width
 
 
 def link(module: str, root: Path | str = ".") -> str:
-    """⬇️ What uv fetches for ``module``, assembled: ``git+https://github.com/<owner>/<module>`` (GitHub ignores case) for the first
-    owner — where this kit was installed from, its checkout's origin, the recorded repository's — that has such a repository
-    (git ls-remote), else ``module`` itself (PyPI)."""
+    """⬇️ What uv fetches for ``module``: cli_args.github_links' ``git`` link of ``<owner>/<module>`` (GitHub ignores case) for the
+    first owner — where this kit was installed from, its checkout's origin, the recorded repository's — that has such a
+    repository (cli_args.ls_remote), else ``module`` itself (PyPI)."""
     owners = []
     with contextlib.suppress(Exception):
         source = json.loads(importlib.metadata.distribution("browser-test-kit-tools").read_text("direct_url.json"))["url"]
         owners += re.findall(r"github\.com[/:]([^/]+)/", source)
-    owners += [found.partition("/")[0] for found in (git_repository(TOOLS), git_repository(root)) if found]
+    owners += [found.partition("/")[0] for found in (cli_args.remote_repository(TOOLS), cli_args.remote_repository(root)) if found]
     for owner in dict.fromkeys(owners):
-        url = f"https://github.com/{owner}/{module}"
-        if subprocess.run(["git", "ls-remote", "--exit-code", url, "HEAD"], capture_output=True,
-                          env={**os.environ, "GIT_TERMINAL_PROMPT": "0"}).returncode == 0:
-            return f"git+{url}"
+        if cli_args.ls_remote(f"{owner}/{module}"):
+            return cli_args.github_links(f"{owner}/{module}")["git"]
     return module
 
 
