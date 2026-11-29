@@ -45,6 +45,11 @@ def sha256(data):
     return hashlib.sha256(data).hexdigest()
 
 
+def file_sha256(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
 def regular_bytes(path):
     require(not any(p.is_symlink() for p in (path, *path.parents)), f"symlink input: {path}")
     require(path.is_file() and path.stat().st_size <= 2 * 1024 * 1024, f"invalid input: {path}")
@@ -105,7 +110,7 @@ def probe_runtime(node, bun, python, env):
             "only reviewed Linux x86_64 is supported")
     for tool in (node, bun, python):
         require(tool.is_absolute() and tool.is_file() and os.access(tool, os.X_OK), f"invalid executable: {tool}")
-    require(sha256(bun.read_bytes()) == BUN_SHA256, "unreviewed Bun executable; expected official Linux x64 1.4.4")
+    require(file_sha256(bun) == BUN_SHA256, "unreviewed Bun executable; expected official Linux x64 1.4.4")
     def output(command):
         return subprocess.run([str(x) for x in command], env=env, cwd=env["HOME"],
                               capture_output=True, text=True, check=True, timeout=15).stdout.strip()
@@ -120,7 +125,7 @@ def probe_runtime(node, bun, python, env):
     py = json.loads(output([python, "-I", "-B", "-S", "-c", "import json,sys; print(json.dumps(list(sys.version_info[:3])))"]))
     require(py[0] == 3 and py[1] >= 11, "Python 3.11+ comparator interpreter required")
     return {"platform": info["platform"], "arch": info["arch"], "node_version": info["version"],
-            "node_abi": info["abi"], "node_sha256": sha256(node.read_bytes()),
+            "node_abi": info["abi"], "node_sha256": file_sha256(node),
             "bun_version": BUN_VERSION, "bun_sha256": BUN_SHA256, "python_version": py}
 
 
@@ -294,7 +299,7 @@ def run(args):
             (binaries / name).symlink_to(executable)
         env = clean_env(job, binaries)
         runtime = probe_runtime(node, bun, python, env)
-        runtime["existing_ca_files"] = {k: {"path": env[k], "sha256": sha256(Path(env[k]).read_bytes())}
+        runtime["existing_ca_files"] = {k: {"path": env[k], "sha256": file_sha256(Path(env[k]))}
                                         for k in ("NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE") if k in env}
         key = cache_key(runtime)
         (job / "runtime.json").write_text(json.dumps(dict(runtime, cache_key=key), indent=2) + "\n")
@@ -315,11 +320,11 @@ def run(args):
             execute([bun, "pm", "migrate", "--offline", "--ignore-scripts", "--no-env-file", f"--config={config}"],
                     project, env, job, "migration")
             unchanged()
-            require(sha256((project / "bun.lock").read_bytes()) == BUN_LOCK_SHA256,
+            require(file_sha256(project / "bun.lock") == BUN_LOCK_SHA256,
                     "Bun lock differs from the reviewed identities/integrities/graph")
             execute(install_command(bun, project, cache, config, args.allow_network), project, env, job, "install")
             unchanged()
-            require(sha256((project / "bun.lock").read_bytes()) == BUN_LOCK_SHA256, "Bun lock changed during install")
+            require(file_sha256(project / "bun.lock") == BUN_LOCK_SHA256, "Bun lock changed during install")
             inventory = validate_inventory(project, json.loads(snapshot["package-lock.json"]))
             execute([node, project / "node_modules/@playwright/test/cli.js", "test", "--config",
                      project / "playwright.browserless.config.ts", "tests/browserless/mirror.spec.ts",
@@ -327,11 +332,11 @@ def run(args):
                      "--output", job / "test-results"], project, env, job, "test")
             result = validate_test_report(json.loads((job / "test.stdout").read_text()))
             unchanged()
-            require(sha256(node.read_bytes()) == runtime["node_sha256"], "Node executable changed")
-            require(sha256(bun.read_bytes()) == BUN_SHA256, "Bun executable changed")
-            require(sha256((project / "bun.lock").read_bytes()) == BUN_LOCK_SHA256, "Bun lock changed during tests")
+            require(file_sha256(node) == runtime["node_sha256"], "Node executable changed")
+            require(file_sha256(bun) == BUN_SHA256, "Bun executable changed")
+            require(file_sha256(project / "bun.lock") == BUN_LOCK_SHA256, "Bun lock changed during tests")
             require(not any((job / "browsers").iterdir()), "unexpected browser files")
-            artifacts = {str(p.relative_to(job / "test-results")): sha256(p.read_bytes())
+            artifacts = {str(p.relative_to(job / "test-results")): file_sha256(p)
                          for p in (job / "test-results").rglob("*.json") if p.name != ".last-run.json"}
             require(len(artifacts) == 4, "expected four document-fact artifacts")
             (job / "receipt.json").write_text(json.dumps(dict(result, **inventory, cache_key=key,
