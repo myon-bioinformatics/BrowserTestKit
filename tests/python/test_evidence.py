@@ -950,9 +950,13 @@ def test_frame_step_checks_marks():
     for bad in ({"frame": {"shape": "rect"}}, {"frame": {"selector": "#x", "shape": "star"}}, {"frame": {"selector": "#x", "color": "red"}},
                 {"frame": {"selector": "#x", "color": "#12345g"}}, {"frame": {"selector": "#x", "width": 0}}, {"frame": {"selector": "#x", "keep": "yes"}},
                 {"frame": {"selector": "#x", "fill": "#fff"}}, {"frame": {"selector": "#x", "label": "x" * 81}}, {"frame": []}, {"frame": ["#a"] * 9},
-                {"frame": {"selector": "#x", "spotlight": 1}}, {"frame": {"selector": "#x", "number": True}}):
+                {"frame": {"selector": "#x", "spotlight": 1}}, {"frame": {"selector": "#x", "number": True}},
+                {"frame": {"selector": "#x", "label": "ここ", "label_style": "band"}},
+                {"frame": {"selector": "#x", "label_style": "pill"}},
+                {"frame": {"selector": "#x", "label_style": "cushion"}}):
         with pytest.raises(ValueError):
             eg.check_step(bad)
+    assert "label_style" not in eg.overlay.MARK_KEYS
     assert eg.overlay.mark_svg is eg._sibling("element_overlay").mark_svg               # one drawer
     assert eg.static_frames(eg.check_plan([{"url": "/a", "steps": [{"frame": "#a"}, {"click": "#a"}]}])) == 3
 

@@ -103,3 +103,17 @@ Output data adheres to schema `btk-element-overlay/1`:
   name field or element ID.
 - `--format svg --shape rect|ellipse|triangle|arrow` (with `--label-field`, `--spotlight`) draws the 🔲 marks
   `tools/evidence_gif.py` puts on screenshots instead of boxes and dots: both go through `mark_svg()`.
+- `--label-style` (or `label_style` on a mark) chooses the callout look. The default is `pill` (the current opaque
+  rounded box, unchanged). `band` is a 32 px strip outside the viewport (the same height as the GIF caption bar,
+  attached above, `viewBox` starts at `-32`). `cushion` is a semi-transparent black seat (`fill-opacity` 0.7) with
+  white letters. `outline` is white letters with a dark edge (`stroke`, `paint-order="stroke fill"`) and no seat.
+  For `cushion`, contrast is measured on the colour after source-over compositing onto the page. For `outline`, it is
+  white against the dark edge. `cushion` and `outline` stay at least 4.5:1 on white, black, mid grey, and saturated
+  backgrounds. The default `pill` colour (`#e53935` with white letters) is left as it is.
+  The GIF `frame` step does not take `label_style` (it is not in `MARK_KEYS`). A band SVG is 32 px taller than the
+  viewport, and `draw_frame` pins the overlay at `top:0`, which would shift the marks down and paint the strip over
+  the page. `band`, `cushion`, and `outline` remain available on `mark_svg()` and the CLI.
+  Band labels are taken in mark-x order, packed from the left at each mark's x, then pushed back from the right if
+  they would overflow the viewport. If the widths sum to at most the band width, they always fit. A label wider than
+  the band, or a set whose widths sum to more than the band, raises ValueError. Labels are not ellipsized and do not
+  wrap to a second row.
