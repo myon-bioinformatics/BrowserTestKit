@@ -217,11 +217,13 @@ def _is_zero_width(char: str) -> bool:
 
 
 def _char_em(char: str) -> float:
-    """A generous advance in ems: never shorter than the ink of Meiryo / Noto Sans CJK / Noto Color Emoji.
+    """A safe upper bound in ems for Meiryo / Noto Sans CJK / Noto Color Emoji: never shorter than the ink.
 
     Zero-width is 0, halfwidth (East Asian Width H) is 0.6, dingbats and emoji are 1.3,
-    other wide / CJK letters are 1.1, and Latin letters, digits, and punctuation are 1.0
-    (as wide as a bold ``m`` or ``W``). H is checked before the CJK range.
+    and other wide / CJK letters are 1.1. Latin letters use a per-class cap: ``i`` / ``l`` /
+    ``j`` and narrow punctuation 0.4, ``f`` / ``t`` / ``r`` 0.5, other lowercase 0.68,
+    other uppercase 0.85, digits and ``# $ + < = > ~ ^`` 0.62, ``m`` / ``w`` / ``M`` / ``W`` 1.1,
+    ``%`` 1.0, and other symbols 1.1. H is checked before the CJK range.
     """
     if _is_zero_width(char):
         return 0.0
@@ -233,7 +235,21 @@ def _char_em(char: str) -> float:
         return 1.3
     if width in ("W", "F") or code >= 0x2E80:
         return 1.1
-    return 1.0
+    if char in "mwMW":
+        return 1.1
+    if char in "ftr":
+        return 0.5
+    if char in "ilj.,'-!:;()[]{}/\\|" or unicodedata.category(char) == "Zs":
+        return 0.4
+    if "a" <= char <= "z":
+        return 0.68
+    if "A" <= char <= "Z":
+        return 0.85
+    if "0" <= char <= "9" or char in "#$+<=>~^":
+        return 0.62
+    if char == "%":
+        return 1.0
+    return 1.1
 
 
 def _text_width(text: str) -> float:
@@ -287,7 +303,7 @@ def _label_svg(text: str, x: float, y: float, w: float, h: float) -> str:
     num = _svg_number
     ink = f'font-family="{LABEL_FONT}" font-size="{LABEL_TEXT}" font-weight="bold" fill="{LABEL_INK}"'
     return (f'<rect x="{num(x)}" y="{num(y)}" width="{num(w)}" height="{num(h)}" rx="8" fill="{LABEL_FILL}"/>'
-            f'<text x="{num(x + 8)}" y="{num(y + 22)}" {ink}>{html.escape(text)}</text>')
+            f'<text x="{num(x + w / 2)}" y="{num(y + 22)}" text-anchor="middle" {ink}>{html.escape(text)}</text>')
 
 
 def side_by_side_svg(image_a, image_b, *, left_label: str = "前", right_label: str = "後",

@@ -2023,18 +2023,30 @@ def test_side_by_side_svg_puts_the_same_labels_on_both_panels():
         raise AssertionError(kwargs)
     assert image_diff.check_label("\uF900") == "\uF900"
     assert image_diff.check_label("\U0001F600") == "\U0001F600"
-    assert image_diff._char_em("W") == 1.0 and image_diff._char_em("i") == 1.0
-    assert image_diff._char_em("m") == 1.0 and image_diff._char_em("%") == 1.0
+    assert image_diff._char_em("W") == 1.1 and image_diff._char_em("m") == 1.1
+    assert image_diff._char_em("w") == 1.1 and image_diff._char_em("M") == 1.1
+    assert image_diff._char_em("i") == 0.4 and image_diff._char_em("l") == 0.4
+    assert image_diff._char_em("j") == 0.4 and image_diff._char_em(".") == 0.4
+    assert image_diff._char_em("f") == 0.5 and image_diff._char_em("t") == 0.5
+    assert image_diff._char_em("r") == 0.5
+    assert image_diff._char_em("b") == 0.68 and image_diff._char_em("o") == 0.68
+    assert image_diff._char_em("A") == 0.85 and image_diff._char_em("H") == 0.85
+    assert image_diff._char_em("0") == 0.62 and image_diff._char_em("#") == 0.62
+    assert image_diff._char_em("%") == 1.0 and image_diff._char_em("@") == 1.1
+    assert image_diff._char_em(" ") == 0.4 and image_diff._char_em("\u00a0") == 0.4
+    assert image_diff._char_em("-") == 0.4 and image_diff._char_em("(") == 0.4
     assert image_diff._char_em("✅") == 1.3 and image_diff._char_em("前") == 1.1
     assert image_diff._char_em("😀") == 1.3
     assert image_diff._char_em("ﾛ") == 0.6
     assert image_diff._char_em("\u0301") == 0.0 and image_diff._char_em("\u20dd") == 0.0
     assert image_diff._char_em("\u200b") == 0.0 and image_diff._char_em("\u200d") == 0.0
     assert image_diff._char_em("\ufe0f") == 0.0
-    assert abs(image_diff._text_width("WWWWWWWWWW") - 16 * 1.0 * 10) < 1e-9
-    assert abs(image_diff._text_width("DARK MODE") - 16 * 1.0 * 9) < 1e-9
-    assert abs(image_diff._text_width("ill") - 16 * 1.0 * 3) < 1e-9
-    assert abs(image_diff._text_width("100%") - 16 * 1.0 * 4) < 1e-9
+    assert abs(image_diff._text_width("WWWWWWWWWW") - 16 * 1.1 * 10) < 1e-9
+    assert abs(image_diff._text_width("mmmm") - 16 * 1.1 * 4) < 1e-9
+    assert abs(image_diff._text_width("ill") - 16 * 0.4 * 3) < 1e-9
+    assert abs(image_diff._text_width("off") - 16 * (0.68 + 0.5 + 0.5)) < 1e-9
+    assert abs(image_diff._text_width("DARK MODE") - 16 * (0.85 * 7 + 0.4 + 1.1)) < 1e-9
+    assert abs(image_diff._text_width("100%") - 16 * (0.62 * 3 + 1.0)) < 1e-9
     assert abs(image_diff._text_width("ﾛｸﾞｲﾝ") - 16 * 0.6 * 5) < 1e-9
     assert image_diff._text_width("e\u0301") == image_diff._text_width("e")
     assert image_diff._text_width("A\u20dd") == image_diff._text_width("A")
@@ -2048,10 +2060,23 @@ def test_side_by_side_svg_puts_the_same_labels_on_both_panels():
     assert image_diff._text_width("👍🏽") == 16 * 1.3 * 2
     assert image_diff._text_width("🇯🇵") == 16 * 1.3 * 2
     assert image_diff._text_width("1️⃣") == 16 * 1.3
+    # 24-letter English labels fit a 390 px phone panel (pill stays inside).
+    phone = _tiny_png(390, 80, (0, 128, 0, 255))
+    phone_svg = image_diff.side_by_side_svg(
+        phone, phone, left_label="Before redesign (mobile)", right_label="After: new checkout flow"
+    )
+    before_box = image_diff._panel_label_box(0, 0, 390, 80, "Before redesign (mobile)", "top-left")
+    after_box = image_diff._panel_label_box(390, 0, 390, 80, "After: new checkout flow", "top-left")
+    assert before_box[2] <= 390 and after_box[2] <= 390
+    assert ">Before redesign (mobile)</text>" in phone_svg
+    assert ">After: new checkout flow</text>" in phone_svg
     wide_panels = _tiny_png(400, 80, (255, 0, 0, 255))
     fitted = image_diff.side_by_side_svg(wide_panels, wide_panels, left_label="DARK MODE", right_label="✅")
     assert "lengthAdjust" not in fitted and "textLength" not in fitted
+    assert 'text-anchor="middle"' in fitted
     assert ">DARK MODE</text>" in fitted and ">✅</text>" in fitted
+    dark_box = image_diff._panel_label_box(0, 0, 400, 80, "DARK MODE", "top-left")
+    assert f'x="{image_diff._svg_number(dark_box[0] + dark_box[2] / 2)}"' in fitted
     for size in ((0, 10), (10, 0)):
         try:
             image_diff._panel_label_box(0, 0, *size, "前", "top-left")
@@ -2166,18 +2191,36 @@ def test_compose_label_ink_stays_inside_the_pill(browser_name):
         "Wi-Fi",
         "off",
         "After",
+        "mmmm",
+        "WWWW",
+        "Before redesign (mobile)",
+        "After: new checkout flow",
         "👍🏽",
         "🇯🇵",
         "1️⃣",
         "👨‍👩‍👧",
     )
+    latin = {
+        "ill",
+        "Wi-Fi",
+        "off",
+        "After",
+        "DARK MODE",
+        "mmmm",
+        "WWWW",
+        "Before redesign (mobile)",
+        "After: new checkout flow",
+        "OFF",
+        "BEFORE",
+        "100%",
+    }
     parts = []
     for label in samples:
         parts.append(image_diff.side_by_side_svg(left, right, left_label=label, right_label="後"))
     html = "<!doctype html><meta charset=utf-8><body style='margin:0;background:#fff'>" + "".join(parts) + "</body>"
     with sync_playwright() as pw:
         browser = getattr(pw, browser_name).launch()
-        page = browser.new_page(viewport={"width": 900, "height": 1400})
+        page = browser.new_page(viewport={"width": 900, "height": 1800})
         page.set_content(html, wait_until="load")
         page.evaluate("() => document.fonts && document.fonts.ready")
         measured = page.evaluate(
@@ -2205,6 +2248,7 @@ def test_compose_label_ink_stays_inside_the_pill(browser_name):
     for row in measured:
         for side in ("left", "right", "top", "bottom"):
             assert row[side] >= -0.05, (browser_name, row)
+        assert abs(row["left"] - row["right"]) <= 3, (browser_name, row)
         if row["label"] == "後":
             continue
         if row["measured"] <= 0:
@@ -2212,5 +2256,7 @@ def test_compose_label_ink_stays_inside_the_pill(browser_name):
             continue
         estimated = image_diff._text_width(row["label"])
         assert estimated >= row["measured"] - 0.05, (browser_name, row, estimated)
+        if row["label"] in latin:
+            assert estimated <= row["measured"] * 1.5 + 0.05, (browser_name, row, estimated)
     if unmeasurable:
         pytest.skip("could not measure ink width for: " + ", ".join(unmeasurable))

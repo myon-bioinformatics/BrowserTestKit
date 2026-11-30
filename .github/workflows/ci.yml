@@ -365,9 +365,21 @@ jobs:
             echo 'headless shell libraries are present; skipping apt'
           fi
       - name: Noto CJK and color emoji fonts
+        timeout-minutes: 5
         run: |
-          sudo apt-get update -qq
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends fonts-noto-cjk fonts-noto-color-emoji
+          packages=()
+          if ! fc-list :lang=ja | grep -q .; then
+            packages+=(fonts-noto-cjk)
+          fi
+          if ! fc-list | grep -qi 'color emoji'; then
+            packages+=(fonts-noto-color-emoji)
+          fi
+          if [ "${#packages[@]}" -eq 0 ]; then
+            echo 'CJK and color emoji fonts are present; skipping apt'
+          else
+            sudo apt-get update -qq
+            sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${packages[@]}"
+          fi
       - name: Node launch tests (py_launch --site; observe, act, scenario in Chromium)
         run: |
           BTK_PYTHON="$(uv run --locked --no-dev --group browser-test --group pages python -c 'import sys; print(sys.executable)')"
@@ -465,9 +477,21 @@ jobs:
         timeout-minutes: 6
         run: uv run --locked --no-dev --group browser-test --group pages python -m playwright install firefox webkit
       - name: Noto CJK and color emoji fonts
+        timeout-minutes: 5
         run: |
-          sudo apt-get update -qq
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends fonts-noto-cjk fonts-noto-color-emoji
+          packages=()
+          if ! fc-list :lang=ja | grep -q .; then
+            packages+=(fonts-noto-cjk)
+          fi
+          if ! fc-list | grep -qi 'color emoji'; then
+            packages+=(fonts-noto-color-emoji)
+          fi
+          if [ "${#packages[@]}" -eq 0 ]; then
+            echo 'CJK and color emoji fonts are present; skipping apt'
+          else
+            sudo apt-get update -qq
+            sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${packages[@]}"
+          fi
       - name: Run Firefox and WebKit browser tests with JUnit
         env:
           BTK_BROWSER_ENGINES: firefox,webkit
