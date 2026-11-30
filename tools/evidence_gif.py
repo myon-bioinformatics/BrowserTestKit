@@ -269,7 +269,7 @@ class CaptureOverlay:
         frame.onload = () => done();
         document.documentElement.append(frame); })"""
     SEND = "d => document.querySelector('[data-ui-capture]').dispatchEvent(new CustomEvent('ui-capture', {detail: d}))"
-    CLEAR = "<style>html,body,.ui-page{background:transparent!important}</style></head>"
+    CLEAR = "<style>body,.ui-page{background:transparent!important}</style></head>"
 
     def __init__(self, page, steps: int, shoot):
         self.page, self.steps, self.shoot = page, max(1, steps), shoot
@@ -803,7 +803,8 @@ def record(out: Path, shots: list[dict], *, serve_dir: Path | None = None, width
                     context.close()
                 results.append({"label": shot["label"], "url": shot["url"], "viewport": f"{w}x{h}", "steps": done,
                                 "status": "pass" if ok else "fail", "errors": errors, "allowed": allowed,
-                                "external": sorted(set(external)), "generator": generator})
+                                "external": sorted(set(external)), "generator": generator,
+                                "overlay": show.state() if show.frame is not None else None})     # 🎬 what the overlay showed last
             captured = time.monotonic()
             encoded = None
             if kernel is not None:
