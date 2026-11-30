@@ -8,10 +8,11 @@
 <!-- A div dialog; shut, it stays rendered, faded out and aria-hidden (so only aria-hidden says it is closed). Each behaviour is right unless ?break= names it (comma separated); with no ?break every one is broken.
      role: no role=dialog · focus: focus stays outside · background: no scrim, page not inert · escape: Escape ignored
      return: focus not returned · hover: the close button shows only on hover · once: the opener works only once
-     noclose: no close button · none: nothing broken -->
+     noclose: no close button · none: nothing broken.
+     The button with no name at all is always there: the close-button search passes over it. -->
 <main id="page"><h1>Dialog</h1><button id="open" type="button">設定を開く</button><button id="bg" type="button">背景のボタン</button></main>
 <div id="scrim" hidden></div>
-<div id="dlg" aria-hidden="true"><h2>設定</h2><label>名前 <input id="name"></label><button type="button" id="close">閉じる</button></div>
+<div id="dlg" aria-hidden="true"><h2>設定</h2><label>名前 <input id="name"></label><button type="button" id="mystery"></button><button type="button" id="close">閉じる</button></div>
 <script>
 const query = new URLSearchParams(location.search).get('break');
 const broken = (name) => query === null || query.split(',').includes(name);
