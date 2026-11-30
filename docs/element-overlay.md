@@ -110,3 +110,10 @@ Output data adheres to schema `btk-element-overlay/1`:
   For `cushion`, contrast is measured on the colour after source-over compositing onto the page. For `outline`, it is
   white against the dark edge. `cushion` and `outline` stay at least 4.5:1 on white, black, mid grey, and saturated
   backgrounds. The default `pill` colour (`#e53935` with white letters) is left as it is.
+  The GIF `frame` step does not take `label_style` (it is not in `MARK_KEYS`). A band SVG is 32 px taller than the
+  viewport, and `draw_frame` pins the overlay at `top:0`, which would shift the marks down and paint the strip over
+  the page. `band`, `cushion`, and `outline` remain available on `mark_svg()` and the CLI.
+  Band labels sit at the mark's x, clamped to the viewport. If that would overlap a label already in the strip, the
+  label moves to the free gap closest to the mark's x (the left gap when two are equally close). A label wider than
+  the band, or a set of labels that cannot sit side by side without overlap, raises ValueError. Labels are not
+  ellipsized and do not wrap to a second row.

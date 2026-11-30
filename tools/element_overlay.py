@@ -195,7 +195,10 @@ def build_highlight_css(
 # ---- 🔲 marks: one drawer for evidence_gif's frame step and the svg overlay ----------------------------------------------
 
 MARK_SHAPES = ("rect", "ellipse", "triangle", "arrow")
-MARK_KEYS = ("shape", "color", "width", "pad", "label", "number", "spotlight", "label_style")
+MARK_KEYS = ("shape", "color", "width", "pad", "label", "number", "spotlight")
+# label_style is a mark_svg / CLI option only. evidence_gif's frame step allows MARK_KEYS;
+# a band SVG is 32 px taller than the viewport, and draw_frame pins it at top:0, which would
+# shift the marks down and paint the strip over the page.
 MARK_FONT = "Meiryo, 'Hiragino Sans', 'Noto Sans CJK JP', 'Yu Gothic', sans-serif"
 MARK_TEXT = 16                       # px: label and badge text; the label box is 32 high (8 above and below)
 MARK_LABEL_STYLES = ("pill", "band", "cushion", "outline")
@@ -279,6 +282,48 @@ def _overlaps(a: tuple, b: tuple) -> bool:
     return a[0] < b[0] + b[2] and b[0] < a[0] + a[2] and a[1] < b[1] + b[3] and b[1] < a[1] + a[3]
 
 
+def _band_label_x(lw: float, preferred: float, occupied: list, vw: float) -> float:
+    """x in [0, vw-lw] closest to preferred that does not overlap occupied boxes. Raises ValueError if none."""
+    def overlaps(lx: float) -> bool:
+        return any(_overlaps((lx, 0, lw, LABEL_BAND), other) for other in occupied)
+
+    preferred = min(max(preferred, 0), vw - lw)
+    if not overlaps(preferred):
+        return preferred
+    blocked = sorted((other[0], other[0] + other[2]) for other in occupied)
+    gaps = []
+    cursor = 0.0
+    for start, end in blocked:
+        if start - cursor >= lw:
+            gaps.append((cursor, start))
+        cursor = max(cursor, end)
+    if vw - cursor >= lw:
+        gaps.append((cursor, vw))
+    best = None
+    for start, end in gaps:
+        cx = min(max(preferred, start), end - lw)
+        key = (abs(cx - preferred), cx)
+        if best is None or key < (abs(best - preferred), best):
+            best = cx
+    if best is None:
+        raise ValueError("the labels do not fit the band")
+    return best
+
+
+def _place_band_labels(items: list, vw: float) -> list:
+    """Place each band label at the mark's x when free, else the closest free gap. Raises ValueError if a label
+    is wider than the band, or if the labels cannot sit side by side without overlap."""
+    occupied, placed = [], []
+    for label, x in items:
+        lw = _text_width(label) + 16
+        if lw > vw:
+            raise ValueError("the label does not fit the band")
+        lx = _band_label_x(lw, x, occupied, vw)
+        occupied.append((lx, 0, lw, LABEL_BAND))
+        placed.append((label, lx))
+    return placed
+
+
 def mark_svg(marks: List[Dict[str, Any]], viewport: Union[tuple, list], *, attributes: str = "") -> str:
     """One viewport-sized SVG with every mark: ``{"box": {x, y, width, height}, **check_mark(...)}``.
 
@@ -331,7 +376,7 @@ def mark_svg(marks: List[Dict[str, Any]], viewport: Union[tuple, list], *, attri
             style = mark.get("label_style", "pill")
             lw, lh = _text_width(mark["label"]) + 16, 32
             if style == "band":
-                band_labels.append((mark["label"], x, w))
+                band_labels.append((mark["label"], x))
             else:
                 places += [lambda lw, lh: (x + w + 8, cy - lh / 2), lambda lw, lh: (x, y + h + 8),
                            lambda lw, lh: (x, y - 8 - lh), lambda lw, lh: (x - 8 - lw, cy - lh / 2)]
@@ -353,13 +398,7 @@ def mark_svg(marks: List[Dict[str, Any]], viewport: Union[tuple, list], *, attri
     band = ""
     if band_labels:
         band = f'<rect x="0" y="-{LABEL_BAND}" width="{num(vw)}" height="{LABEL_BAND}" fill="{BAND_FILL}"/>'
-        occupied = []
-        for label, x, w in band_labels:
-            lw = _text_width(label) + 16
-            lx = min(max(x, 8), vw - lw - 8) if vw >= lw + 16 else 0
-            while occupied and any(_overlaps((lx, 0, lw, LABEL_BAND), other) for other in occupied) and lx + 8 + lw <= vw:
-                lx += 8
-            occupied.append((lx, 0, lw, LABEL_BAND))
+        for label, lx in _place_band_labels(band_labels, vw):
             band += (f'<text x="{num(lx + 8)}" y="{num(-LABEL_BAND + 22)}" {text}>{html.escape(label)}</text>')
         return (f'<svg xmlns="http://www.w3.org/2000/svg"{attributes} width="{num(vw)}" height="{num(vh + LABEL_BAND)}" '
                 f'viewBox="0 -{LABEL_BAND} {num(vw)} {num(vh + LABEL_BAND)}">{dim}{"".join(layers)}{band}</svg>')

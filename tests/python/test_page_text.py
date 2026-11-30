@@ -996,10 +996,30 @@ def test_mark_label_styles_keep_the_default_pill_and_meet_contrast():
          {**element_overlay.check_mark({"label": "右", "pad": 0, "label_style": "band"}), "box": {**box, "x": 108}}],
         (392, 848))
     assert two.count("<text ") == 2 and 'fill="#111111"' in two
-    narrow = element_overlay.mark_svg(
-        [{**element_overlay.check_mark({"label": "長いラベル", "pad": 0, "label_style": "band"}), "box": {"x": 0, "y": 0, "width": 8, "height": 8}}],
-        (40, 40))
-    assert 'viewBox="0 -32 40 72"' in narrow
+    packed = element_overlay._place_band_labels([("左", 100), ("右", 108)], 392)
+    assert packed == [("左", 100), ("右", 132)]
+    assert f'x="{element_overlay._svg_number(100 + 8)}"' in two
+    assert f'x="{element_overlay._svg_number(132 + 8)}"' in two
+    try:
+        element_overlay.mark_svg(
+            [{**element_overlay.check_mark({"label": "長いラベル", "pad": 0, "label_style": "band"}),
+              "box": {"x": 0, "y": 0, "width": 8, "height": 8}}],
+            (40, 40))
+    except ValueError as err:
+        assert "does not fit the band" in str(err)
+    else:
+        raise AssertionError("wide band label")
+    # 390 px, three marks around x=300: the old shifter stopped at the right edge and drew them on top of each other.
+    crowded = [("送信ボタン", 300), ("キャンセル", 300), ("戻る", 300)]
+    assert element_overlay._place_band_labels(crowded, 390) == [("送信ボタン", 294), ("キャンセル", 198), ("戻る", 150)]
+    # a gap between two already-placed labels, and two labels that cannot sit side by side
+    assert element_overlay._place_band_labels([("左", 0), ("右", 200), ("中", 10)], 392) == [("左", 0), ("右", 200), ("中", 32)]
+    try:
+        element_overlay._place_band_labels([("あ" * 12, 0), ("い" * 12, 0)], 390)
+    except ValueError as err:
+        assert "do not fit the band" in str(err)
+    else:
+        raise AssertionError("unplaceable band labels")
     backgrounds = {
         "white": (255, 255, 255),
         "black": (0, 0, 0),
