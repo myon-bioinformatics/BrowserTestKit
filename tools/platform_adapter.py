@@ -9,12 +9,16 @@ from pathlib import Path; from urllib.parse import urljoin, urlsplit
 
 
 LAYOUT_JS = r"""cfg => {
-  const failed = [], boxes = [];
+  const failed = [], boxes = [], overlaps = [], unmatched = [];
   const de = document.documentElement;
   if (de.scrollWidth > de.clientWidth + .5) failed.push('horizontal_overflow');
   for (const selector of cfg.elements) {
     const found = document.querySelectorAll(selector);
-    if (found.length !== 1) { failed.push('missing_or_ambiguous:' + selector); continue; }
+    if (found.length !== 1) {
+      failed.push('missing_or_ambiguous:' + selector);
+      unmatched.push({selector, count: found.length});
+      continue;
+    }
     const e = found[0], r = e.getBoundingClientRect(), style = getComputedStyle(e);
     if (r.width <= 0 || r.height <= 0 || style.visibility === 'hidden' || style.display === 'none')
       failed.push('invisible:' + selector);
@@ -26,9 +30,13 @@ LAYOUT_JS = r"""cfg => {
   }
   for (let i=0;i<boxes.length;i++) for(let j=i+1;j<boxes.length;j++) {
     const a=boxes[i], b=boxes[j];
-    if (Math.min(a.x+a.width,b.x+b.width)-Math.max(a.x,b.x) > .5 &&
-        Math.min(a.y+a.height,b.y+b.height)-Math.max(a.y,b.y) > .5)
+    const x = Math.max(a.x, b.x), y = Math.max(a.y, b.y);
+    const width = Math.min(a.x+a.width, b.x+b.width) - x;
+    const height = Math.min(a.y+a.height, b.y+b.height) - y;
+    if (width > .5 && height > .5) {
       failed.push('overlap:' + a.selector + ':' + b.selector);
+      overlaps.push({selectors:[a.selector, b.selector], x, y, width, height});
+    }
   }
   for (const selector of cfg.targets) {
     const e=document.querySelector(selector);
@@ -39,7 +47,7 @@ LAYOUT_JS = r"""cfg => {
     if (!cfg.flutter_semantics && (!top || !(e===top || e.contains(top))))
       failed.push('occluded:' + selector);
   }
-  return {ok:failed.length===0, failed, boxes};
+  return {ok:failed.length===0, failed, boxes, overlaps, unmatched};
 }"""
 
 

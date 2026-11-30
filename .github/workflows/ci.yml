@@ -388,6 +388,7 @@ jobs:
       - name: Run Python browser tests with JUnit (Chromium only)
         env:
           BTK_BROWSER_ENGINES: chromium
+          BTK_LAYOUT_DEMO_DIR: test-results/layout-demo
         run: uv run --locked --no-dev --group browser-test --group pages python -m pytest tests/python -q -m browser --junitxml=test-results/junit/python-browser-3.15.xml
       - name: Preserve browser JUnit
         if: always()

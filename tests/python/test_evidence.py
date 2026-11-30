@@ -2743,3 +2743,26 @@ def test_compose_label_ink_stays_inside_the_pill(browser_name):
             assert estimated <= row["measured"] * 1.5 + 0.05, (browser_name, row, estimated)
     if unmeasurable:
         pytest.skip("could not measure ink width for: " + ", ".join(unmeasurable))
+
+
+@pytest.mark.browser
+def test_layout_checkpoint_reports_and_marks_the_overlap(tmp_path):
+    demo = Path(os.environ.get("BTK_LAYOUT_DEMO_DIR", tmp_path)).resolve()
+    demo.mkdir(parents=True, exist_ok=True)
+    (demo / "index.html").write_text(
+        '<style>button{position:fixed;top:30px;width:80px;height:40px}#a{left:20px}#b{left:80px}</style>'
+        '<button id=a>A</button><button id=b>B</button>', encoding="utf-8")
+    steps = [{"layout": ["#a", "#b", "#missing", "button"]},
+             {"eval": """() => {
+                 if (document.querySelector('[data-btk-frame=once]')) throw Error('stale intersection');
+                 document.querySelector('#b').style.left = '100px';
+             }"""}, {"layout": ["#a", "#b"]}]
+    out = demo / "layout.gif"
+    assert eg.main([str(out), "--serve", str(demo), "--plan",
+                    str(_plan(demo, [{"url": "/index.html", "steps": steps}]))]) == 1
+    shot, = json.loads(out.with_suffix(".json").read_text())["shots"]
+    failed, passed = shot["layout_checks"]
+    assert failed["overlaps"] == [{"selectors": ["#a", "#b"], "x": 80, "y": 30, "width": 20, "height": 40}]
+    assert failed["unmatched"] == [{"selector": "#missing", "count": 0}, {"selector": "button", "count": 2}]
+    assert passed["step"] == 3 and passed["ok"] and shot["status"] == "fail"
+    assert len(gif_blocks(out.read_bytes())["frames"]) >= 3

@@ -121,7 +121,7 @@ def _sibling(name: str):
 overlay = _sibling("element_overlay")       # 🔲 marks: the same drawer as element_overlay --format svg --shape
 cli_args = _sibling("cli_args")             # 🔗 remote_repository · github_links · ls_remote: links assembled one way
 SCHEMA = "btk-evidence-gif/2"
-STEP_KEYS = ("click", "fill", "select", "press", "scroll", "wait", "eval", "record", "zoom", "frame", "overlay", "pointer")
+STEP_KEYS = ("click", "fill", "select", "press", "scroll", "wait", "eval", "record", "zoom", "frame", "overlay", "pointer", "layout")
 FRAME_MARK = "data-btk-frame"         # the overlay's attribute: what clear_frame removes
 CAPTURE_FRAME = "btk-capture"         # 🎬 the name of the iframe that holds PySaiyanWeBoo's capture overlay
 DETECTIONS = ("waiting", "found", "missing")
@@ -169,6 +169,11 @@ def check_step(step) -> dict:
     if not isinstance(step, dict) or len(step) != 1 or next(iter(step)) not in STEP_KEYS:
         raise ValueError(f"step must be one of {', '.join(STEP_KEYS)}: {step!r}")
     kind, value = next(iter(step.items()))
+    if kind == "layout":
+        if (not isinstance(value, list) or not value or not all(isinstance(s, str) and s.strip() for s in value)
+                or len(set(value)) != len(value)):
+            raise ValueError("layout needs distinct, nonempty CSS selectors")
+        return step
     if kind == "record":
         value = {} if value is None else value
         if not isinstance(value, dict) or set(value) - {"every", "for", "clip"}:
@@ -265,12 +270,17 @@ def draw_frame(page, frame: dict) -> str:
             raise ValueError(f"frame: {mark['selector']} has no box (hidden?)")
         marks.append({**mark, "box": box})
     clear_frame(page, kept=True)
+    draw_marks(page, marks, keep=frame["keep"])
+    return "🔲 " + " ".join(m.get("label") or m["selector"] for m in frame["marks"])
+
+
+def draw_marks(page, marks, *, keep=False):
     size = page.evaluate("() => [document.documentElement.clientWidth, document.documentElement.clientHeight]")
-    svg = overlay.mark_svg(marks, size, attributes=f' {FRAME_MARK}="{"keep" if frame["keep"] else "once"}"')
+    svg = overlay.mark_svg(marks, size, attributes=f' {FRAME_MARK}="{"keep" if keep else "once"}"')
     page.evaluate("""svg => { document.documentElement.insertAdjacentHTML('beforeend', svg);
         Object.assign(document.documentElement.lastElementChild.style, { position: 'fixed', left: '0', top: '0', zIndex: '2147483647',
                                                                          pointerEvents: 'none', overflow: 'visible' }); }""", svg)
-    return "🔲 " + " ".join(m.get("label") or m["selector"] for m in frame["marks"])
+
 
 
 class CaptureOverlay:
@@ -501,7 +511,11 @@ def guide_tour(html: str, url: str = "/index.html") -> list[dict]:
     tabs = [(at, re.sub(r"<[^>]+>", "", name).strip() or at) for at, name in tabs if at.rpartition("-")[0] == row]
     shots = [{"label": f"🖥️ {name}", "url": url, "viewport": "1280x800", "steps": [{"click": f"label[for='{at}']"}, {"scroll": 360}]}
              for at, name in tabs] or [{"label": "🖥️ 📘", "url": url, "viewport": "1280x800"}]
-    return shots + [{"label": f"📱 {tabs[0][1] if tabs else '📘'}", "url": url, "viewport": "392x848"}]
+    shots.append({"label": f"📱 {tabs[0][1] if tabs else '📘'}", "url": url, "viewport": "392x848"})
+    if '<div class="ui-door-foot">' in html:
+        for shot in shots:
+            shot.setdefault("steps", []).append({"layout": [".ui-door-foot select", ".ui-door-foot [data-page-size]"]})
+    return shots
 
 
 def is_local(url: str) -> bool:
@@ -849,6 +863,7 @@ def record(out: Path, shots: list[dict], *, serve_dir: Path | None = None, width
                 context = browser.new_context(viewport={"width": w, "height": h}, has_touch=w < 600, is_mobile=w < 600 and browser_name != "firefox")
                 page = context.new_page()
                 page.set_default_timeout(10000)            # a missing selector fails the shot in 10 s, not Playwright's 30 s
+                layouts = []
                 errors: list[str] = []
                 external: list[str] = []
                 generator = None
@@ -886,6 +901,17 @@ def record(out: Path, shots: list[dict], *, serve_dir: Path | None = None, width
                             done.append(capture_step(page, step, captures, w, shot["hold"], budget, group + 1000 * index))
                             show.after(step)
                             show.place(page)
+                        elif "layout" in step:
+                            check = page.evaluate(_sibling("platform_adapter").LAYOUT_JS,
+                                                  {"elements": step["layout"], "targets": []})
+                            layouts.append({"step": group, **check})
+                            if check["overlaps"]:
+                                draw_marks(page, [{**overlay.check_mark({"pad": 0}), "box": rect} for rect in check["overlaps"]])
+                            note = "layout: " + (", ".join(check["failed"]) or "pass")
+                            done.append(note)
+                            show.after(step)
+                            show.place(page)
+                            captures.full(page, w, note, shot["hold"])
                         elif "overlay" in step:
                             done.append(show.apply(step["overlay"]))
                             show.place(page)
@@ -911,6 +937,12 @@ def record(out: Path, shots: list[dict], *, serve_dir: Path | None = None, width
                 finally:
                     allowed = [e for e in errors if any(a in e for a in shot["allow"])]
                     errors = [e for e in errors if e not in allowed]
+                    errors.extend(f"layout step {row['step']}: {reason}" for row in layouts for reason in row["failed"])
+                    completed = {row["step"] for row in layouts}
+                    for number, planned in enumerate(shot["steps"], 1):
+                        if "layout" in planned and number not in completed:
+                            layouts.append({"step": number, "ok": False, "failed": ["not_run"], "selectors": planned["layout"]})
+                            errors.append(f"layout step {number}: not_run")
                     ok = not errors
                     for item in captures.items:
                         note = item.pop("note")
@@ -923,6 +955,7 @@ def record(out: Path, shots: list[dict], *, serve_dir: Path | None = None, width
                     context.close()
                 results.append({"label": shot["label"], "url": shot["url"], "viewport": f"{w}x{h}", "steps": done,
                                 "status": "pass" if ok else "fail", "errors": errors, "allowed": allowed,
+                                **({"layout_checks": layouts} if layouts else {}),
                                 "external": sorted(set(external)), "generator": generator,
                                 "overlay": {**show.state(), "remounts": show.remounts, "place": show.placed and show.placed["place"],
                                             "clashes": show.clashes} if show.frame is not None else None})   # 🎬 what it showed last
