@@ -19,6 +19,20 @@ Exit `0` = identical within tolerance, `1` = differs, `2` = input error or missi
 
 See also [screenshot-evidence.md](screenshot-evidence.md) for how this fits next to `btk.py check-png` and receipt validators.
 
+
+## 前/後の横並べ（`--compose`）
+
+2枚の静止画を左右に並べ、同じ位置（既定は左上）にラベルを付けた SVG を書きます。既定のラベルは「前」と「後」で、`--left-label` / `--right-label` で変えられます（例: on / off）。画像の大きさはそのまま（拡大縮小なし）で、高さが違うときは上揃えです。
+
+これはピクセル差分の数値（changed / bbox / max delta）とは別の機能です。比較の `--clip` / `--viewport-width` / `--tolerance` とは同時に使いません。app_comparison の多環境シート（ページ×環境の格子）や、PSWB のキャプチャ用オーバーレイがページ内に出す最大4枚の 2×2 とも違います。ここはちょうど2枚の証跡を横に並べ、各パネルに同じ位置の短いラベルを付けるだけです。
+
+```bash
+python -S tools/image_diff.py --compose before-after.svg before.png after.png
+python -S tools/image_diff.py --compose on-off.svg a.png b.png --left-label on --right-label off --label-at bottom-right
+```
+
+出力は SVG です。各パネルは PNG の data URI として埋め、ラベルは Meiryo の不透明なピルです。vendored の `pillow_min` には文字を画像へ焼き込むフォントの仕組みが無いため、合成結果は SVG にします。 ラベルに制御文字が含まれるとき、XML 1.0 の Char の範囲外の文字（U+FFFE やサロゲートなど）が含まれるとき、またはピルがパネルに収まらないとき（隣の画像にはみ出すとき）は ValueError にします。文字幅の見積もりは、実測より短くならないように、字の種類ごとの安全側の上限で取ります。幅 0 の文字（Mn / Me / Cf、ZWJ、異体字セレクタ）は 0、半角カナ（East Asian Width H）は 0.6em、絵文字・記号は 1.3em、その他の全角は 1.1em です。英字は、I / i / l / j と狭い記号（. , ' - : ; /）と空白が 0.4em、括弧や ! が 0.46em、f / t / r が 0.5em、J と引用符・*・?・_・バックラッシュ・| が 0.62em、そのほかの小文字が 0.72em、そのほかの大文字が 0.85em、数字が 0.70em、m / w / M / W が 1.13em、そのほかの記号が 1.1em です。絵文字の並び（肌の色、国旗、キーキャップ、ZWJ）は、一番広くなる場合で見積もります（幅が 0 でない絵文字は 1 つ分として数え、キーキャップは 1 つの絵文字幅にします）。`textLength` は使わず、文字は本来の形のまま、`text-anchor="middle"` でピルの中央に置きます。ピルがパネルに収まらないときは、これまでどおり ValueError です。
+
 ## Regression tests
 
 Install test dependencies (`uv run --locked`) and run:

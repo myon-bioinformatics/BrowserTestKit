@@ -2366,3 +2366,308 @@ def test_vendored_pillow_min_matches_lock() -> None:
     import hashlib
     assert entry["sha256"] == hashlib.sha256(data).hexdigest()
     assert entry["ref"] == "main"  # 🔁 own sources follow main
+
+def _tiny_png(width, height, color):
+    return pillow_min.Image.new("RGBA", (width, height), color)
+
+
+def test_side_by_side_svg_puts_the_same_labels_on_both_panels():
+    left = _tiny_png(200, 80, (255, 0, 0, 255))
+    right = _tiny_png(200, 80, (0, 0, 255, 255))
+    svg = image_diff.side_by_side_svg(left, right)
+    assert svg.startswith('<svg xmlns="http://www.w3.org/2000/svg" width="400" height="80"')
+    assert svg.count("<image href=\"data:image/png;base64,") == 2
+    assert 'x="0" y="0" width="200" height="80"/>' in svg
+    assert 'x="200" y="0" width="200" height="80"/>' in svg
+    assert ">前</text>" in svg and ">後</text>" in svg
+    left_box = image_diff._panel_label_box(0, 0, 200, 80, "前", "top-left")
+    right_box = image_diff._panel_label_box(200, 0, 200, 80, "後", "top-left")
+    assert left_box[0] == right_box[0] - 200 and left_box[1] == right_box[1]
+    assert f'x="{image_diff._svg_number(left_box[0])}" y="{image_diff._svg_number(left_box[1])}"' in svg
+    for place in ("top-right", "bottom-left"):
+        placed = image_diff.side_by_side_svg(left, right, position=place)
+        box = image_diff._panel_label_box(0, 0, 200, 80, "前", place)
+        assert f'x="{image_diff._svg_number(box[0])}" y="{image_diff._svg_number(box[1])}"' in placed
+    english = image_diff.side_by_side_svg(left, right, left_label="on", right_label="off", position="bottom-right")
+    assert ">on</text>" in english and ">off</text>" in english
+    on_box = image_diff._panel_label_box(0, 0, 200, 80, "on", "bottom-right")
+    off_box = image_diff._panel_label_box(200, 0, 200, 80, "off", "bottom-right")
+    assert on_box[1] == off_box[1]
+    assert 0 <= on_box[0] and on_box[0] + on_box[2] <= 200
+    assert 200 <= off_box[0] and off_box[0] + off_box[2] <= 400
+    assert f'x="{image_diff._svg_number(on_box[0])}" y="{image_diff._svg_number(on_box[1])}"' in english
+    taller = image_diff.side_by_side_svg(_tiny_png(80, 64, (0, 0, 0, 255)), _tiny_png(96, 48, (255, 255, 255, 255)))
+    assert 'width="176" height="64"' in taller
+    assert 'x="0" y="0" width="80" height="64"/>' in taller
+    assert 'x="80" y="0" width="96" height="48"/>' in taller
+    hostile = image_diff.side_by_side_svg(left, right, left_label="a <b>", right_label="c")
+    assert ">a &lt;b&gt;</text>" in hostile
+    for kwargs in ({"left_label": ""}, {"left_label": " "}, {"left_label": "x" * 81}, {"left_label": 1},
+                   {"left_label": "abc"},
+                   {"right_label": ""}, {"right_label": None}, {"right_label": "x"},
+                   {"position": "centre"}, {"position": "top"}):
+        try:
+            image_diff.side_by_side_svg(left, right, **kwargs)
+        except ValueError:
+            continue
+        raise AssertionError(kwargs)
+    for kwargs in ({"left_label": "a" + chr(10) + "b"}, {"left_label": "a" + chr(9) + "b"},
+                   {"left_label": "ab\ufffe"}, {"left_label": "ab\uffff"}, {"left_label": "a\ud800b"}):
+        try:
+            image_diff.side_by_side_svg(left, right, **kwargs)
+        except ValueError:
+            continue
+        raise AssertionError(kwargs)
+    assert image_diff.check_label("\uF900") == "\uF900"
+    assert image_diff.check_label("\U0001F600") == "\U0001F600"
+    assert image_diff._char_em("W") == 1.13 and image_diff._char_em("m") == 1.13
+    assert image_diff._char_em("w") == 1.13 and image_diff._char_em("M") == 1.13
+    assert image_diff._char_em("I") == 0.4 and image_diff._char_em("i") == 0.4
+    assert image_diff._char_em("l") == 0.4 and image_diff._char_em("j") == 0.4
+    assert image_diff._char_em(".") == 0.4
+    assert image_diff._char_em("f") == 0.5 and image_diff._char_em("t") == 0.5
+    assert image_diff._char_em("r") == 0.5
+    assert image_diff._char_em("b") == 0.72 and image_diff._char_em("o") == 0.72
+    assert image_diff._char_em("A") == 0.85 and image_diff._char_em("H") == 0.85
+    assert image_diff._char_em("J") == 0.62 and image_diff._char_em("*") == 0.62
+    assert image_diff._char_em("\\") == 0.62 and image_diff._char_em("|") == 0.62
+    assert image_diff._char_em("0") == 0.70 and image_diff._char_em("#") == 1.1
+    assert image_diff._char_em("%") == 1.1
+    assert image_diff._char_em(" ") == 0.4 and image_diff._char_em("\u00a0") == 0.4
+    assert image_diff._char_em("-") == 0.4 and image_diff._char_em("(") == 0.46
+    assert image_diff._char_em("✅") == 1.3 and image_diff._char_em("前") == 1.1
+    assert image_diff._char_em("😀") == 1.3
+    assert image_diff._char_em("ﾛ") == 0.6
+    assert image_diff._char_em("\u0301") == 0.0 and image_diff._char_em("\u20dd") == 0.0
+    assert image_diff._char_em("\u200b") == 0.0 and image_diff._char_em("\u200d") == 0.0
+    assert image_diff._char_em("\ufe0f") == 0.0
+    assert abs(image_diff._text_width("WWWWWWWWWW") - 16 * 1.13 * 10) < 1e-9
+    assert abs(image_diff._text_width("mmmm") - 16 * 1.13 * 4) < 1e-9
+    assert abs(image_diff._text_width("ill") - 16 * 0.4 * 3) < 1e-9
+    assert abs(image_diff._text_width("off") - 16 * (0.72 + 0.5 + 0.5)) < 1e-9
+    assert abs(image_diff._text_width("DARK MODE") - 16 * (0.85 * 7 + 0.4 + 1.13)) < 1e-9
+    assert abs(image_diff._text_width("100%") - 16 * (0.70 * 3 + 1.1)) < 1e-9
+    assert abs(image_diff._text_width("UI") - 16 * (0.85 + 0.4)) < 1e-9
+    assert abs(image_diff._text_width("ID") - 16 * (0.4 + 0.85)) < 1e-9
+    assert abs(image_diff._text_width("C:\\tmp") - 16 * (0.85 + 0.4 + 0.62 + 0.5 + 1.13 + 0.72)) < 1e-9
+    assert abs(image_diff._text_width("ﾛｸﾞｲﾝ") - 16 * 0.6 * 5) < 1e-9
+    assert image_diff._text_width("e\u0301") == image_diff._text_width("e")
+    assert image_diff._text_width("A\u20dd") == image_diff._text_width("A")
+    assert image_diff._text_width("a\u200bb") == image_diff._text_width("ab")
+    assert image_diff._text_width("\u200b前") == image_diff._text_width("前")
+    assert image_diff._text_width("✅\ufe0f") == 16 * 1.3
+    family = "👨‍👩‍👧"
+    # widest case: three people, ZWJ is not collapsed
+    assert image_diff._text_width(family) == 16 * 1.3 * 3
+    assert image_diff._text_width("A\u200d") == image_diff._text_width("A")
+    assert image_diff._text_width("👍🏽") == 16 * 1.3 * 2
+    assert image_diff._text_width("🇯🇵") == 16 * 1.3 * 2
+    assert image_diff._text_width("1️⃣") == 16 * 1.3
+    # 24-letter English labels fit a 390 px phone panel (pill stays inside).
+    phone = _tiny_png(390, 80, (0, 128, 0, 255))
+    phone_svg = image_diff.side_by_side_svg(
+        phone, phone, left_label="Before redesign (mobile)", right_label="After: new checkout flow"
+    )
+    before_box = image_diff._panel_label_box(0, 0, 390, 80, "Before redesign (mobile)", "top-left")
+    after_box = image_diff._panel_label_box(390, 0, 390, 80, "After: new checkout flow", "top-left")
+    assert before_box[2] <= 390 and after_box[2] <= 390
+    assert ">Before redesign (mobile)</text>" in phone_svg
+    assert ">After: new checkout flow</text>" in phone_svg
+    wide_panels = _tiny_png(400, 80, (255, 0, 0, 255))
+    fitted = image_diff.side_by_side_svg(wide_panels, wide_panels, left_label="DARK MODE", right_label="✅")
+    assert "lengthAdjust" not in fitted and "textLength" not in fitted
+    assert 'text-anchor="middle"' in fitted
+    assert ">DARK MODE</text>" in fitted and ">✅</text>" in fitted
+    dark_box = image_diff._panel_label_box(0, 0, 400, 80, "DARK MODE", "top-left")
+    assert f'x="{image_diff._svg_number(dark_box[0] + dark_box[2] / 2)}"' in fitted
+    for size in ((0, 10), (10, 0)):
+        try:
+            image_diff._panel_label_box(0, 0, *size, "前", "top-left")
+        except ValueError:
+            continue
+        raise AssertionError(size)
+    try:
+        image_diff._panel_label_box(0, 0, 8, 8, "前", "bottom-right")
+    except ValueError as err:
+        assert "does not fit the panel" in str(err)
+    else:
+        raise AssertionError("cramped panel")
+    # 30 wide CJK letters are 544 px at 1.1 em: they would overlap the other panel on a 390 px screenshot.
+    wide = _tiny_png(390, 80, (0, 128, 0, 255))
+    try:
+        image_diff.side_by_side_svg(wide, wide, left_label="あ" * 30)
+    except ValueError as err:
+        assert "does not fit the panel" in str(err)
+    else:
+        raise AssertionError("wide label")
+    try:
+        image_diff._panel_label_box(0, 0, 40, 20, "前", "top-left")
+    except ValueError as err:
+        assert "does not fit the panel" in str(err)
+    else:
+        raise AssertionError("short panel")
+    class Fake:
+        size = (0, 10)
+        def to_base64(self, data_uri=True):
+            raise AssertionError("should not encode")
+    try:
+        image_diff.side_by_side_svg(Fake(), _tiny_png(80, 48, (0, 0, 0, 255)))
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("zero-size image")
+
+
+def test_help_is_the_first_paragraph(capsys):
+    try:
+        image_diff.main(["--help"])
+    except SystemExit as exc:
+        assert exc.code == 0
+    else:
+        raise AssertionError("help")
+    out = capsys.readouterr().out
+    # argparse wraps the first paragraph; later docstring sections must stay out of --help.
+    assert "Compare two images (files or zip members) and print one line: size, changed" in out
+    assert "pixels, bbox, max delta." in out
+    assert "Needs Python" not in out
+    assert "Source forms:" not in out
+
+
+def test_compose_cli_writes_the_labeled_still_and_skips_the_numeric_diff(tmp_path: Path, capsys) -> None:
+    left, right = FIXTURES / "identical_a.png", FIXTURES / "identical_b.png"
+    out = tmp_path / "before-after.svg"
+    assert image_diff.main([str(left), str(right), "--compose", str(out)]) == 0
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    svg = out.read_text(encoding="utf-8")
+    assert ">前</text>" in svg and ">後</text>" in svg
+    custom = tmp_path / "on-off.svg"
+    assert image_diff.main([str(left), str(right), "--compose", str(custom),
+                            "--left-label", "on", "--right-label", "off", "--label-at", "top-right"]) == 0
+    assert ">on</text>" in custom.read_text(encoding="utf-8") and ">off</text>" in custom.read_text(encoding="utf-8")
+    assert image_diff.main([str(left), str(right), "--compose", str(tmp_path / "x.svg"), "--clip", "0,0,1,1"]) == 2
+    assert "does not take a clip" in capsys.readouterr().err
+    assert image_diff.main([str(left), str(right), "--compose", str(tmp_path / "y.svg"), "--left-label", ""]) == 2
+    assert "left-label" in capsys.readouterr().err
+    assert image_diff.main([str(left), str(right), "--compose", str(tmp_path / "z.svg"), "--tolerance", "1"]) == 2
+    assert "does not take a clip" in capsys.readouterr().err
+    assert image_diff.main([str(left), str(right), "--compose", str(tmp_path / "w.svg"), "--viewport-width", "390"]) == 2
+    assert image_diff.main([str(left), str(right), "--compose", str(tmp_path)]) == 2
+    capsys.readouterr()
+    assert image_diff.main([str(left), str(right), "--tolerance", "256"]) == 2
+    assert "tolerance must be between 0 and 255" in capsys.readouterr().err
+    assert image_diff.main([str(left), str(right)]) == 0
+    assert "changed=0" in capsys.readouterr().out
+    proc = run_image_diff(str(left), str(right), "--compose", str(tmp_path / "cli.svg"))
+    assert proc.returncode == 0, proc.stderr
+    assert ">前</text>" in (tmp_path / "cli.svg").read_text(encoding="utf-8")
+    assert image_diff.main([str(left), str(right), "--compose", str(tmp_path / "ctrl.svg"),
+                            "--left-label", "ab" + chr(1) + "c"]) == 2
+    assert "left-label" in capsys.readouterr().err
+    assert image_diff.main([str(left), str(right), "--compose", str(tmp_path / "wide.svg"),
+                            "--left-label", "あ" * 30]) == 2
+    assert "does not fit the panel" in capsys.readouterr().err
+    assert image_diff.main([str(left), str(right), "--compose", str(tmp_path / "nonchar.svg"),
+                            "--left-label", "ab\ufffe"]) == 2
+    assert "left-label" in capsys.readouterr().err
+    assert image_diff.main([str(left), str(right), "--compose", str(tmp_path / "surrogate.svg"),
+                            "--left-label", "a\ud800b"]) == 2
+    assert "left-label" in capsys.readouterr().err
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize("browser_name", ["chromium", "firefox", "webkit"])
+def test_compose_label_ink_stays_inside_the_pill(browser_name):
+    from playwright.sync_api import sync_playwright
+
+    left = _tiny_png(400, 80, (200, 0, 0, 255))
+    right = _tiny_png(400, 80, (0, 0, 200, 255))
+    samples = (
+        "OFF",
+        "BEFORE",
+        "ﾛｸﾞｲﾝ",
+        "100%",
+        "DARK MODE",
+        "✅",
+        "日本語",
+        "ill",
+        "Wi-Fi",
+        "off",
+        "After",
+        "mmmm",
+        "WWWW",
+        "Before redesign (mobile)",
+        "After: new checkout flow",
+        "UI",
+        "ID",
+        "C:\\tmp",
+        "v1.2.0",
+        "👍🏽",
+        "🇯🇵",
+        "1️⃣",
+        "👨‍👩‍👧",
+    )
+    latin = {
+        "ill",
+        "Wi-Fi",
+        "off",
+        "After",
+        "DARK MODE",
+        "mmmm",
+        "WWWW",
+        "Before redesign (mobile)",
+        "After: new checkout flow",
+        "OFF",
+        "BEFORE",
+        "100%",
+        "UI",
+        "ID",
+        "C:\\tmp",
+        "v1.2.0",
+    }
+    parts = []
+    for label in samples:
+        parts.append(image_diff.side_by_side_svg(left, right, left_label=label, right_label="後"))
+    html = "<!doctype html><meta charset=utf-8><body style='margin:0;background:#fff'>" + "".join(parts) + "</body>"
+    with sync_playwright() as pw:
+        browser = getattr(pw, browser_name).launch()
+        page = browser.new_page(viewport={"width": 900, "height": 2100})
+        page.set_content(html, wait_until="load")
+        page.evaluate("() => document.fonts && document.fonts.ready")
+        measured = page.evaluate(
+            """() => [...document.querySelectorAll('svg')].flatMap((svg) => {
+                const rects = [...svg.querySelectorAll('rect')];
+                const texts = [...svg.querySelectorAll('text')];
+                return texts.map((text, i) => {
+                    const tb = text.getBBox();
+                    const pb = rects[i].getBBox();
+                    const advance = text.getComputedTextLength();
+                    return {
+                        label: text.textContent,
+                        left: tb.x - pb.x,
+                        right: pb.x + pb.width - (tb.x + tb.width),
+                        top: tb.y - pb.y,
+                        bottom: pb.y + pb.height - (tb.y + tb.height),
+                        measured: Math.max(tb.width, advance),
+                    };
+                });
+            })"""
+        )
+        browser.close()
+    assert measured, "no labels"
+    unmeasurable = []
+    for row in measured:
+        for side in ("left", "right", "top", "bottom"):
+            assert row[side] >= -0.05, (browser_name, row)
+        assert abs(row["left"] - row["right"]) <= 3, (browser_name, row)
+        if row["label"] == "後":
+            continue
+        if row["measured"] <= 0:
+            unmeasurable.append(row["label"])
+            continue
+        estimated = image_diff._text_width(row["label"])
+        assert estimated >= row["measured"] - 0.05, (browser_name, row, estimated)
+        if row["label"] in latin:
+            assert estimated <= row["measured"] * 1.5 + 0.05, (browser_name, row, estimated)
+    if unmeasurable:
+        pytest.skip("could not measure ink width for: " + ", ".join(unmeasurable))

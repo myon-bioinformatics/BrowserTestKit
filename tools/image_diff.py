@@ -4,10 +4,14 @@
 Needs Python >=3.11 and the vendored pillow_min module (stdlib only). Optional --clip X,Y,W,H in CSS px,
 scaled by image width / --viewport-width (screenshots taken at devicePixelRatio != 1).
 Source forms: PATH or ZIP::member. Exit 0 = identical (within --tolerance), 1 = differs, 2 = input error.
+
+``--compose OUT.svg`` writes a still side-by-side (left / right) with the same-position labels
+(default 前 / 後); it does not print the numeric diff. Label text is set with ``--left-label`` and
+``--right-label``. This is not a multi-environment sheet, not a 2x2 grid, and not a numeric diff.
 """
 from __future__ import annotations
 
-import argparse, importlib.util, io, math, os, sys, zipfile
+import argparse, html, importlib.util, io, math, os, sys, unicodedata, zipfile
 from pathlib import Path
 
 
@@ -172,6 +176,167 @@ def format_result(result: dict) -> str:
     return " ".join(f"{key}={value}" for key, value in result.items())
 
 
+LABEL_POSITIONS = ("top-left", "top-right", "bottom-left", "bottom-right")
+LABEL_TEXT = 16
+LABEL_HEIGHT = 32
+LABEL_INSET = 8
+LABEL_FONT = "Meiryo, 'Hiragino Sans', 'Noto Sans CJK JP', 'Yu Gothic', sans-serif"
+LABEL_FILL = "#111111"
+LABEL_INK = "#ffffff"
+
+
+def _label_char_allowed(char: str) -> bool:
+    """XML 1.0 Char minus the C0/C1 controls (category Cc), including tab, LF, and CR.
+
+    Allowed: [#x20-#xD7FF] | [#xE000-#xFFFD] | [#x10000-#x10FFFF]. Surrogates, U+FFFE,
+    U+FFFF, and every Cc character are refused.
+    """
+    if unicodedata.category(char) == "Cc":
+        return False
+    code = ord(char)
+    return 0x20 <= code <= 0xD7FF or 0xE000 <= code <= 0xFFFD or 0x10000 <= code <= 0x10FFFF
+
+
+def check_label(value: str, *, what: str = "label") -> str:
+    if (not isinstance(value, str) or not value.strip() or len(value) > 80
+            or any(not _label_char_allowed(char) for char in value)):
+        raise ValueError(f"{what} is 1 to 80 characters of text, with no control characters or characters outside the XML Char range")
+    return value
+
+
+def check_position(value: str) -> str:
+    if value not in LABEL_POSITIONS:
+        raise ValueError("a label position is top-left, top-right, bottom-left, or bottom-right")
+    return value
+
+
+def _is_zero_width(char: str) -> bool:
+    """Marks and format characters that do not advance: Mn / Me / Cf, ZWJ, and variation selectors."""
+    code = ord(char)
+    return unicodedata.category(char) in ("Mn", "Me", "Cf") or code == 0x200D or 0xFE00 <= code <= 0xFE0F
+
+
+def _char_em(char: str) -> float:
+    """A safe upper bound in ems for Meiryo / Noto Sans CJK / Noto Sans / DejaVu: never shorter than the ink.
+
+    Zero-width is 0, halfwidth (East Asian Width H) is 0.6, dingbats and emoji are 1.3,
+    and other wide / CJK letters are 1.1. Latin letters use a per-class cap: ``I`` / ``i`` /
+    ``l`` / ``j`` and narrow punctuation 0.4, ``()[]!`` 0.46, ``f`` / ``t`` / ``r`` 0.5,
+    ``J`` and quotes, ``* ? _``, backslash, and ``|`` 0.62, other lowercase 0.72, other uppercase 0.85,
+    digits 0.70, ``m`` / ``w`` / ``M`` / ``W`` 1.13, and other symbols 1.1.
+    H is checked before the CJK range.
+    """
+    if _is_zero_width(char):
+        return 0.0
+    width = unicodedata.east_asian_width(char)
+    code = ord(char)
+    if width == "H":
+        return 0.6
+    if 0x2600 <= code <= 0x27BF or code >= 0x1F000:
+        return 1.3
+    if width in ("W", "F") or code >= 0x2E80:
+        return 1.1
+    if char in "mwMW":
+        return 1.13
+    if char in "ftr":
+        return 0.5
+    if char in "Iilj.,'-:;/" or unicodedata.category(char) == "Zs":
+        return 0.4
+    if char in "()[]!":
+        return 0.46
+    if "a" <= char <= "z":
+        return 0.72
+    if char in ("J", '"', "*", "?", "_", "`", "\\", "|"):
+        return 0.62
+    if "A" <= char <= "Z":
+        return 0.85
+    if "0" <= char <= "9":
+        return 0.70
+    return 1.1
+
+
+def _text_width(text: str) -> float:
+    """Estimated width of ``text`` at LABEL_TEXT px. The estimate is never short of the ink.
+
+    Emoji sequences use the widest case: each non-zero-width emoji letter counts as one
+    emoji (skin tone, flags, and ZWJ groups are not collapsed). A keycap cluster
+    (``[0-9#*]`` plus U+20E3) is one emoji wide.
+    """
+    total, length = 0.0, len(text)
+    for index, char in enumerate(text):
+        if _is_zero_width(char):
+            continue
+        em = _char_em(char)
+        look = index + 1
+        while look < length and _is_zero_width(text[look]):
+            if text[look] == "\u20e3":
+                em = 1.3
+                break
+            look += 1
+        total += LABEL_TEXT * em
+    return total
+
+
+def _panel_label_box(panel_x: int, panel_y: int, panel_w: int, panel_h: int, text: str, position: str) -> tuple[float, float, float, float]:
+    lw, lh = _text_width(text) + 16, float(LABEL_HEIGHT)
+    if panel_w <= 0 or panel_h <= 0:
+        raise ValueError("a panel must have a positive size")
+    if lw > panel_w or lh > panel_h:
+        raise ValueError("the label does not fit the panel")
+    if "left" in position:
+        lx = panel_x + LABEL_INSET
+    else:
+        lx = panel_x + panel_w - LABEL_INSET - lw
+    if "top" in position:
+        ly = panel_y + LABEL_INSET
+    else:
+        ly = panel_y + panel_h - LABEL_INSET - lh
+    lx = min(max(lx, float(panel_x)), float(panel_x + panel_w - lw))
+    ly = min(max(ly, float(panel_y)), float(panel_y + panel_h - lh))
+    return lx, ly, lw, lh
+
+
+def _svg_number(value: float) -> str:
+    if value == int(value):
+        return str(int(value))
+    return format(value, ".17g")
+
+
+def _label_svg(text: str, x: float, y: float, w: float, h: float) -> str:
+    num = _svg_number
+    ink = f'font-family="{LABEL_FONT}" font-size="{LABEL_TEXT}" font-weight="bold" fill="{LABEL_INK}"'
+    return (f'<rect x="{num(x)}" y="{num(y)}" width="{num(w)}" height="{num(h)}" rx="8" fill="{LABEL_FILL}"/>'
+            f'<text x="{num(x + w / 2)}" y="{num(y + 22)}" text-anchor="middle" {ink}>{html.escape(text)}</text>')
+
+
+def side_by_side_svg(image_a, image_b, *, left_label: str = "前", right_label: str = "後",
+                     position: str = "top-left") -> str:
+    """One still SVG: image A on the left, image B on the right, the same-position labels on each panel.
+
+    Images stay 1:1 (no scaling). A shorter panel is top-aligned. The numeric pixel diff is a separate function.
+    """
+    left_label = check_label(left_label, what="left-label")
+    right_label = check_label(right_label, what="right-label")
+    position = check_position(position)
+    wa, ha = image_a.size
+    wb, hb = image_b.size
+    if wa <= 0 or ha <= 0 or wb <= 0 or hb <= 0:
+        raise ValueError("both images must have a positive size")
+    width, height = wa + wb, max(ha, hb)
+    href_a = image_a.to_base64(data_uri=True)
+    href_b = image_b.to_base64(data_uri=True)
+    box_a = _panel_label_box(0, 0, wa, ha, left_label, position)
+    box_b = _panel_label_box(wa, 0, wb, hb, right_label, position)
+    num = _svg_number
+    return (
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{num(width)}" height="{num(height)}" '
+        f'viewBox="0 0 {num(width)} {num(height)}">'
+        f'<image href="{href_a}" x="0" y="0" width="{num(wa)}" height="{num(ha)}"/>'
+        f'<image href="{href_b}" x="{num(wa)}" y="0" width="{num(wb)}" height="{num(hb)}"/>'
+        f'{_label_svg(left_label, *box_a)}{_label_svg(right_label, *box_b)}</svg>'
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("a")
@@ -179,19 +344,31 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--clip", type=parse_clip, metavar="X,Y,W,H")
     parser.add_argument("--viewport-width", type=finite_positive)
     parser.add_argument("--tolerance", type=int, default=0)
+    parser.add_argument("--compose", metavar="OUT.svg", help="write a labeled left-right still (no numeric diff)")
+    parser.add_argument("--left-label", default="前", help="label on the left image (default 前)")
+    parser.add_argument("--right-label", default="後", help="label on the right image (default 後)")
+    parser.add_argument("--label-at", default="top-left", choices=LABEL_POSITIONS,
+                        help="the same corner on both panels (default top-left)")
     args = parser.parse_args(argv)
 
     if not 0 <= args.tolerance <= 255:
         print("image_diff: tolerance must be between 0 and 255", file=sys.stderr)
         return 2
-    if args.viewport_width is not None and args.viewport_width <= 0:
-        print("image_diff: --viewport-width must be positive", file=sys.stderr)
+    if args.compose and (args.clip is not None or args.viewport_width is not None or args.tolerance != 0):
+        print("image_diff: --compose does not take a clip, viewport width, or tolerance", file=sys.stderr)
         return 2
-    if args.clip is not None and args.viewport_width is None:
-        # CSS clip without viewport width uses 1:1 mapping (scale = image width / viewport omitted).
-        pass
 
     try:
+        if args.compose:
+            svg = side_by_side_svg(
+                load(args.a),
+                load(args.b),
+                left_label=args.left_label,
+                right_label=args.right_label,
+                position=args.label_at,
+            )
+            Path(args.compose).write_text(svg, encoding="utf-8", newline="\n")
+            return 0
         result = compare(
             load(args.a),
             load(args.b),
@@ -199,8 +376,6 @@ def main(argv: list[str] | None = None) -> int:
             viewport_width=args.viewport_width,
             tolerance=args.tolerance,
         )
-    except SystemExit:
-        raise
     except (OSError, KeyError, zipfile.BadZipFile, ValueError) as exc:
         print(f"image_diff: {exc}", file=sys.stderr)
         return 2
