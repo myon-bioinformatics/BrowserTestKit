@@ -972,6 +972,84 @@ def test_svg_overlay_shape_uses_the_mark_drawer():
     assert run.stdout.count("<rect") == 1 and "<circle" not in run.stdout              # one element: no number badge
 
 
+def test_mark_label_styles_keep_the_default_pill_and_meet_contrast():
+    box = {"x": 100, "y": 50, "width": 40, "height": 20}
+    def draw(**look):
+        return element_overlay.mark_svg([{**element_overlay.check_mark({"label": "ここ", "pad": 0, **look}), "box": box}], (392, 848))
+    pill = draw()
+    assert 'rx="8" fill="#e53935"' in pill and 'viewBox="0 0 392 848"' in pill
+    assert 'fill-opacity="0.7"' not in pill and 'paint-order="stroke fill"' not in pill
+    cushion = draw(label_style="cushion")
+    assert 'fill="#000000" fill-opacity="0.7"' in cushion and 'fill="#fff"' in cushion
+    outline = draw(label_style="outline")
+    assert 'fill="#ffffff" stroke="#111111" stroke-width="3" paint-order="stroke fill"' in outline
+    assert "<rect " in outline  # the mark box, not a seat under the letters
+    assert outline.count("<rect") == 1
+    band = draw(label_style="band")
+    assert 'viewBox="0 -32 392 880"' in band and 'height="880"' in band
+    assert 'y="-32" width="392" height="32" fill="#111111"' in band
+    assert ">ここ</text>" in band
+    two = element_overlay.mark_svg(
+        [{**element_overlay.check_mark({"label": "左", "pad": 0, "label_style": "band"}), "box": box},
+         {**element_overlay.check_mark({"label": "右", "pad": 0, "label_style": "band"}), "box": {**box, "x": 108}}],
+        (392, 848))
+    assert two.count("<text ") == 2 and 'fill="#111111"' in two
+    narrow = element_overlay.mark_svg(
+        [{**element_overlay.check_mark({"label": "長いラベル", "pad": 0, "label_style": "band"}), "box": {"x": 0, "y": 0, "width": 8, "height": 8}}],
+        (40, 40))
+    assert 'viewBox="0 -32 40 72"' in narrow
+    backgrounds = {
+        "white": (255, 255, 255),
+        "black": (0, 0, 0),
+        "grey": (128, 128, 128),
+        "red": (255, 0, 0),
+        "green": (0, 255, 0),
+        "blue": (0, 0, 255),
+        "yellow": (255, 255, 0),
+        "magenta": (255, 0, 255),
+        "cyan": (0, 255, 255),
+    }
+    for style in ("cushion", "outline"):
+        for name, bg in backgrounds.items():
+            ink, ground = element_overlay.label_ink_and_ground(style, bg)
+            ratio = element_overlay.contrast_ratio(ink, ground)
+            assert ratio >= 4.5, (style, name, ratio, ink, ground)
+    band_ink, band_ground = element_overlay.label_ink_and_ground("band", (255, 255, 0))
+    assert element_overlay.contrast_ratio(band_ink, band_ground) >= 4.5
+    pill_ink, pill_ground = element_overlay.label_ink_and_ground("pill", (255, 255, 255), color="#e53")
+    assert pill_ink == (255.0, 255.0, 255.0) and pill_ground == (0xEE, 0x55, 0x33)
+    assert element_overlay.contrast_ratio((0, 0, 0), (255, 255, 255)) == element_overlay.contrast_ratio((255, 255, 255), (0, 0, 0))
+    assert element_overlay._hex_rgb("#abc") == (0xAA, 0xBB, 0xCC)
+    try:
+        element_overlay.label_ink_and_ground("glow", (0, 0, 0))
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("bad style")
+    try:
+        element_overlay.check_mark({"label_style": "glow"})
+    except ValueError as err:
+        assert "label_style" in str(err)
+    else:
+        raise AssertionError("bad check_mark")
+
+
+def test_cli_label_style_reaches_the_mark_drawer(capsys, monkeypatch):
+    elements = [{"x": 10, "y": 20, "width": 100, "height": 40, "name": "Login"}]
+    monkeypatch.setattr("sys.stdin", __import__("io").StringIO(__import__("json").dumps(elements)))
+    monkeypatch.setattr("sys.stdin.isatty", lambda: False)
+    assert element_overlay.main(["--format", "svg", "--shape", "rect", "--label-field", "name",
+                                 "--label-style", "outline", "--viewport", "400x300"]) == 0
+    out = capsys.readouterr().out
+    assert 'paint-order="stroke fill"' in out and ">Login</text>" in out
+    run = cli_args.run_cli(
+        ROOT / "tools" / "element_overlay.py", "--format", "svg", "--shape", "rect",
+        "--label-field", "name", "--label-style", "cushion", "--viewport", "400x300",
+        python_options=("-S",), stdin=__import__("json").dumps(elements))
+    assert run.returncode == 0, run.stderr
+    assert 'fill-opacity="0.7"' in run.stdout and ">Login</text>" in run.stdout
+
+
 # ═══ · html builder ══════════════════════════════════════════════════════════════════════════════════════
 
 HTML_BUILDER_SCRIPT = ROOT / "tools" / "html_builder.py"

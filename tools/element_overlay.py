@@ -14,6 +14,8 @@ Stdlib-only; runs under ``python -S``::
 
 🔲 Marks for slides and README GIFs: ``mark_svg(marks, viewport)`` draws ``rect`` / ``ellipse`` / ``triangle`` around a box or an
 ``arrow`` at it, with an optional callout ``label`` (Meiryo), a number badge and a ``spotlight`` that dims everything else.
+A label's look is ``label_style``: ``pill`` (default, opaque), ``band`` (a 32 px strip outside the viewport),
+``cushion`` (a semi-transparent seat), or ``outline`` (white letters with a dark edge).
 ``tools/evidence_gif.py``'s 🔲 frame step and ``--format svg --shape`` here draw with this one function.
 
 Exit codes: 0 OK; 1 assertion failure or no search match; 2 usage or input error.
@@ -193,24 +195,76 @@ def build_highlight_css(
 # ---- 🔲 marks: one drawer for evidence_gif's frame step and the svg overlay ----------------------------------------------
 
 MARK_SHAPES = ("rect", "ellipse", "triangle", "arrow")
-MARK_KEYS = ("shape", "color", "width", "pad", "label", "number", "spotlight")
+MARK_KEYS = ("shape", "color", "width", "pad", "label", "number", "spotlight", "label_style")
 MARK_FONT = "Meiryo, 'Hiragino Sans', 'Noto Sans CJK JP', 'Yu Gothic', sans-serif"
 MARK_TEXT = 16                       # px: label and badge text; the label box is 32 high (8 above and below)
+MARK_LABEL_STYLES = ("pill", "band", "cushion", "outline")
+LABEL_BAND = 32                      # px: off-screen caption strip (same height as evidence_gif's caption)
+CUSHION_FILL = "#000000"
+CUSHION_OPACITY = 0.7
+BAND_FILL = "#111111"
+OUTLINE_FILL = "#ffffff"
+OUTLINE_STROKE = "#111111"
+OUTLINE_WIDTH = 3
+
+
+def _hex_rgb(color: str) -> tuple[float, float, float]:
+    body = color[1:]
+    if len(body) == 3:
+        body = "".join(ch * 2 for ch in body)
+    return tuple(int(body[i:i + 2], 16) for i in (0, 2, 4))
+
+
+def _srgb_linear(channel: float) -> float:
+    value = channel / 255.0
+    return value / 12.92 if value <= 0.04045 else ((value + 0.055) / 1.055) ** 2.4
+
+
+def luminance(rgb: tuple[float, float, float]) -> float:
+    return 0.2126 * _srgb_linear(rgb[0]) + 0.7152 * _srgb_linear(rgb[1]) + 0.0722 * _srgb_linear(rgb[2])
+
+
+def contrast_ratio(first: tuple[float, float, float], second: tuple[float, float, float]) -> float:
+    lighter, darker = luminance(first), luminance(second)
+    if darker > lighter:
+        lighter, darker = darker, lighter
+    return (lighter + 0.05) / (darker + 0.05)
+
+
+def source_over(src: tuple[float, float, float], opacity: float, dst: tuple[float, float, float]) -> tuple[float, float, float]:
+    """sRGB source-over: the colour after painting ``src`` at ``opacity`` onto ``dst`` (channels 0-255)."""
+    return tuple(s * opacity + d * (1.0 - opacity) for s, d in zip(src, dst))
+
+
+def label_ink_and_ground(style: str, background: tuple[float, float, float], *, color: str = "#e53935") -> tuple[tuple[float, float, float], tuple[float, float, float]]:
+    """Ink and the ground it is read against after compositing onto ``background`` (sRGB 0-255)."""
+    if style not in MARK_LABEL_STYLES:
+        raise ValueError("a label style is pill, band, cushion, or outline")
+    if style == "cushion":
+        return ((255.0, 255.0, 255.0), source_over(_hex_rgb(CUSHION_FILL), CUSHION_OPACITY, background))
+    if style == "outline":
+        return (_hex_rgb(OUTLINE_FILL), _hex_rgb(OUTLINE_STROKE))
+    if style == "band":
+        return ((255.0, 255.0, 255.0), _hex_rgb(BAND_FILL))
+    return ((255.0, 255.0, 255.0), _hex_rgb(color))
 
 
 def check_mark(value: Dict[str, Any]) -> Dict[str, Any]:
     """Defaults and limits for one mark's look (``box`` and other keys are the caller's): raises ValueError."""
     mark = {"shape": value.get("shape", "rect"), "color": str(value.get("color", "#e53935")), "width": value.get("width", 4),
-            "pad": value.get("pad", 8), "label": value.get("label"), "number": value.get("number"), "spotlight": value.get("spotlight", False)}
+            "pad": value.get("pad", 8), "label": value.get("label"), "number": value.get("number"), "spotlight": value.get("spotlight", False),
+            "label_style": value.get("label_style", "pill")}
     colour = mark["color"]
     if (mark["shape"] not in MARK_SHAPES or not isinstance(mark["width"], int) or not 1 <= mark["width"] <= 32
             or not isinstance(mark["pad"], int) or not 0 <= mark["pad"] <= 64
             or len(colour) not in (4, 7) or colour[0] != "#" or any(c not in "0123456789abcdefABCDEF" for c in colour[1:])
             or type(mark["spotlight"]) is not bool
+            or mark["label_style"] not in MARK_LABEL_STYLES
             or not (mark["label"] is None or isinstance(mark["label"], str) and 0 < len(mark["label"]) <= 80)
             or not (mark["number"] is None or type(mark["number"]) is int and 0 <= mark["number"] <= 99)):
         raise ValueError(f"a mark: shape {' / '.join(MARK_SHAPES)}, color #rgb or #rrggbb, width 1-32, pad 0-64, "
-                         f"label 1-80 characters, number 0-99, spotlight true/false: {value!r}")
+                         f"label 1-80 characters, number 0-99, spotlight true/false, "
+                         f"label_style {' / '.join(MARK_LABEL_STYLES)}: {value!r}")
     return mark
 
 
@@ -234,7 +288,7 @@ def mark_svg(marks: List[Dict[str, Any]], viewport: Union[tuple, list], *, attri
     num = _svg_number
     padded = [(m["box"]["x"] - m["pad"], m["box"]["y"] - m["pad"], m["box"]["width"] + 2 * m["pad"], m["box"]["height"] + 2 * m["pad"]) for m in marks]
     taken = list(padded)
-    layers, holes = [], []
+    layers, holes, band_labels = [], [], []
     for mark, (x, y, w, h) in zip(marks, padded):
         colour, line = mark["color"], mark["width"]
         cx, cy = x + w / 2, y + h / 2
@@ -272,16 +326,41 @@ def mark_svg(marks: List[Dict[str, Any]], viewport: Union[tuple, list], *, attri
             layers.append(f'<circle cx="{num(bx)}" cy="{num(by)}" r="14" fill="{colour}"/>'
                           f'<text x="{num(bx)}" y="{num(by + 6)}" text-anchor="middle" {text}>{mark["number"]}</text>')
         if mark.get("label"):
+            style = mark.get("label_style", "pill")
             lw, lh = _text_width(mark["label"]) + 16, 32
-            places += [lambda lw, lh: (x + w + 8, cy - lh / 2), lambda lw, lh: (x, y + h + 8),
-                       lambda lw, lh: (x, y - 8 - lh), lambda lw, lh: (x - 8 - lw, cy - lh / 2)]
-            inside = [(lx, ly) for lx, ly in (place(lw, lh) for place in places) if 0 <= lx <= vw - lw and 0 <= ly <= vh - lh]
-            free = [(lx, ly) for lx, ly in inside if not any(_overlaps((lx, ly, lw, lh), other) for other in taken)]
-            lx, ly = (free or inside or [(min(max(x, 0), max(0, vw - lw)), min(y + h + 8, max(0, vh - lh)))])[0]
-            taken.append((lx, ly, lw, lh))
-            layers.append(f'<rect x="{num(lx)}" y="{num(ly)}" width="{num(lw)}" height="{lh}" rx="8" fill="{colour}"/>'
-                          f'<text x="{num(lx + 8)}" y="{num(ly + 22)}" {text}>{html.escape(mark["label"])}</text>')
+            if style == "band":
+                band_labels.append((mark["label"], x, w))
+            else:
+                places += [lambda lw, lh: (x + w + 8, cy - lh / 2), lambda lw, lh: (x, y + h + 8),
+                           lambda lw, lh: (x, y - 8 - lh), lambda lw, lh: (x - 8 - lw, cy - lh / 2)]
+                inside = [(lx, ly) for lx, ly in (place(lw, lh) for place in places) if 0 <= lx <= vw - lw and 0 <= ly <= vh - lh]
+                free = [(lx, ly) for lx, ly in inside if not any(_overlaps((lx, ly, lw, lh), other) for other in taken)]
+                lx, ly = (free or inside or [(min(max(x, 0), max(0, vw - lw)), min(y + h + 8, max(0, vh - lh)))])[0]
+                taken.append((lx, ly, lw, lh))
+                escaped = html.escape(mark["label"])
+                if style == "cushion":
+                    layers.append(f'<rect x="{num(lx)}" y="{num(ly)}" width="{num(lw)}" height="{lh}" rx="8" fill="{CUSHION_FILL}" fill-opacity="0.7"/>'
+                                  f'<text x="{num(lx + 8)}" y="{num(ly + 22)}" {text}>{escaped}</text>')
+                elif style == "outline":
+                    outline = f'font-family="{MARK_FONT}" font-size="{MARK_TEXT}" font-weight="bold" fill="{OUTLINE_FILL}" stroke="{OUTLINE_STROKE}" stroke-width="{OUTLINE_WIDTH}" paint-order="stroke fill"'
+                    layers.append(f'<text x="{num(lx + 8)}" y="{num(ly + 22)}" {outline}>{escaped}</text>')
+                else:
+                    layers.append(f'<rect x="{num(lx)}" y="{num(ly)}" width="{num(lw)}" height="{lh}" rx="8" fill="{colour}"/>'
+                                  f'<text x="{num(lx + 8)}" y="{num(ly + 22)}" {text}>{escaped}</text>')
     dim = (f'<path d="M0 0H{num(vw)}V{num(vh)}H0Z{"".join(holes)}" fill="#000" fill-opacity=".48" fill-rule="evenodd"/>' if holes else "")
+    band = ""
+    if band_labels:
+        band = f'<rect x="0" y="-{LABEL_BAND}" width="{num(vw)}" height="{LABEL_BAND}" fill="{BAND_FILL}"/>'
+        occupied = []
+        for label, x, w in band_labels:
+            lw = _text_width(label) + 16
+            lx = min(max(x, 8), vw - lw - 8) if vw >= lw + 16 else 0
+            while occupied and any(_overlaps((lx, 0, lw, LABEL_BAND), other) for other in occupied) and lx + 8 + lw <= vw:
+                lx += 8
+            occupied.append((lx, 0, lw, LABEL_BAND))
+            band += (f'<text x="{num(lx + 8)}" y="{num(-LABEL_BAND + 22)}" {text}>{html.escape(label)}</text>')
+        return (f'<svg xmlns="http://www.w3.org/2000/svg"{attributes} width="{num(vw)}" height="{num(vh + LABEL_BAND)}" '
+                f'viewBox="0 -{LABEL_BAND} {num(vw)} {num(vh + LABEL_BAND)}">{dim}{"".join(layers)}{band}</svg>')
     return (f'<svg xmlns="http://www.w3.org/2000/svg"{attributes} width="{num(vw)}" height="{num(vh)}" '
             f'viewBox="0 0 {num(vw)} {num(vh)}">{dim}{"".join(layers)}</svg>')
 
@@ -296,7 +375,8 @@ def render_svg_overlay(
         data = annotate_elements(annotation_data, opts) if isinstance(annotation_data, (list, dict)) and "schema" not in annotation_data else annotation_data
         items = data.get("items", []) if isinstance(data, dict) else []
         view = data.get("viewport") if isinstance(data, dict) and data.get("viewport") else {"width": 800.0, "height": 600.0}
-        look = check_mark({"shape": opts["shape"], "color": opts.get("color", "#e53935"), "spotlight": bool(opts.get("spotlight"))})
+        look = check_mark({"shape": opts["shape"], "color": opts.get("color", "#e53935"), "spotlight": bool(opts.get("spotlight")),
+                           "label_style": opts.get("label_style", "pill")})
         field = opts.get("label_field")
         marks = [{**look, "box": item, "number": item["index"] if len(items) > 1 else None,
                   "label": (str(item.get(field) or "")[:80] or None) if field else None} for item in items]
@@ -415,6 +495,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--shape", choices=MARK_SHAPES, help="svg: 🔲 marks (evidence_gif's shapes) instead of boxes and dots")
     parser.add_argument("--label-field", help="svg --shape: callout text from this element field (name, role, selector, ...)")
     parser.add_argument("--spotlight", action="store_true", help="svg --shape: dim everything outside the marks")
+    parser.add_argument("--label-style", choices=MARK_LABEL_STYLES, default="pill",
+                        help="svg --shape: callout look (default pill)")
     parser.add_argument("--out", help="Write output to file instead of stdout")
     args = parser.parse_args(argv)
 
@@ -441,6 +523,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         "shape": args.shape,
         "label_field": args.label_field,
         "spotlight": args.spotlight,
+        "label_style": args.label_style,
     }
 
     if args.format == "css":

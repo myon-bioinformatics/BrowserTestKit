@@ -103,3 +103,10 @@ Output data adheres to schema `btk-element-overlay/1`:
   name field or element ID.
 - `--format svg --shape rect|ellipse|triangle|arrow` (with `--label-field`, `--spotlight`) draws the 🔲 marks
   `tools/evidence_gif.py` puts on screenshots instead of boxes and dots: both go through `mark_svg()`.
+- `--label-style` (or `label_style` on a mark) chooses the callout look. The default is `pill` (the current opaque
+  rounded box, unchanged). `band` is a 32 px strip outside the viewport (the same height as the GIF caption bar,
+  attached above, `viewBox` starts at `-32`). `cushion` is a semi-transparent black seat (`fill-opacity` 0.7) with
+  white letters. `outline` is white letters with a dark edge (`stroke`, `paint-order="stroke fill"`) and no seat.
+  For `cushion`, contrast is measured on the colour after source-over compositing onto the page. For `outline`, it is
+  white against the dark edge. `cushion` and `outline` stay at least 4.5:1 on white, black, mid grey, and saturated
+  backgrounds. The default `pill` colour (`#e53935` with white letters) is left as it is.
