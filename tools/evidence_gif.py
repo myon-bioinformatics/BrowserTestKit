@@ -33,7 +33,7 @@ A shot is ``label|url|WIDTHxHEIGHT`` or, in ``--plan`` JSON, ``{"label", "url", 
   for a theme, ``color_scheme``) — and keeps it up to date after every step; ``{"overlay": "hide"}`` hides it. It is its own sandboxed
   document (``capture_overlay_document``), driven only through its ``ui-capture`` event; clicks go through it, nothing moves, and
   every 📸 still is taken with it hidden; a link or a reload mounts it again on the new page as it was (shown or hidden), and on a
-  phone a page without a viewport meta still gets its phone layout; 🧭 it takes the first corner clear of the 🔲 labels, 12px off the edges. ``detection`` / ``live`` / ``label`` override what the runner would show.
+  phone a page without a viewport meta still gets its phone layout; 🧭 it takes the first corner clear of the 🔲 marks and labels, 12px off the edges. ``detection`` / ``live`` / ``label`` override what the runner would show.
 * ⏺ ``{"record": {"every": 200, "for": 2000, "clip": sel}}`` — frames every ``every`` ms for ``for`` ms (an animation, a
   transition); delays are the measured ones. With ``clip`` only that element's box is captured and laid on the last full
   screenshot, so a spinner costs its own few hundred bytes on the socket instead of the whole page.
@@ -262,7 +262,8 @@ class CaptureOverlay:
     to another document (a link, a reload) the iframe goes with the old one: the overlay is mounted again on the new page, with the
     state it had (shown or hidden), before anything is sent to it. On a phone a page without a viewport meta is laid out 980px wide
     and zoomed out; the iframe is then sized to the screen and scaled back up, so the overlay keeps its phone layout. ``place``
-    keeps it off the 🔲 labels (their boxes are its exclusion zones: it takes the first corner that covers none) and
+    keeps it off the 🔲 marks (each shape, label and badge, cut to the viewport, is an exclusion zone: it takes the first corner
+    that covers none) and
     ``element_overlay.EDGE_MARGIN`` px off the viewport's edges, with a placement attribute on its root that only the kit's own
     style below reads."""
 
@@ -285,9 +286,10 @@ class CaptureOverlay:
              f":root[data-btk-place~=left] .ui-capture{{left:{M}px;right:auto}}:root[data-btk-place~=right] .ui-capture{{left:auto;right:{M}px}}"
              f":root[data-btk-place~=wide] .ui-capture{{left:{M}px;right:{M}px}}</style></head>")
     ZONES = """name => { const f = document.querySelector(`iframe[name="${name}"]`), o = f.getBoundingClientRect(), k = o.width / f.clientWidth;
-        return [...document.querySelectorAll('svg[data-btk-frame] text')].map(t => {    // a 🔲 label's pill or a badge's circle: what its text is on
-            const r = t.previousElementSibling.getBoundingClientRect();            // (a frame takes no label_style: never a bare outline text)
-            return [(r.x - o.x) / k, (r.y - o.y) / k, r.width / k, r.height / k]; }); }"""
+        return [...document.querySelectorAll('svg[data-btk-frame] > :not(path)')].flatMap(e => {   // every 🔲 shape (the mark's rect, ellipse,
+            const r = e.getBoundingClientRect(), x = Math.max(r.left, 0), y = Math.max(r.top, 0),     // triangle, arrow), label and badge but the
+                  w = Math.min(r.right, innerWidth) - x, h = Math.min(r.bottom, innerHeight) - y;   // spotlight's dimming, cut to the viewport
+            return w > 0 && h > 0 ? [[(x - o.x) / k, (y - o.y) / k, w / k, h / k]] : []; }); }"""
     PLACE = """([zones, gap]) => { const root = document.documentElement, box = document.querySelector('[data-ui-capture]');
         const places = box.getBoundingClientRect().width * 2 < innerWidth ? ['top right', 'top left', 'bottom right', 'bottom left']   // a PC's box
                                                                            : ['bottom wide', 'top wide'];   // a sheet as wide as a phone
@@ -375,7 +377,7 @@ class CaptureOverlay:
             raise RuntimeError("overlay: the capture overlay did not start (a Content-Security-Policy against inline scripts?)") from exc
 
     def place(self, page) -> None:
-        """🧭 A shown overlay in the first corner (the phone's sheet: bottom, else top) clear of every 🔲 label by M px; when none is,
+        """🧭 A shown overlay in the first corner (the phone's sheet: bottom, else top) clear of every 🔲 mark and label by M px; when none is,
         the one over the fewest, counted in ``clashes``."""
         if not self.shown:
             return
