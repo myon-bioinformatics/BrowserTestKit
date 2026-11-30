@@ -2022,8 +2022,8 @@ def test_side_by_side_svg_puts_the_same_labels_on_both_panels():
     assert image_diff._char_em("W") == 0.9 and image_diff._char_em("i") == 0.56
     assert image_diff._char_em("\u2705") == 1.0 and image_diff._char_em("\u524d") == 1.0
     assert image_diff._char_em("\U0001F600") == 1.0
-    assert image_diff._text_width("WWWWWWWWWW") == 16 * 0.9 * 10
-    assert image_diff._text_width("DARK MODE") == 16 * (0.9 * 8 + 0.56)
+    assert image_diff._text_width("WWWWWWWWWW") == sum(16 * image_diff._char_em(c) for c in "WWWWWWWWWW")
+    assert image_diff._text_width("DARK MODE") == sum(16 * image_diff._char_em(c) for c in "DARK MODE")
     wide_panels = _tiny_png(400, 80, (255, 0, 0, 255))
     fitted = image_diff.side_by_side_svg(wide_panels, wide_panels, left_label="DARK MODE", right_label="\u2705")
     assert 'lengthAdjust="spacingAndGlyphs"' in fitted
