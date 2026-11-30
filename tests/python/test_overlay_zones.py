@@ -258,10 +258,18 @@ def test_every_kind_of_step_places_the_overlay_in_a_recording(tmp_path):
         ("bottom wide", 0), ("top wide", 0), ("bottom wide", 1), ("top right", 0), ("top left", 0), ("top right", 1)]
 
 
+def _inside(page):
+    """The zones, every one inside the overlay's screen with an area."""
+    fw, fh = page.frame(name="btk-capture").evaluate("[innerWidth, innerHeight]")
+    zones = page.evaluate(eg.CaptureOverlay.ZONES, "btk-capture")
+    assert all(x >= 0 and y >= 0 and zw > 0 and zh > 0 and x + zw <= fw + 0.5 and y + zh <= fh + 0.5 for x, y, zw, zh in zones), zones
+    return zones
+
+
 REN = ("<!doctype html><meta charset=utf-8>{meta}<style>body{{margin:0}}button{{position:fixed;width:56px;height:51px;margin:0}}"
        "#tr{{right:4px;top:4px}}#tl{{left:4px;top:4px}}#br{{right:4px;bottom:4px}}#bl{{left:4px;bottom:4px}}</style>"
        "<button id=tr>⚙</button><button id=tl>≡</button><button id=br>OK</button><button id=bl>←</button>"
-       "<p id=far style=position:absolute;top:3000px;left:40px>far below</p>")
+       "<p id=far style=position:absolute;top:3000px;left:40px>far below</p><p id=side style=position:fixed;top:300px;left:2000px;margin:0>far right</p>")
 
 
 @pytest.mark.browser
@@ -290,18 +298,15 @@ def test_unlabelled_marks_in_the_corners_are_zones_too(tmp_path, browser_name):
                         eg.draw_frame(page, eg.check_step({"frame": {"selector": target, "shape": shape}})["frame"])
                         show.place(page)
                         assert (_check(page)[0], show.placed["hits"]) == (other, 0), (shape, target)
+                        assert _inside(page), (shape, target)                           # a triangle's base runs off the screen: cut
                 eg.clear_frame(page, kept=True)                                        # a corner the overlay does not use: it stays,
                 eg.draw_frame(page, eg.check_step({"frame": {"selector": "#tr" if phone else "#br", "spotlight": True}})["frame"])
                 show.place(page)                                                       # and the spotlight's dimming is no zone
                 assert _check(page)[0] == usual and show.clashes == 0
                 eg.clear_frame(page, kept=True)                                        # a mark off the screen: no zone of its own
-                eg.draw_frame(page, eg.check_step({"frame": [{"selector": "#tl", "shape": "triangle"}, {"selector": "#far"}]})["frame"])
-                frame = page.frame(name="btk-capture")
-                fw, fh = frame.evaluate("[innerWidth, innerHeight]")
-                zones = page.evaluate(eg.CaptureOverlay.ZONES, "btk-capture")
+                eg.draw_frame(page, eg.check_step({"frame": [{"selector": "#tl", "shape": "triangle"}, {"selector": "#far"}, {"selector": "#side"}]})["frame"])
                 shapes = page.evaluate("document.querySelectorAll('svg[data-btk-frame] > :not(path)').length")
-                assert 0 < len(zones) < shapes and all(x >= 0 and y >= 0 and zw > 0 and zh > 0 and x + zw <= fw + 0.5 and y + zh <= fh + 0.5
-                                                       for x, y, zw, zh in zones), (zones, shapes)
+                assert 0 < len(_inside(page)) < shapes - 1                             # below and to the right of the screen: no zones
                 eg.clear_frame(page, kept=True)
                 eg.draw_frame(page, eg.check_step({"frame": ["#tr", "#tl", "#br", "#bl"]})["frame"])   # every corner (numbered: badges too)
                 show.place(page)
