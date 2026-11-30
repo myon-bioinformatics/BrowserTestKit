@@ -2431,10 +2431,12 @@ def test_side_by_side_svg_puts_the_same_labels_on_both_panels():
     assert image_diff._char_em("A") == 0.85 and image_diff._char_em("H") == 0.85
     assert image_diff._char_em("J") == 0.62 and image_diff._char_em("*") == 0.62
     assert image_diff._char_em("\\") == 0.62 and image_diff._char_em("|") == 0.62
+    assert image_diff._char_em("`") == 0.63
     assert image_diff._char_em("0") == 0.70 and image_diff._char_em("#") == 1.1
     assert image_diff._char_em("%") == 1.1
     assert image_diff._char_em(" ") == 0.4 and image_diff._char_em("\u00a0") == 0.4
-    assert image_diff._char_em("-") == 0.4 and image_diff._char_em("(") == 0.46
+    assert image_diff._char_em("-") == 0.42 and image_diff._char_em("/") == 0.42
+    assert image_diff._char_em("(") == 0.46
     assert image_diff._char_em("✅") == 1.3 and image_diff._char_em("前") == 1.1
     assert image_diff._char_em("😀") == 1.3
     assert image_diff._char_em("ﾛ") == 0.6
@@ -2450,6 +2452,9 @@ def test_side_by_side_svg_puts_the_same_labels_on_both_panels():
     assert abs(image_diff._text_width("UI") - 16 * (0.85 + 0.4)) < 1e-9
     assert abs(image_diff._text_width("ID") - 16 * (0.4 + 0.85)) < 1e-9
     assert abs(image_diff._text_width("C:\\tmp") - 16 * (0.85 + 0.4 + 0.62 + 0.5 + 1.13 + 0.72)) < 1e-9
+    assert abs(image_diff._text_width("Wi-Fi") - 16 * (1.13 + 0.4 + 0.42 + 0.85 + 0.4)) < 1e-9
+    assert abs(image_diff._text_width("on/off") - 16 * (0.72 * 2 + 0.42 + 0.72 + 0.5 + 0.5)) < 1e-9
+    assert abs(image_diff._text_width("`ok`") - 16 * (0.63 + 0.72 + 0.72 + 0.63)) < 1e-9
     assert abs(image_diff._text_width("ﾛｸﾞｲﾝ") - 16 * 0.6 * 5) < 1e-9
     assert image_diff._text_width("e\u0301") == image_diff._text_width("e")
     assert image_diff._text_width("A\u20dd") == image_diff._text_width("A")
@@ -2602,6 +2607,8 @@ def test_compose_label_ink_stays_inside_the_pill(browser_name):
         "ID",
         "C:\\tmp",
         "v1.2.0",
+        "on/off",
+        "`ok`",
         "👍🏽",
         "🇯🇵",
         "1️⃣",
@@ -2624,6 +2631,8 @@ def test_compose_label_ink_stays_inside_the_pill(browser_name):
         "ID",
         "C:\\tmp",
         "v1.2.0",
+        "on/off",
+        "`ok`",
     }
     parts = []
     for label in samples:
@@ -2631,7 +2640,7 @@ def test_compose_label_ink_stays_inside_the_pill(browser_name):
     html = "<!doctype html><meta charset=utf-8><body style='margin:0;background:#fff'>" + "".join(parts) + "</body>"
     with sync_playwright() as pw:
         browser = getattr(pw, browser_name).launch()
-        page = browser.new_page(viewport={"width": 900, "height": 2100})
+        page = browser.new_page(viewport={"width": 900, "height": 2200})
         page.set_content(html, wait_until="load")
         page.evaluate("() => document.fonts && document.fonts.ready")
         measured = page.evaluate(

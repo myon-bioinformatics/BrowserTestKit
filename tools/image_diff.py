@@ -217,14 +217,16 @@ def _is_zero_width(char: str) -> bool:
 
 
 def _char_em(char: str) -> float:
-    """A safe upper bound in ems for Meiryo / Noto Sans CJK / Noto Sans / DejaVu: never shorter than the ink.
+    """A safe upper bound in ems: never shorter than the ink.
 
     Zero-width is 0, halfwidth (East Asian Width H) is 0.6, dingbats and emoji are 1.3,
     and other wide / CJK letters are 1.1. Latin letters use a per-class cap: ``I`` / ``i`` /
-    ``l`` / ``j`` and narrow punctuation 0.4, ``()[]!`` 0.46, ``f`` / ``t`` / ``r`` 0.5,
-    ``J`` and quotes, ``* ? _``, backslash, and ``|`` 0.62, other lowercase 0.72, other uppercase 0.85,
-    digits 0.70, ``m`` / ``w`` / ``M`` / ``W`` 1.13, and other symbols 1.1.
-    H is checked before the CJK range.
+    ``l`` / ``j`` and narrow punctuation 0.4, ``-`` / ``/`` 0.42, ``()[]!`` 0.46,
+    ``f`` / ``t`` / ``r`` 0.5, ``J`` and quotes, ``* ? _``, backslash, and ``|`` 0.62,
+    backtick 0.63, other lowercase 0.72, other uppercase 0.85, digits 0.70,
+    ``m`` / ``w`` / ``M`` / ``W`` 1.13, and other symbols 1.1. H is checked before the CJK range.
+
+    CI measures Noto Sans CJK JP. DejaVu Sans Bold and Noto Sans Bold were measured locally.
     """
     if _is_zero_width(char):
         return 0.0
@@ -240,14 +242,18 @@ def _char_em(char: str) -> float:
         return 1.13
     if char in "ftr":
         return 0.5
-    if char in "Iilj.,'-:;/" or unicodedata.category(char) == "Zs":
+    if char in "Iilj.,':;" or unicodedata.category(char) == "Zs":
         return 0.4
+    if char in "-/":
+        return 0.42
     if char in "()[]!":
         return 0.46
     if "a" <= char <= "z":
         return 0.72
-    if char in ("J", '"', "*", "?", "_", "`", "\\", "|"):
+    if char in ("J", '"', "*", "?", "_", "\\", "|"):
         return 0.62
+    if char == "`":
+        return 0.63
     if "A" <= char <= "Z":
         return 0.85
     if "0" <= char <= "9":
