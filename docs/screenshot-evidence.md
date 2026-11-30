@@ -240,6 +240,13 @@ page ──📸 PNG──▶ Python ──(identical? ♻️ skip)──▶ enco
   - A step that takes the page to another document (a link, a form, a reload) takes the iframe with the old one. The kit then
     mounts the overlay again on the new page with the state it had — the values, the seed, shown or hidden — before it sends
     anything; the receipt's `overlay.remounts` counts how often. The new page needs inline scripts too (see the CSP above).
+  - 🧭 After every step the overlay keeps clear of the 🔲 labels. Each label's box (its pill, cushion or badge) is an
+    exclusion zone, plus a gap of `EDGE_MARGIN` px. On a PC the box tries top right, top left, bottom right, then bottom left.
+    On a phone the sheet tries the bottom, then the top. The overlay takes the first place that covers no zone. Every
+    place keeps 12 px from the viewport's edges: on a phone the sheet stands 12 px in from both sides. When no place is
+    clear, it takes the one that covers the fewest labels, and the receipt counts it in `overlay.clashes`. The receipt's
+    `overlay.place` says where the overlay was last. The kit moves it with an attribute on the overlay's own root, read
+    only by the kit's own style. Nothing animates.
   - On a phone (390x844, `is_mobile`) a page without `<meta name="viewport">` is laid out 980px wide and zoomed out to fit.
     The iframe is then sized to the screen (`innerWidth × visualViewport.scale`) and scaled back up, so the overlay keeps its
     phone layout (the bottom sheet) at its normal size instead of the PC box shrunk to 40%. A page the user has zoomed in

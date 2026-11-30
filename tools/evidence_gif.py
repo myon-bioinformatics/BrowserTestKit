@@ -33,7 +33,7 @@ A shot is ``label|url|WIDTHxHEIGHT`` or, in ``--plan`` JSON, ``{"label", "url", 
   for a theme, ``color_scheme``) — and keeps it up to date after every step; ``{"overlay": "hide"}`` hides it. It is its own sandboxed
   document (``capture_overlay_document``), driven only through its ``ui-capture`` event; clicks go through it, nothing moves, and
   every 📸 still is taken with it hidden; a link or a reload mounts it again on the new page as it was (shown or hidden), and on a
-  phone a page without a viewport meta still gets its phone layout. ``detection`` / ``live`` / ``label`` override what the runner would show.
+  phone a page without a viewport meta still gets its phone layout; 🧭 it takes the first corner clear of the 🔲 labels, 12px off the edges. ``detection`` / ``live`` / ``label`` override what the runner would show.
 * ⏺ ``{"record": {"every": 200, "for": 2000, "clip": sel}}`` — frames every ``every`` ms for ``for`` ms (an animation, a
   transition); delays are the measured ones. With ``clip`` only that element's box is captured and laid on the last full
   screenshot, so a spinner costs its own few hundred bytes on the socket instead of the whole page.
@@ -261,7 +261,10 @@ class CaptureOverlay:
     forbids inline scripts or styles cannot show it (the iframe inherits the policy): the step fails and says so. When the page goes
     to another document (a link, a reload) the iframe goes with the old one: the overlay is mounted again on the new page, with the
     state it had (shown or hidden), before anything is sent to it. On a phone a page without a viewport meta is laid out 980px wide
-    and zoomed out; the iframe is then sized to the screen and scaled back up, so the overlay keeps its phone layout."""
+    and zoomed out; the iframe is then sized to the screen and scaled back up, so the overlay keeps its phone layout. ``place``
+    keeps it off the 🔲 labels (their boxes are its exclusion zones: it takes the first corner that covers none) and
+    ``element_overlay.EDGE_MARGIN`` px off the viewport's edges, with a placement attribute on its root that only the kit's own
+    style below reads."""
 
     MOUNT = """([name, html]) => new Promise(done => {
         document.querySelector(`iframe[name="${name}"]`)?.remove();
@@ -276,12 +279,35 @@ class CaptureOverlay:
         frame.onload = () => done();
         document.documentElement.append(frame); })"""
     SEND = "d => document.querySelector('[data-ui-capture]').dispatchEvent(new CustomEvent('ui-capture', {detail: d}))"
-    CLEAR = "<style>body,.ui-page{background:transparent!important}</style></head>"
+    M = overlay.EDGE_MARGIN
+    CLEAR = ("<style>body,.ui-page{background:transparent!important}"          # the kit's placement: corners off the viewport's edges
+             f":root[data-btk-place~=top] .ui-capture{{top:{M}px;bottom:auto}}:root[data-btk-place~=bottom] .ui-capture{{top:auto;bottom:{M}px}}"
+             f":root[data-btk-place~=left] .ui-capture{{left:{M}px;right:auto}}:root[data-btk-place~=right] .ui-capture{{left:auto;right:{M}px}}"
+             f":root[data-btk-place~=wide] .ui-capture{{left:{M}px;right:{M}px}}</style></head>")
+    ZONES = """name => { const f = document.querySelector(`iframe[name="${name}"]`), o = f.getBoundingClientRect(), k = o.width / f.clientWidth;
+        return [...document.querySelectorAll('svg[data-btk-frame] text')].map(t => {    // a 🔲 label: its pill / cushion, a badge's circle, else the text
+            const p = t.previousElementSibling, r = (p && (p.tagName === 'circle' || p.tagName === 'rect' && p.getAttribute('rx') === '8') ? p : t).getBoundingClientRect();
+            return [(r.x - o.x) / k, (r.y - o.y) / k, r.width / k, r.height / k]; }); }"""
+    PLACE = """([zones, gap]) => { const root = document.documentElement, box = document.querySelector('[data-ui-capture]');
+        delete root.dataset.btkPlace;                                   // PySaiyanWeBoo's own layout: a PC's box or a phone's sheet
+        const places = box.getBoundingClientRect().width * 2 < innerWidth ? ['top right', 'top left', 'bottom right', 'bottom left']
+                                                                           : ['bottom wide', 'top wide'];   // a sheet as wide as a phone
+        let best = null;
+        for (const place of places) {
+            root.dataset.btkPlace = place;
+            const r = box.getBoundingClientRect(), hits = zones.filter(([x, y, w, h]) =>
+                r.left < x + w + gap && x - gap < r.right && r.top < y + h + gap && y - gap < r.bottom).length;
+            if (!best || hits < best.hits) best = {place, hits, box: [r.x, r.y, r.width, r.height].map(Math.round)};
+            if (!hits) break;
+        }
+        root.dataset.btkPlace = best.place;
+        return best; }"""
 
     def __init__(self, page, steps: int, shoot):
         self.page, self.steps, self.shoot = page, max(1, steps), shoot
         self.started, self.done, self.detection, self.live, self.seed = time.monotonic(), 0, "waiting", True, None
         self.frame, self.shown, self.label, self.images, self.maximum, self.remounts = None, False, None, [], 99, 0
+        self.placed, self.clashes = None, 0
 
     def state(self) -> dict:
         return {"step": min(self.done, self.steps), "steps": self.steps, "elapsed": round((time.monotonic() - self.started) * 1000),
@@ -349,6 +375,14 @@ class CaptureOverlay:
             self.frame.wait_for_selector("[data-ui-capture-bound]", state="attached", timeout=5000)
         except Exception as exc:
             raise RuntimeError("overlay: the capture overlay did not start (a Content-Security-Policy against inline scripts?)") from exc
+
+    def place(self, page) -> None:
+        """🧭 A shown overlay in the first corner (the phone's sheet: bottom, else top) clear of every 🔲 label by M px; when none is,
+        the one over the fewest, counted in ``clashes``."""
+        if not self.shown:
+            return
+        self.placed = self.frame.evaluate(self.PLACE, [page.evaluate(self.ZONES, CAPTURE_FRAME), self.M])
+        self.clashes += self.placed["hits"] > 0
 
     def after(self, step: dict, ok: bool = True) -> None:
         """What a step tells the overlay: one more step done, and found / missing for a step that looks for an element."""
@@ -804,12 +838,15 @@ def record(out: Path, shots: list[dict], *, serve_dir: Path | None = None, width
                         if "record" in step or "zoom" in step:
                             done.append(capture_step(page, step, captures, w, shot["hold"], budget, group + 1000 * index))
                             show.after(step)
+                            show.place(page)
                         elif "overlay" in step:
                             done.append(show.apply(step["overlay"]))
+                            show.place(page)
                             captures.full(page, w, done[-1], shot["hold"])
                         else:
                             done.append(run_step(page, step))
                             show.after(step)
+                            show.place(page)                           # 🧭 off this step's 🔲 labels
                             png = captures.full(page, w, done[-1], shot["hold"])
                             if "frame" in step:                        # 📸 a marked view is what a slide wants, without the 🎬 overlay
                                 keep_still(show.clean(page) if show.shown else png, frame_what(step["frame"]))
@@ -835,7 +872,8 @@ def record(out: Path, shots: list[dict], *, serve_dir: Path | None = None, width
                 results.append({"label": shot["label"], "url": shot["url"], "viewport": f"{w}x{h}", "steps": done,
                                 "status": "pass" if ok else "fail", "errors": errors, "allowed": allowed,
                                 "external": sorted(set(external)), "generator": generator,
-                                "overlay": {**show.state(), "remounts": show.remounts} if show.frame is not None else None})   # 🎬 what it showed last
+                                "overlay": {**show.state(), "remounts": show.remounts, "place": show.placed and show.placed["place"],
+                                            "clashes": show.clashes} if show.frame is not None else None})   # 🎬 what it showed last
             captured = time.monotonic()
             encoded = None
             if kernel is not None:
