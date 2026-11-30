@@ -996,40 +996,8 @@ def test_mark_label_styles_keep_the_default_pill_and_meet_contrast():
          {**element_overlay.check_mark({"label": "右", "pad": 0, "label_style": "band"}), "box": {**box, "x": 108}}],
         (392, 848))
     assert two.count("<text ") == 2 and 'fill="#111111"' in two
-    packed = element_overlay._place_band_labels([("左", 100), ("右", 108)], 392)
-    assert packed == [("左", 100), ("右", 132)]
     assert f'x="{element_overlay._svg_number(100 + 8)}"' in two
     assert f'x="{element_overlay._svg_number(132 + 8)}"' in two
-    try:
-        element_overlay.mark_svg(
-            [{**element_overlay.check_mark({"label": "長いラベル", "pad": 0, "label_style": "band"}),
-              "box": {"x": 0, "y": 0, "width": 8, "height": 8}}],
-            (40, 40))
-    except ValueError as err:
-        assert "does not fit the band" in str(err)
-    else:
-        raise AssertionError("wide band label")
-    # 390 px, three marks around x=300: packed from the left, then pushed back from the right.
-    crowded = [("送信ボタン", 300), ("キャンセル", 300), ("戻る", 300)]
-    assert element_overlay._place_band_labels(crowded, 390) == [("送信ボタン", 150), ("キャンセル", 246), ("戻る", 342)]
-    assert element_overlay._place_band_labels([("左", 0), ("右", 200), ("中", 10)], 392) == [("左", 0), ("右", 200), ("中", 32)]
-    # two labels that fit in 390 px together, but used to miss a gap and raise
-    pair = [("ログイン画面の上の部分", 110), ("戻るボタン押下", 120)]
-    first_w = element_overlay._text_width(pair[0][0]) + 16
-    second_w = element_overlay._text_width(pair[1][0]) + 16
-    assert first_w + second_w == 320 and first_w + second_w <= 390
-    placed = element_overlay._place_band_labels(pair, 390)
-    assert placed == [("ログイン画面の上の部分", 390 - second_w - first_w), ("戻るボタン押下", 390 - second_w)]
-    assert element_overlay._place_band_labels(list(reversed(pair)), 390) == list(reversed(placed))
-    # a label already at the left stays put while a later one is pushed back
-    assert element_overlay._place_band_labels([("左", 0), ("送信ボタン", 300)], 390) == [("左", 0), ("送信ボタン", 294)]
-    assert element_overlay._place_band_labels([("左", -10)], 392) == [("左", 0)]
-    try:
-        element_overlay._place_band_labels([("あ" * 12, 0), ("い" * 12, 0)], 390)
-    except ValueError as err:
-        assert "do not fit the band" in str(err)
-    else:
-        raise AssertionError("unplaceable band labels")
     backgrounds = {
         "white": (255, 255, 255),
         "black": (0, 0, 0),

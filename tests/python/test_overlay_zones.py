@@ -5,6 +5,7 @@ import importlib.util
 import json
 import re
 from pathlib import Path
+from xml.etree import ElementTree
 
 import pytest
 
@@ -16,6 +17,7 @@ _spec.loader.exec_module(eg)
 eo = eg.overlay
 M = eo.EDGE_MARGIN
 VIEWPORTS = ((390, 844), (1440, 900))
+LONG_LABEL = "保存後の確認画面を開き、権限のある利用者で再実行したあと入力内容と登録結果を確認する👩🏽‍💻🇯🇵1️⃣照合番号 <A&7>"
 
 
 def _labels(svg: str) -> list[tuple[float, float, float, float]]:
@@ -27,7 +29,7 @@ def test_labels_keep_the_edge_margin():
     """A label never touches the viewport's edges: the places beside a box need M px of room, and the fallback is clamped M px in."""
     assert M == 12
     box = lambda x, y, w=40, h=20: {"box": {"x": x, "y": y, "width": w, "height": h}, **eo.check_mark({"label": "保存する"})}
-    lw = eo._text_width("保存する") + 16
+    lw = 4 * eo.MARK_TEXT + 2 * eo.LABEL_INSET
     for (vw, vh), (x, y) in ((v, p) for v in VIEWPORTS for p in ((v[0] - 60, 2), (2, v[1] - 30), (v[0] - 48, v[1] - 24), (-10, -10))):
         (lx, ly, w, h), = _labels(eo.mark_svg([box(x, y)], (vw, vh)))
         assert (w, h) == (lw, 32) and M <= lx <= vw - w - M and M <= ly <= vh - h - M, (vw, x, y, lx, ly)
@@ -44,8 +46,51 @@ def test_labels_keep_the_edge_margin():
         badge = {"box": {"x": x, "y": y, "width": 4, "height": 4}, **eo.check_mark({"number": 1})}
         assert re.search(r'<circle cx="([\d.]+)" cy="([\d.]+)" r="14"', eo.mark_svg([badge], (vw, vh))).groups() == tuple(map(str, want))   # a badge too
     wide = {"box": {"x": 0, "y": 0, "width": 390, "height": 844}, **eo.check_mark({"label": "あ" * 23, "pad": 0})}
-    (lx, ly, w, _), = _labels(eo.mark_svg([wide], (390, 844)))                     # no place at all: clamped to the margin
-    assert (lx, ly) == (M, 844 - 32 - M) and w > 390 - 2 * M
+    (lx, ly, w, h), = _labels(eo.mark_svg([wide], (390, 844)))                     # two lines, clamped to the margin
+    assert (lx, ly, w, h) == (M, 844 - 52 - M, 352, 52)
+
+
+@pytest.mark.parametrize("prefix_size, cluster, stays_on_first_line", [
+    (20, "👩🏽‍💻", False), (20, "🇯🇵", False), (21, "1️⃣", False),
+    (21, "e\u0301", True), (20, "👨‍👩‍👧‍👦", False),
+])
+def test_label_wrap_preserves_clusters_and_the_full_text(prefix_size, cluster, stays_on_first_line):
+    prefix, suffix = "あ" * prefix_size, "保存済み <A&7>"
+    label = prefix + cluster + suffix
+    mark = {**eo.check_mark({"label": label}), "box": {"x": 340, "y": 800, "width": 30, "height": 20}}
+    svg = ElementTree.fromstring(eo.mark_svg([mark], VIEWPORTS[0]))
+    text = svg.find("{*}text")
+    lines = [span.text for span in text.findall("{*}tspan")]
+    assert lines == ([prefix + cluster, suffix] if stays_on_first_line else [prefix, cluster + suffix])
+    assert "".join(text.itertext()) == label
+
+
+@pytest.mark.parametrize("items, expected, height", [
+    ([("送信ボタン", 300), ("キャンセル", 300), ("戻る", 300)],
+     [("送信ボタン", 138, 0), ("キャンセル", 234, 0), ("戻る", 330, 0)], 32),
+    ([("右", 200), ("左", -10), ("中", 10)], [("左", 12, 0), ("中", 44, 0), ("右", 200, 0)], 32),
+    ([("ログイン画面の上の部分", 110), ("戻るボタン押下", 120)],
+     [("ログイン画面の上の部分", 58, 0), ("戻るボタン押下", 250, 0)], 32),
+    ([("左", 0), ("送信ボタン", 300)], [("左", 12, 0), ("送信ボタン", 282, 0)], 32),
+    ([("あ" * 23, 0), ("い" * 12, 0)], [("あ" * 23, 12, 0), ("い" * 12, 12, 52)], 84),
+])
+def test_band_packing_keeps_margins_and_adds_rows(items, expected, height):
+    placed, band_height = eo._place_band_labels(items, 390)
+    assert [("".join(layout.lines), x, y) for layout, x, y in placed] == expected
+    assert band_height == height
+    assert all(M <= x <= 390 - M - layout.width for layout, x, _ in placed)
+
+
+@pytest.mark.parametrize("style", eo.MARK_LABEL_STYLES)
+def test_full_length_label_in_a_tiny_viewport(style):
+    label = "👩🏽‍💻" * 20
+    mark = {**eo.check_mark({"label": label, "label_style": style}),
+            "box": {"x": 10, "y": 10, "width": 12, "height": 12}}
+    svg = ElementTree.fromstring(eo.mark_svg([mark], (40, 40)))
+    text = svg.find("{*}text")
+    assert "".join(text.itertext()) == label
+    assert all(span.text == "👩🏽‍💻" for span in text.findall("{*}tspan"))
+    assert 0 < float(text.get("font-size")) < eo.MARK_TEXT
 
 
 class _Frame:
@@ -118,6 +163,79 @@ PAGE = ("<!doctype html><meta charset=utf-8>{meta}<style>body{{margin:0;font:16p
 META = '<meta name=viewport content="width=device-width,initial-scale=1">'
 
 
+@pytest.mark.browser
+@pytest.mark.parametrize("browser_name", ["chromium", "firefox", "webkit"])
+def test_long_labels_stay_inside_when_rendered(browser_name):
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as pw, getattr(pw, browser_name).launch() as browser:
+        for w, h in VIEWPORTS:
+            phone = w < 600
+            with browser.new_context(viewport={"width": w, "height": h}, has_touch=phone,
+                                     is_mobile=phone and browser_name != "firefox") as context:
+                page = context.new_page()
+                for style in eo.MARK_LABEL_STYLES:
+                    mark = {**eo.check_mark({"label": LONG_LABEL, "label_style": style}),
+                            "box": {"x": w - 48, "y": h - 40, "width": 24, "height": 16}}
+                    page.set_content(META + "<style>body{margin:0}</style>" + eo.mark_svg([mark], (w, h)))
+                    page.evaluate("document.fonts.ready")
+                    measured = page.locator("svg > text").evaluate("""text => {
+                        const lines = [...text.querySelectorAll('tspan')];
+                        const bounds = element => {
+                            const {left, top, right, bottom} = element.getBoundingClientRect();
+                            return [left, top, right, bottom];
+                        };
+                        return {lines: (lines.length ? lines : [text]).map(bounds), text: text.textContent,
+                                frame: text.previousElementSibling.matches('rect[rx="8"],rect[fill="#111111"]')
+                                    ? bounds(text.previousElementSibling) : bounds(text.ownerSVGElement)};
+                    }""")
+                    assert measured["text"] == LONG_LABEL
+                    assert (len(measured["lines"]) > 1) == phone
+                    box_left, box_top, box_right, box_bottom = measured["frame"]
+                    stroke = eo.OUTLINE_WIDTH / 2 if style == "outline" else 0
+                    for left, top, right, bottom in measured["lines"]:
+                        assert max(box_left, M) <= left - stroke < right + stroke <= min(box_right, w - M), (style, measured)
+                        assert box_top <= top - stroke < bottom + stroke <= box_bottom, (style, measured)
+                    if style != "band":
+                        assert all(M <= rect[1] - stroke and rect[3] + stroke <= h - M for rect in measured["lines"])
+                    else:
+                        assert page.locator("svg > rect:first-child").evaluate("(mark) => mark.getBoundingClientRect().top") > box_bottom
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize("browser_name", ["chromium", "firefox", "webkit"])
+def test_capture_overlay_avoids_the_wrapped_label(tmp_path, browser_name):
+    pytest.importorskip("pysaiyanweboo")
+    from playwright.sync_api import sync_playwright
+
+    (tmp_path / "index.html").write_text(PAGE.format(meta=META), encoding="utf-8")
+    with eg.serve(tmp_path) as origin, sync_playwright() as pw, getattr(pw, browser_name).launch() as browser:
+        for w, h in VIEWPORTS:
+            phone = w < 600
+            with browser.new_context(viewport={"width": w, "height": h}, has_touch=phone,
+                                     is_mobile=phone and browser_name != "firefox") as context:
+                page = context.new_page()
+                page.goto(origin + "/index.html")
+                show = eg.CaptureOverlay(page, 1, None)
+                show.apply(eg.check_overlay({"label": "Demo"}, {}))
+                show.place(page)
+                usual, (x, y, _, _) = _check(page)
+                assert usual == ("bottom wide" if phone else "top right")
+                mark_x, mark_y = (40, y - 68) if phone else (x - 140, y + 12)
+                page.locator("#tl").evaluate("""(button, [x, y]) => {
+                    Object.assign(button.style, {left: x + 'px', top: y + 'px', width: '24px', height: '12px'});
+                }""", [mark_x, mark_y])
+                frame = eg.check_step({"frame": {"selector": "#tl", "label": LONG_LABEL, "pad": 0}})["frame"]
+                assert LONG_LABEL in eg.draw_frame(page, frame)
+                if phone:
+                    spans = page.locator("svg[data-btk-frame] tspan")
+                    first, last = spans.first.bounding_box(), spans.last.bounding_box()
+                    assert first["y"] + first["height"] <= y - M
+                    assert last["y"] + last["height"] > y
+                show.place(page)
+                assert (_check(page)[0], show.placed["hits"], show.clashes) == (("top wide" if phone else "top left"), 0, 0)
+
+
 def _frame(*selectors):
     return eg.check_step({"frame": [{"selector": s, "label": f"ここ {s}"} for s in selectors]})["frame"]
 
@@ -179,7 +297,8 @@ def test_a_recording_keeps_the_overlay_off_the_labels(tmp_path):
     and the 📸 stills are the ones of a run without the overlay."""
     pytest.importorskip("pysaiyanweboo")
     (tmp_path / "index.html").write_text(PAGE.format(meta=META), encoding="utf-8")
-    steps = [{"overlay": {"label": "Demo"}}, {"frame": {"selector": "#tr", "label": "右上"}}, {"frame": {"selector": "#bl", "label": "左下", "keep": True}}, {"wait": 0}]
+    steps = [{"overlay": {"label": "Demo"}}, {"frame": {"selector": "#tr", "label": "右上"}},
+             {"frame": {"selector": "#bl", "label": LONG_LABEL, "keep": True}}, {"wait": 0}]
     shots = [{"label": v, "url": "/index.html", "viewport": v, "steps": steps} for v in ("390x844", "1440x900")]
     plain = [{**s, "steps": [x for x in steps if "overlay" not in x]} for s in shots]
     out, bare = tmp_path / "z.gif", tmp_path / "b.gif"

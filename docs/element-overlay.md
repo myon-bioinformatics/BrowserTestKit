@@ -104,20 +104,21 @@ Output data adheres to schema `btk-element-overlay/1`:
 - `--format svg --shape rect|ellipse|triangle|arrow` (with `--label-field`, `--spotlight`) draws the 🔲 marks
   `tools/evidence_gif.py` puts on screenshots instead of boxes and dots: both go through `mark_svg()`.
 - A callout (pill, cushion, outline) keeps `EDGE_MARGIN` (12 px) from every viewport edge. It takes the first place
-  beside the mark (right, below, above, left) that has that much room and covers no other mark or label. If no place
-  has that room, it is clamped 12 px inside the edges. evidence_gif's 🎬 capture overlay keeps the same margin.
-  That overlay also stays clear of every mark this draws, not only of the labels.
+  beside the mark (right, below, above, left) that has that much room and covers no other mark or label. It also
+  tries positions clamped to the margin if the preferred positions are blocked. Labels use the available width
+  and wrap at character boundaries, keeping combining marks and common emoji sequences together. Each line is
+  rendered at 16 px where space permits. The complete label block is used for placement, including all of its
+  wrapped lines. evidence_gif's 🎬 capture overlay keeps the same margin and avoids the marks and wrapped labels.
 - `--label-style` (or `label_style` on a mark) chooses the callout look. The default is `pill` (the current opaque
-  rounded box, unchanged). `band` is a 32 px strip outside the viewport (the same height as the GIF caption bar,
-  attached above, `viewBox` starts at `-32`). `cushion` is a semi-transparent black seat (`fill-opacity` 0.7) with
+  rounded box). `band` is a strip above the viewport, 32 px high for a single row of one-line labels.
+  `cushion` is a semi-transparent black seat (`fill-opacity` 0.7) with
   white letters. `outline` is white letters with a dark edge (`stroke`, `paint-order="stroke fill"`) and no seat.
   For `cushion`, contrast is measured on the colour after source-over compositing onto the page. For `outline`, it is
   white against the dark edge. `cushion` and `outline` stay at least 4.5:1 on white, black, mid grey, and saturated
   backgrounds. The default `pill` colour (`#e53935` with white letters) is left as it is.
-  The GIF `frame` step does not take `label_style` (it is not in `MARK_KEYS`). A band SVG is 32 px taller than the
+  The GIF `frame` step does not take `label_style` (it is not in `MARK_KEYS`). A band SVG is taller than the
   viewport, and `draw_frame` pins the overlay at `top:0`, which would shift the marks down and paint the strip over
   the page. `band`, `cushion`, and `outline` remain available on `mark_svg()` and the CLI.
-  Band labels are taken in mark-x order, packed from the left at each mark's x, then pushed back from the right if
-  they would overflow the viewport. If the widths sum to at most the band width, they always fit. A label wider than
-  the band, or a set whose widths sum to more than the band, raises ValueError. Labels are not ellipsized and do not
-  wrap to a second row.
+  Band labels are ordered by mark x and packed within 12 px side margins. A long label wraps inside its own
+  block. When the next block cannot fit beside the others, it starts a new row. The strip grows above the
+  viewport to keep all label text and the marks visible.
