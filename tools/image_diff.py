@@ -217,46 +217,44 @@ def _is_zero_width(char: str) -> bool:
 
 
 def _char_em(char: str) -> float:
-    """Advance in ems for one character (ZWJ sequences are grouped in ``_text_width``).
+    """A generous advance in ems: never shorter than the ink of Meiryo / Noto Sans CJK / Noto Color Emoji.
 
-    Zero-width is 0, halfwidth (East Asian Width H) is 0.5, dingbats and emoji are 1.2,
-    other wide / CJK letters are 1, ASCII capitals 0.7, digits 0.6, ``%`` 1, and others
-    about half. H is checked before the CJK range so halfwidth katakana stays 0.5.
+    Zero-width is 0, halfwidth (East Asian Width H) is 0.6, dingbats and emoji are 1.3,
+    other wide / CJK letters are 1.1, and Latin letters, digits, and punctuation are 1.0
+    (as wide as a bold ``m`` or ``W``). H is checked before the CJK range.
     """
     if _is_zero_width(char):
         return 0.0
     width = unicodedata.east_asian_width(char)
     code = ord(char)
     if width == "H":
-        return 0.5
-    if 0x2600 <= code <= 0x27BF or code >= 0x1F000:
-        return 1.2
-    if width in ("W", "F") or code >= 0x2E80:
-        return 1.0
-    if "A" <= char <= "Z":
-        return 0.7
-    if "0" <= char <= "9":
         return 0.6
-    if char == "%":
-        return 1.0
-    return 0.56
+    if 0x2600 <= code <= 0x27BF or code >= 0x1F000:
+        return 1.3
+    if width in ("W", "F") or code >= 0x2E80:
+        return 1.1
+    return 1.0
 
 
 def _text_width(text: str) -> float:
-    """Estimated width of ``text`` at LABEL_TEXT px. A ZWJ-joined emoji sequence is one cluster."""
-    total, index, length = 0.0, 0, len(text)
-    while index < length:
-        char = text[index]
+    """Estimated width of ``text`` at LABEL_TEXT px. The estimate is never short of the ink.
+
+    Emoji sequences use the widest case: each non-zero-width emoji letter counts as one
+    emoji (skin tone, flags, and ZWJ groups are not collapsed). A keycap cluster
+    (``[0-9#*]`` plus U+20E3) is one emoji wide.
+    """
+    total, length = 0.0, len(text)
+    for index, char in enumerate(text):
         if _is_zero_width(char):
-            index += 1
             continue
-        total += LABEL_TEXT * _char_em(char)
-        index += 1
-        while index < length and _is_zero_width(text[index]):
-            joined = text[index] == "\u200d"
-            index += 1
-            if joined and index < length and not _is_zero_width(text[index]):
-                index += 1
+        em = _char_em(char)
+        look = index + 1
+        while look < length and _is_zero_width(text[look]):
+            if text[look] == "\u20e3":
+                em = 1.3
+                break
+            look += 1
+        total += LABEL_TEXT * em
     return total
 
 
@@ -287,8 +285,7 @@ def _svg_number(value: float) -> str:
 
 def _label_svg(text: str, x: float, y: float, w: float, h: float) -> str:
     num = _svg_number
-    ink = (f'font-family="{LABEL_FONT}" font-size="{LABEL_TEXT}" font-weight="bold" fill="{LABEL_INK}" '
-           f'textLength="{num(w - 16)}" lengthAdjust="spacingAndGlyphs"')
+    ink = f'font-family="{LABEL_FONT}" font-size="{LABEL_TEXT}" font-weight="bold" fill="{LABEL_INK}"'
     return (f'<rect x="{num(x)}" y="{num(y)}" width="{num(w)}" height="{num(h)}" rx="8" fill="{LABEL_FILL}"/>'
             f'<text x="{num(x + 8)}" y="{num(y + 22)}" {ink}>{html.escape(text)}</text>')
 

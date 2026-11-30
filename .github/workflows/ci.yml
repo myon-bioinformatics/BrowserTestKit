@@ -364,6 +364,10 @@ jobs:
           else
             echo 'headless shell libraries are present; skipping apt'
           fi
+      - name: Noto CJK and color emoji fonts
+        run: |
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends fonts-noto-cjk fonts-noto-color-emoji
       - name: Node launch tests (py_launch --site; observe, act, scenario in Chromium)
         run: |
           BTK_PYTHON="$(uv run --locked --no-dev --group browser-test --group pages python -c 'import sys; print(sys.executable)')"
@@ -460,6 +464,10 @@ jobs:
         if: steps.install_first.outcome == 'failure'
         timeout-minutes: 6
         run: uv run --locked --no-dev --group browser-test --group pages python -m playwright install firefox webkit
+      - name: Noto CJK and color emoji fonts
+        run: |
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends fonts-noto-cjk fonts-noto-color-emoji
       - name: Run Firefox and WebKit browser tests with JUnit
         env:
           BTK_BROWSER_ENGINES: firefox,webkit

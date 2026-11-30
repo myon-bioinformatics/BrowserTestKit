@@ -31,7 +31,7 @@ python -S tools/image_diff.py --compose before-after.svg before.png after.png
 python -S tools/image_diff.py --compose on-off.svg a.png b.png --left-label on --right-label off --label-at bottom-right
 ```
 
-出力は SVG です。各パネルは PNG の data URI として埋め、ラベルは Meiryo の不透明なピルです。vendored の `pillow_min` には文字を画像へ焼き込むフォントの仕組みが無いため、合成結果は SVG にします。 ラベルに制御文字が含まれるとき、XML 1.0 の Char の範囲外の文字（U+FFFE やサロゲートなど）が含まれるとき、またはピルがパネルに収まらないとき（隣の画像にはみ出すとき）は ValueError にします。文字幅の見積もりは、幅 0 の文字（Mn / Me / Cf、ZWJ、異体字セレクタ）を 0、半角カナ（East Asian Width H）を 0.5em、絵文字・記号を 1.2em、その他の全角を 1em、大文字の英字を 0.7em、数字を 0.6em、% を 1em、それ以外を約 0.56em とします。ZWJ でつないだ絵文字の並びは 1 つの塊として数えます。白い文字には `textLength` と `lengthAdjust="spacingAndGlyphs"` を付けてピルの内側に収めます。
+出力は SVG です。各パネルは PNG の data URI として埋め、ラベルは Meiryo の不透明なピルです。vendored の `pillow_min` には文字を画像へ焼き込むフォントの仕組みが無いため、合成結果は SVG にします。 ラベルに制御文字が含まれるとき、XML 1.0 の Char の範囲外の文字（U+FFFE やサロゲートなど）が含まれるとき、またはピルがパネルに収まらないとき（隣の画像にはみ出すとき）は ValueError にします。文字幅の見積もりは、実測より短くならないように広めに取ります。幅 0 の文字（Mn / Me / Cf、ZWJ、異体字セレクタ）は 0、半角カナ（East Asian Width H）は 0.6em、絵文字・記号は 1.3em、その他の全角は 1.1em、英字・数字・記号は一律 1em（太字の m や W に合わせる）です。絵文字の並び（肌の色、国旗、キーキャップ、ZWJ）は、一番広くなる場合で見積もります（幅が 0 でない絵文字は 1 つ分として数え、キーキャップは 1 つの絵文字幅にします）。`textLength` は使わず、文字は本来の形のままピルの内側に収めます。狭い字で余白が少し広くなるのは構いません。ピルがパネルに収まらないときは、これまでどおり ValueError です。
 
 ## Regression tests
 

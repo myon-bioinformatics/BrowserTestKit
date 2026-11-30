@@ -1975,29 +1975,29 @@ def _tiny_png(width, height, color):
 
 
 def test_side_by_side_svg_puts_the_same_labels_on_both_panels():
-    left = _tiny_png(80, 48, (255, 0, 0, 255))
-    right = _tiny_png(80, 48, (0, 0, 255, 255))
+    left = _tiny_png(200, 80, (255, 0, 0, 255))
+    right = _tiny_png(200, 80, (0, 0, 255, 255))
     svg = image_diff.side_by_side_svg(left, right)
-    assert svg.startswith('<svg xmlns="http://www.w3.org/2000/svg" width="160" height="48"')
+    assert svg.startswith('<svg xmlns="http://www.w3.org/2000/svg" width="400" height="80"')
     assert svg.count("<image href=\"data:image/png;base64,") == 2
-    assert 'x="0" y="0" width="80" height="48"/>' in svg
-    assert 'x="80" y="0" width="80" height="48"/>' in svg
+    assert 'x="0" y="0" width="200" height="80"/>' in svg
+    assert 'x="200" y="0" width="200" height="80"/>' in svg
     assert ">前</text>" in svg and ">後</text>" in svg
-    left_box = image_diff._panel_label_box(0, 0, 80, 48, "前", "top-left")
-    right_box = image_diff._panel_label_box(80, 0, 80, 48, "後", "top-left")
-    assert left_box[0] == right_box[0] - 80 and left_box[1] == right_box[1]
+    left_box = image_diff._panel_label_box(0, 0, 200, 80, "前", "top-left")
+    right_box = image_diff._panel_label_box(200, 0, 200, 80, "後", "top-left")
+    assert left_box[0] == right_box[0] - 200 and left_box[1] == right_box[1]
     assert f'x="{image_diff._svg_number(left_box[0])}" y="{image_diff._svg_number(left_box[1])}"' in svg
     for place in ("top-right", "bottom-left"):
         placed = image_diff.side_by_side_svg(left, right, position=place)
-        box = image_diff._panel_label_box(0, 0, 80, 48, "前", place)
+        box = image_diff._panel_label_box(0, 0, 200, 80, "前", place)
         assert f'x="{image_diff._svg_number(box[0])}" y="{image_diff._svg_number(box[1])}"' in placed
     english = image_diff.side_by_side_svg(left, right, left_label="on", right_label="off", position="bottom-right")
     assert ">on</text>" in english and ">off</text>" in english
-    on_box = image_diff._panel_label_box(0, 0, 80, 48, "on", "bottom-right")
-    off_box = image_diff._panel_label_box(80, 0, 80, 48, "off", "bottom-right")
+    on_box = image_diff._panel_label_box(0, 0, 200, 80, "on", "bottom-right")
+    off_box = image_diff._panel_label_box(200, 0, 200, 80, "off", "bottom-right")
     assert on_box[1] == off_box[1]
-    assert 0 <= on_box[0] and on_box[0] + on_box[2] <= 80
-    assert 80 <= off_box[0] and off_box[0] + off_box[2] <= 160
+    assert 0 <= on_box[0] and on_box[0] + on_box[2] <= 200
+    assert 200 <= off_box[0] and off_box[0] + off_box[2] <= 400
     assert f'x="{image_diff._svg_number(on_box[0])}" y="{image_diff._svg_number(on_box[1])}"' in english
     taller = image_diff.side_by_side_svg(_tiny_png(80, 64, (0, 0, 0, 255)), _tiny_png(96, 48, (255, 255, 255, 255)))
     assert 'width="176" height="64"' in taller
@@ -2023,32 +2023,35 @@ def test_side_by_side_svg_puts_the_same_labels_on_both_panels():
         raise AssertionError(kwargs)
     assert image_diff.check_label("\uF900") == "\uF900"
     assert image_diff.check_label("\U0001F600") == "\U0001F600"
-    assert image_diff._char_em("W") == 0.7 and image_diff._char_em("i") == 0.56
-    assert image_diff._char_em("\u2705") == 1.2 and image_diff._char_em("\u524d") == 1.0
-    assert image_diff._char_em("\U0001F600") == 1.2
-    assert image_diff._char_em("ﾛ") == 0.5  # halfwidth katakana, East Asian Width H
-    assert image_diff._char_em("0") == 0.6 and image_diff._char_em("%") == 1.0
+    assert image_diff._char_em("W") == 1.0 and image_diff._char_em("i") == 1.0
+    assert image_diff._char_em("m") == 1.0 and image_diff._char_em("%") == 1.0
+    assert image_diff._char_em("✅") == 1.3 and image_diff._char_em("前") == 1.1
+    assert image_diff._char_em("😀") == 1.3
+    assert image_diff._char_em("ﾛ") == 0.6
     assert image_diff._char_em("\u0301") == 0.0 and image_diff._char_em("\u20dd") == 0.0
     assert image_diff._char_em("\u200b") == 0.0 and image_diff._char_em("\u200d") == 0.0
     assert image_diff._char_em("\ufe0f") == 0.0
-    assert abs(image_diff._text_width("WWWWWWWWWW") - 16 * 0.7 * 10) < 1e-9
-    assert abs(image_diff._text_width("DARK MODE") - (16 * 0.7 * 8 + 16 * 0.56)) < 1e-9
-    assert abs(image_diff._text_width("OFF") - 16 * 0.7 * 3) < 1e-9
-    assert abs(image_diff._text_width("100%") - 16 * (0.6 * 3 + 1.0)) < 1e-9
-    assert image_diff._text_width("ﾛｸﾞｲﾝ") == 16 * 0.5 * 5
+    assert abs(image_diff._text_width("WWWWWWWWWW") - 16 * 1.0 * 10) < 1e-9
+    assert abs(image_diff._text_width("DARK MODE") - 16 * 1.0 * 9) < 1e-9
+    assert abs(image_diff._text_width("ill") - 16 * 1.0 * 3) < 1e-9
+    assert abs(image_diff._text_width("100%") - 16 * 1.0 * 4) < 1e-9
+    assert abs(image_diff._text_width("ﾛｸﾞｲﾝ") - 16 * 0.6 * 5) < 1e-9
     assert image_diff._text_width("e\u0301") == image_diff._text_width("e")
     assert image_diff._text_width("A\u20dd") == image_diff._text_width("A")
     assert image_diff._text_width("a\u200bb") == image_diff._text_width("ab")
-    assert image_diff._text_width("\u200b\u524d") == image_diff._text_width("\u524d")
-    assert image_diff._text_width("\u2705\ufe0f") == 16 * 1.2
-    family = "\U0001F468\u200d\U0001F469\u200d\U0001F467"
-    assert image_diff._text_width(family) == 16 * 1.2
+    assert image_diff._text_width("\u200b前") == image_diff._text_width("前")
+    assert image_diff._text_width("✅\ufe0f") == 16 * 1.3
+    family = "👨‍👩‍👧"
+    # widest case: three people, ZWJ is not collapsed
+    assert image_diff._text_width(family) == 16 * 1.3 * 3
     assert image_diff._text_width("A\u200d") == image_diff._text_width("A")
+    assert image_diff._text_width("👍🏽") == 16 * 1.3 * 2
+    assert image_diff._text_width("🇯🇵") == 16 * 1.3 * 2
+    assert image_diff._text_width("1️⃣") == 16 * 1.3
     wide_panels = _tiny_png(400, 80, (255, 0, 0, 255))
-    fitted = image_diff.side_by_side_svg(wide_panels, wide_panels, left_label="DARK MODE", right_label="\u2705")
-    assert 'lengthAdjust="spacingAndGlyphs"' in fitted
-    dark_w = image_diff._text_width("DARK MODE") + 16
-    assert f'textLength="{image_diff._svg_number(dark_w - 16)}"' in fitted
+    fitted = image_diff.side_by_side_svg(wide_panels, wide_panels, left_label="DARK MODE", right_label="✅")
+    assert "lengthAdjust" not in fitted and "textLength" not in fitted
+    assert ">DARK MODE</text>" in fitted and ">✅</text>" in fitted
     for size in ((0, 10), (10, 0)):
         try:
             image_diff._panel_label_box(0, 0, *size, "前", "top-left")
@@ -2061,7 +2064,7 @@ def test_side_by_side_svg_puts_the_same_labels_on_both_panels():
         assert "does not fit the panel" in str(err)
     else:
         raise AssertionError("cramped panel")
-    # 30 wide CJK letters are 496 px: they would overlap the other panel on a 390 px screenshot.
+    # 30 wide CJK letters are 544 px at 1.1 em: they would overlap the other panel on a 390 px screenshot.
     wide = _tiny_png(390, 80, (0, 128, 0, 255))
     try:
         image_diff.side_by_side_svg(wide, wide, left_label="あ" * 30)
@@ -2159,6 +2162,13 @@ def test_compose_label_ink_stays_inside_the_pill(browser_name):
         "DARK MODE",
         "✅",
         "日本語",
+        "ill",
+        "Wi-Fi",
+        "off",
+        "After",
+        "👍🏽",
+        "🇯🇵",
+        "1️⃣",
         "👨‍👩‍👧",
     )
     parts = []
@@ -2167,7 +2177,7 @@ def test_compose_label_ink_stays_inside_the_pill(browser_name):
     html = "<!doctype html><meta charset=utf-8><body style='margin:0;background:#fff'>" + "".join(parts) + "</body>"
     with sync_playwright() as pw:
         browser = getattr(pw, browser_name).launch()
-        page = browser.new_page(viewport={"width": 900, "height": 900})
+        page = browser.new_page(viewport={"width": 900, "height": 1400})
         page.set_content(html, wait_until="load")
         page.evaluate("() => document.fonts && document.fonts.ready")
         measured = page.evaluate(
@@ -2177,43 +2187,30 @@ def test_compose_label_ink_stays_inside_the_pill(browser_name):
                 return texts.map((text, i) => {
                     const tb = text.getBBox();
                     const pb = rects[i].getBBox();
-                    const fitted = text.getComputedTextLength();
-                    const clone = text.cloneNode(true);
-                    clone.removeAttribute('textLength');
-                    clone.removeAttribute('lengthAdjust');
-                    text.parentNode.appendChild(clone);
-                    const natural = clone.getComputedTextLength();
-                    clone.remove();
+                    const advance = text.getComputedTextLength();
                     return {
                         label: text.textContent,
                         left: tb.x - pb.x,
                         right: pb.x + pb.width - (tb.x + tb.width),
                         top: tb.y - pb.y,
                         bottom: pb.y + pb.height - (tb.y + tb.height),
-                        scale: natural === 0 ? null : fitted / natural,
-                        fitted,
-                        natural,
+                        measured: Math.max(tb.width, advance),
                     };
                 });
             })"""
         )
         browser.close()
     assert measured, "no labels"
-    checked = []
+    unmeasurable = []
     for row in measured:
         for side in ("left", "right", "top", "bottom"):
             assert row[side] >= -0.05, (browser_name, row)
         if row["label"] == "後":
             continue
-        assert row["scale"] is not None, (browser_name, row)
-        # CJK / emoji need Meiryo or Noto Sans CJK. Chromium's headless shell often
-        # falls back to a Latin font (halfwidth kana ~0.75em, 日本語 ~0.75em), so
-        # scale is only checked when the natural width matches those fonts.
-        typical = {"ﾛｸﾞｲﾝ": 40.0, "日本語": 48.0, "✅": 20.0, "👨‍👩‍👧": 20.0}
-        expected = typical.get(row["label"])
-        if expected is not None and abs(row["natural"] - expected) > 0.1 * expected:
+        if row["measured"] <= 0:
+            unmeasurable.append(row["label"])
             continue
-        assert 0.85 <= row["scale"] <= 1.2, (browser_name, row)
-        checked.append(row["label"])
-    for label in ("OFF", "BEFORE", "100%", "DARK MODE"):
-        assert label in checked, (browser_name, checked)
+        estimated = image_diff._text_width(row["label"])
+        assert estimated >= row["measured"] - 0.05, (browser_name, row, estimated)
+    if unmeasurable:
+        pytest.skip("could not measure ink width for: " + ", ".join(unmeasurable))
