@@ -282,46 +282,34 @@ def _overlaps(a: tuple, b: tuple) -> bool:
     return a[0] < b[0] + b[2] and b[0] < a[0] + a[2] and a[1] < b[1] + b[3] and b[1] < a[1] + a[3]
 
 
-def _band_label_x(lw: float, preferred: float, occupied: list, vw: float) -> float:
-    """x in [0, vw-lw] closest to preferred that does not overlap occupied boxes. Raises ValueError if none."""
-    def overlaps(lx: float) -> bool:
-        return any(_overlaps((lx, 0, lw, LABEL_BAND), other) for other in occupied)
-
-    preferred = min(max(preferred, 0), vw - lw)
-    if not overlaps(preferred):
-        return preferred
-    blocked = sorted((other[0], other[0] + other[2]) for other in occupied)
-    gaps = []
-    cursor = 0.0
-    for start, end in blocked:
-        if start - cursor >= lw:
-            gaps.append((cursor, start))
-        cursor = max(cursor, end)
-    if vw - cursor >= lw:
-        gaps.append((cursor, vw))
-    best = None
-    for start, end in gaps:
-        cx = min(max(preferred, start), end - lw)
-        key = (abs(cx - preferred), cx)
-        if best is None or key < (abs(best - preferred), best):
-            best = cx
-    if best is None:
-        raise ValueError("the labels do not fit the band")
-    return best
-
-
 def _place_band_labels(items: list, vw: float) -> list:
-    """Place each band label at the mark's x when free, else the closest free gap. Raises ValueError if a label
-    is wider than the band, or if the labels cannot sit side by side without overlap."""
-    occupied, placed = [], []
-    for label, x in items:
+    """Place band labels so they always fit when the widths sum to at most ``vw``.
+
+    Labels are taken in mark-x order (stable), packed from the left at each mark's x, then
+    any overflow past the right edge is pushed back from the right. A single label wider
+    than the band, or a set whose widths sum to more than ``vw``, raises ValueError.
+    """
+    widths = []
+    for label, _x in items:
         lw = _text_width(label) + 16
         if lw > vw:
             raise ValueError("the label does not fit the band")
-        lx = _band_label_x(lw, x, occupied, vw)
-        occupied.append((lx, 0, lw, LABEL_BAND))
-        placed.append((label, lx))
-    return placed
+        widths.append(lw)
+    if sum(widths) > vw:
+        raise ValueError("the labels do not fit the band")
+    order = sorted(range(len(items)), key=lambda i: (items[i][1], i))
+    placed = [0.0] * len(items)
+    cursor = 0.0
+    for i in order:
+        preferred = min(max(items[i][1], 0.0), vw - widths[i])
+        placed[i] = max(preferred, cursor)
+        cursor = placed[i] + widths[i]
+    if cursor > vw:
+        edge = vw
+        for i in reversed(order):
+            placed[i] = min(placed[i], edge - widths[i])
+            edge = placed[i]
+    return [(items[i][0], placed[i]) for i in range(len(items))]
 
 
 def mark_svg(marks: List[Dict[str, Any]], viewport: Union[tuple, list], *, attributes: str = "") -> str:
