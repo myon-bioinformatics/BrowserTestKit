@@ -170,7 +170,7 @@ def _step(text: str) -> dict:
 
 
 def context_options(name: str, browser_name: str) -> dict:
-    """new_context kwargs for one VIEWPORTS entry. Firefox has no is_mobile, so that record says mobile: false."""
+    """new_context kwargs for one VIEWPORTS entry. Firefox rejects is_mobile, so it keeps only the size and has_touch."""
     options = json.loads(json.dumps(VIEWPORTS[name]))
     if browser_name == "firefox":
         options.pop("is_mobile", None)

@@ -9,7 +9,7 @@
 <body><h1>Tabs</h1>
 <!-- ARIA tabs and radio tabs; each behaviour is right unless ?break= names it (comma separated), and with no ?break every one is broken.
      roles: the panels have no role=tabpanel · two-selected: two tabs are aria-selected · controls: a tab's aria-controls names no element
-     arrows: no arrow-key handling · panel: arrows move the selection but the panel stays · radio-names: the radios do not share a name
+     arrows: no arrow-key handling · lose: an arrow key leaves no tab selected · panel: arrows move the selection but the panel stays · radio-names: the radios do not share a name
      radio-panel: the first radio panel stays shown · none: nothing broken -->
 <div role="tablist" id="aria-tabs" aria-label="ARIA のタブ">
 <button role="tab" id="t1" aria-selected="true" aria-controls="p1" tabindex="0">概要</button>
@@ -33,7 +33,7 @@ if (broken('radio-panel')) document.getElementById('radio-tabs').classList.add('
 const select = (tab) => {
   for (const t of tabs) {
     const on = t === tab, panel = document.getElementById(t.getAttribute('aria-controls'));
-    t.setAttribute('aria-selected', String(on)); t.tabIndex = on ? 0 : -1;
+    t.setAttribute('aria-selected', String(on && !broken('lose'))); t.tabIndex = on ? 0 : -1;
     if (panel && !broken('panel')) panel.hidden = !on;
   }
   tab.focus();

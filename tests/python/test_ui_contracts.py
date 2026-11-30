@@ -358,12 +358,15 @@ def test_tabs_contract_aria_and_radio(browsers, browser_name, viewport):
                                                           {"contract": "tabs", "tablist": "css:#radio-tabs"}], "none"):
             _assert_pass(record)
         cases = {"roles": {"roles"}, "two-selected": {"one_selected"}, "controls": {"roles", "controls_exist"},
-                 "arrows": {"selection_moves_after_ArrowRight"}, "panel": {"panel_follows_after_ArrowRight"}}
+                 "arrows": {"selection_moves_after_ArrowRight"},
+                 "lose": {"one_selected_after_ArrowRight", "selection_moves_after_ArrowRight"}, "panel": {"panel_follows_after_ArrowRight"}}
         for flag, want in cases.items():
             (record,) = _records(page, "tabs-broken.html", [{"contract": "tabs", "tablist": "css:#aria-tabs"}], flag)
             assert record["status"] == "fail" and _failed(record) == want, (flag, record)
         (record,) = _records(page, "tabs-broken.html", [{"contract": "tabs", "tablist": "css:#aria-tabs"}], "two-selected")
         assert record["checks"][-1] == {"name": "one_selected", "ok": False, "detail": "selected [0, 1]"}
+        (record,) = _records(page, "tabs-broken.html", [{"contract": "tabs", "tablist": "css:#aria-tabs"}], "lose")
+        assert record["checks"][-1] == {"name": "selection_moves_after_ArrowRight", "ok": False, "detail": "want 1, got []"}   # stops there
         (record,) = _records(page, "tabs-broken.html", [{"contract": "tabs", "tablist": "css:#aria-tabs"}], "controls")
         assert record["checks"][2]["detail"] == "nowhere"
         for flag, want in {"radio-names": {"roles"}, "radio-panel": {"panel_follows_after_ArrowRight"}}.items():
