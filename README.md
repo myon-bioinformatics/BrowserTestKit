@@ -90,6 +90,7 @@ test execution's phase reduction and status counting with the actual evidence
 board. They do not certify browser rendering or screenshot pixels.
 
 - Stdlib-only modules and the base package: **Python 3.11+**, with no runtime dependencies.
+- Versions: ✅ 3.12 confirmed by SHA comparison / 🧪 built and tested on the newest 3.x / ⭐ recommended: the newest 3.x.
   Run a source script with `python -S tools/btk.py check-png --help`, or install the
   base package with `uv venv && uv pip install .` (an active virtual environment is required) and use `python -m btk --help`. Every tool lives
   under `tools/` (the former `scripts/` copies were merged into it); installed modules keep their names.
