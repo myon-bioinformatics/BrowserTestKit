@@ -32,7 +32,8 @@ A shot is ``label|url|WIDTHxHEIGHT`` or, in ``--plan`` JSON, ``{"label", "url", 
   missing when it fails), the 🎲 seed and a 2x2 grid of the ``grid`` views, each shot here in its own context (``url``, ``eval``
   for a theme, ``color_scheme``) — and keeps it up to date after every step; ``{"overlay": "hide"}`` hides it. It is its own sandboxed
   document (``capture_overlay_document``), driven only through its ``ui-capture`` event; clicks go through it, nothing moves, and
-  every 📸 still is taken with it hidden. ``detection`` / ``live`` / ``label`` override what the runner would show.
+  every 📸 still is taken with it hidden; a link or a reload mounts it again on the new page as it was (shown or hidden), and on a
+  phone a page without a viewport meta still gets its phone layout. ``detection`` / ``live`` / ``label`` override what the runner would show.
 * ⏺ ``{"record": {"every": 200, "for": 2000, "clip": sel}}`` — frames every ``every`` ms for ``for`` ms (an animation, a
   transition); delays are the measured ones. With ``clip`` only that element's box is captured and laid on the last full
   screenshot, so a spinner costs its own few hundred bytes on the socket instead of the whole page.
@@ -257,15 +258,21 @@ class CaptureOverlay:
     when it fails), the plan's seed and the 2x2 views ``shoot`` captures. The page is untouched: the overlay is its own document in a
     sandboxed iframe (scripts only, no same origin: it reads and stores nothing of the page) that lets every click through; it talks
     to it only through PySaiyanWeBoo's ``ui-capture`` event (``bindCapture``). Nothing moves. A page whose Content-Security-Policy
-    forbids inline scripts or styles cannot show it (the iframe inherits the policy): the step fails and says so."""
+    forbids inline scripts or styles cannot show it (the iframe inherits the policy): the step fails and says so. When the page goes
+    to another document (a link, a reload) the iframe goes with the old one: the overlay is mounted again on the new page, with the
+    state it had (shown or hidden), before anything is sent to it. On a phone a page without a viewport meta is laid out 980px wide
+    and zoomed out; the iframe is then sized to the screen and scaled back up, so the overlay keeps its phone layout."""
 
     MOUNT = """([name, html]) => new Promise(done => {
         document.querySelector(`iframe[name="${name}"]`)?.remove();
         const frame = Object.assign(document.createElement('iframe'), {name, srcdoc: html, title: 'capture overlay', tabIndex: -1});
         frame.setAttribute('sandbox', 'allow-scripts');
         frame.setAttribute('aria-hidden', 'true');
+        const s = Math.min(1, window.visualViewport?.scale || 1);      // < 1: a phone zoomed out over a page with no viewport meta
         Object.assign(frame.style, {position: 'fixed', inset: '0', width: '100%', height: '100%', border: '0', background: 'transparent',
                                     colorScheme: 'normal', pointerEvents: 'none', zIndex: '2147483646'});
+        if (s < 1) Object.assign(frame.style, {width: `${Math.round(innerWidth * s)}px`, height: `${Math.round(innerHeight * s)}px`,
+                                               transform: `scale(${1 / s})`, transformOrigin: '0 0'});   // the screen's size, scaled back up
         frame.onload = () => done();
         document.documentElement.append(frame); })"""
     SEND = "d => document.querySelector('[data-ui-capture]').dispatchEvent(new CustomEvent('ui-capture', {detail: d}))"
@@ -274,19 +281,43 @@ class CaptureOverlay:
     def __init__(self, page, steps: int, shoot):
         self.page, self.steps, self.shoot = page, max(1, steps), shoot
         self.started, self.done, self.detection, self.live, self.seed = time.monotonic(), 0, "waiting", True, None
-        self.frame, self.shown, self.label, self.images, self.maximum = None, False, None, [], 99
+        self.frame, self.shown, self.label, self.images, self.maximum, self.remounts = None, False, None, [], 99, 0
 
     def state(self) -> dict:
         return {"step": min(self.done, self.steps), "steps": self.steps, "elapsed": round((time.monotonic() - self.started) * 1000),
                 "detection": self.detection, "live": self.live}
 
+    def gone(self) -> bool:
+        """The overlay went with a document the page has left (a link, a reload): its iframe is detached."""
+        return self.frame.is_detached()
+
     def send(self, detail: dict) -> None:
-        self.frame.evaluate(self.SEND, detail)
+        """One ``ui-capture`` event; when the page has moved on (before or while sending) the overlay is mounted again first."""
+        if self.gone():
+            self.remount()
+        try:
+            self.frame.evaluate(self.SEND, detail)
+        except Exception:
+            if not self.gone():
+                raise
+            self.remount()                                                    # it moved while sending: once more on the new page
+            self.frame.evaluate(self.SEND, detail)
+
+    def remount(self) -> None:
+        """🎬 The overlay again on the page's new document, with the state it had (the values, the seed). Only a shown one comes back
+        by itself; a hidden one stays gone until the next 🎬 shows it, and a ``hide`` sent while the page moves is sent again after."""
+        self.page.wait_for_load_state("load")
+        self.mount(self.label)
+        self.remounts += 1
+        self.frame.evaluate(self.SEND, self.values())             # it starts shown: a hidden one is only mounted again when shown
+
+    def values(self) -> dict:
+        return {**self.state(), **({"seed": self.seed} if self.seed is not None else {})}
 
     def apply(self, value) -> str:
         """One 🎬 step: hide, or show with these values (mounting the overlay first when it is new or its label, seed dial or views change)."""
         if value == "hide":
-            if self.frame is not None:
+            if self.frame is not None and not self.gone():                    # gone with an old document: nothing left to hide
                 self.send({"action": "hide"})
             self.shown = False
             return "🎬 hide"
@@ -296,11 +327,11 @@ class CaptureOverlay:
         self.seed = self.seed if value["seed"] is None else value["seed"]
         if value["grid"] is not None:
             self.images = [self.shoot(view) for view in value["grid"]]
-        if self.frame is None or value["grid"] is not None or value["label"] != self.label or seeded != (self.seed is not None) \
+        if self.frame is None or self.gone() or value["grid"] is not None or value["label"] != self.label or seeded != (self.seed is not None) \
                 or (self.seed or 0) > self.maximum:
             self.mount(value["label"])
         state = self.state()
-        self.send({**state, **({"seed": self.seed} if self.seed is not None else {})})
+        self.send(self.values())
         self.send({"action": "show"})
         self.shown = True
         import pysaiyanweboo as pswb
@@ -804,7 +835,7 @@ def record(out: Path, shots: list[dict], *, serve_dir: Path | None = None, width
                 results.append({"label": shot["label"], "url": shot["url"], "viewport": f"{w}x{h}", "steps": done,
                                 "status": "pass" if ok else "fail", "errors": errors, "allowed": allowed,
                                 "external": sorted(set(external)), "generator": generator,
-                                "overlay": show.state() if show.frame is not None else None})     # 🎬 what the overlay showed last
+                                "overlay": {**show.state(), "remounts": show.remounts} if show.frame is not None else None})   # 🎬 what it showed last
             captured = time.monotonic()
             encoded = None
             if kernel is not None:

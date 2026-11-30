@@ -237,6 +237,13 @@ page ──📸 PNG──▶ Python ──(identical? ♻️ skip)──▶ enco
   `ui-capture` event (`bindCapture`) — the dependency is one way, this kit on PySaiyanWeBoo. `detection`, `live` and `label`
   override what the runner shows. A page whose Content-Security-Policy forbids inline scripts or styles cannot show it (the
   iframe inherits the policy): that step fails with a message saying so.
+  - A step that takes the page to another document (a link, a form, a reload) takes the iframe with the old one. The kit then
+    mounts the overlay again on the new page with the state it had — the values, the seed, shown or hidden — before it sends
+    anything; the receipt's `overlay.remounts` counts how often. The new page needs inline scripts too (see the CSP above).
+  - On a phone (390x844, `is_mobile`) a page without `<meta name="viewport">` is laid out 980px wide and zoomed out to fit.
+    The iframe is then sized to the screen (`innerWidth × visualViewport.scale`) and scaled back up, so the overlay keeps its
+    phone layout (the bottom sheet) at its normal size instead of the PC box shrunk to 40%. A page the user has zoomed in
+    (`scale > 1`) keeps the plain 100% iframe.
 
   ```json
   {"label": "📱 Top", "url": "/index.html", "viewport": "390x844", "steps": [
