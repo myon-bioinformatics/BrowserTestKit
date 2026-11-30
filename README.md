@@ -271,6 +271,7 @@ Target coordinate calculation, SVG annotation overlays, DOM element highlight CS
 ```bash
 python -S tools/element_overlay.py --file elements.json --viewport 1280x720
 python -S tools/element_overlay.py --file elements.json --format svg --out overlay.svg
+python -S tools/element_overlay.py --file elements.json --format svg --shape rect --label-field name --label-style cushion --out overlay.svg
 python -S tools/element_overlay.py --file elements.json --assert-role button --format tap
 python -m element_overlay --file elements.json --format css
 ```
