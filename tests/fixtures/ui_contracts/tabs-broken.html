@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>tabs (fail)</title>
+<style>[role=tab]{min-height:44px}
+.ui-tab-input{position:absolute;opacity:0;pointer-events:none} .ui-tab{display:inline-block;min-height:44px;padding:8px}
+.ui-tab-panel{display:none}
+.ui-tabs>.ui-tab-input:nth-of-type(1):checked~.ui-tab-panel:nth-of-type(1),.ui-tabs>.ui-tab-input:nth-of-type(2):checked~.ui-tab-panel:nth-of-type(2),
+.ui-tabs>.ui-tab-input:nth-of-type(3):checked~.ui-tab-panel:nth-of-type(3){display:block}
+.stuck .ui-tab-panel:nth-of-type(1){display:block!important}</style></head>
+<body><h1>Tabs</h1>
+<!-- ARIA tabs and radio tabs; each behaviour is right unless ?break= names it (comma separated), and with no ?break every one is broken.
+     roles: the panels have no role=tabpanel · two-selected: two tabs are aria-selected · controls: a tab's aria-controls names no element
+     arrows: no arrow-key handling · lose: an arrow key leaves no tab selected · panel: arrows move the selection but the panel stays · radio-names: the radios do not share a name
+     radio-panel: the first radio panel stays shown · radio-label: the third radio has no label · radio-blank: the second label is empty
+     tablist: the ARIA tabs' container has no role=tablist · none: nothing broken -->
+<div role="tablist" id="aria-tabs" aria-label="ARIA のタブ">
+<button role="tab" id="t1" aria-selected="true" aria-controls="p1" tabindex="0">概要</button>
+<button role="tab" id="t2" aria-selected="false" aria-controls="p2" tabindex="-1">詳細</button>
+<button role="tab" id="t3" aria-selected="false" aria-controls="p3" tabindex="-1">履歴</button></div>
+<div role="tabpanel" id="p1">概要の中身</div><div role="tabpanel" id="p2" hidden>詳細の中身</div><div role="tabpanel" id="p3" hidden>履歴の中身</div>
+<div class="ui-tabs" id="radio-tabs">
+<input type="radio" class="ui-tab-input" name="ui-tabs-demo" id="r0" checked><label class="ui-tab" for="r0">一</label>
+<input type="radio" class="ui-tab-input" name="ui-tabs-demo" id="r1"><label class="ui-tab" for="r1">二</label>
+<input type="radio" class="ui-tab-input" name="ui-tabs-demo" id="r2"><label class="ui-tab" for="r2">三</label>
+<div class="ui-tab-panel">一の中身</div><div class="ui-tab-panel">二の中身</div><div class="ui-tab-panel">三の中身</div></div>
+<script>
+const query = new URLSearchParams(location.search).get('break');
+const broken = (name) => query === null || query.split(',').includes(name);
+const tabs = [...document.querySelectorAll('#aria-tabs [role=tab]')];
+if (broken('roles')) document.querySelectorAll('[role=tabpanel]').forEach((p) => p.removeAttribute('role'));
+if (broken('two-selected')) tabs[1].setAttribute('aria-selected', 'true');
+if (broken('controls')) tabs[2].setAttribute('aria-controls', 'nowhere');
+if (broken('radio-names')) document.getElementById('r2').name = 'other';
+if (broken('radio-label')) document.querySelector('label[for=r2]').remove();
+if (broken('radio-blank')) document.querySelector('label[for=r1]').textContent = ' ';
+if (broken('tablist')) document.getElementById('aria-tabs').removeAttribute('role');
+if (broken('radio-panel')) document.getElementById('radio-tabs').classList.add('stuck');
+const select = (tab) => {
+  for (const t of tabs) {
+    const on = t === tab, panel = document.getElementById(t.getAttribute('aria-controls'));
+    t.setAttribute('aria-selected', String(on && !broken('lose'))); t.tabIndex = on ? 0 : -1;
+    if (panel && !broken('panel')) panel.hidden = !on;
+  }
+  tab.focus();
+};
+document.getElementById('aria-tabs').addEventListener('keydown', (e) => {
+  const i = tabs.indexOf(document.activeElement), step = {ArrowRight: 1, ArrowLeft: -1}[e.key];
+  if (i < 0 || !step || broken('arrows')) return;
+  e.preventDefault(); select(tabs[(i + step + tabs.length) % tabs.length]);
+});
+</script>
+</body></html>

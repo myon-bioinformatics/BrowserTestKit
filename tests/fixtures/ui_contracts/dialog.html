@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>dialog (pass)</title>
+<style>dialog::backdrop{background:rgb(0 0 0 / .4)} dialog{transition:opacity .3s} button{min-height:44px}</style></head>
+<body>
+<!-- A modal <dialog>: showModal() makes the page behind it inert; Escape closes it natively. -->
+<main><h1>Dialog</h1><button id="open" type="button">設定を開く</button><button id="bg" type="button">背景のボタン</button></main>
+<dialog id="dlg" aria-labelledby="dlg-title"><h2 id="dlg-title">設定</h2><label>名前 <input id="name"></label>
+<button type="button" id="close">閉じる</button></dialog>
+<script>
+const open = document.getElementById('open'), dlg = document.getElementById('dlg');
+open.addEventListener('click', () => { dlg.showModal(); document.getElementById('name').focus(); });
+document.getElementById('close').addEventListener('click', () => dlg.close());
+dlg.addEventListener('close', () => open.focus());
+</script>
+</body></html>

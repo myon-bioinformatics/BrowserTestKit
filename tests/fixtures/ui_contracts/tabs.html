@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>tabs (pass)</title>
+<style>[role=tab]{min-height:44px} [role=tabpanel]{padding:8px;animation:fade .3s}
+@keyframes fade{from{opacity:0}to{opacity:1}}
+/* Radio tabs with no script (the PySaiyanWeBoo form): the checked radio's panel is shown by CSS alone. */
+.ui-tab-input{position:absolute;opacity:0;pointer-events:none} .ui-tab{display:inline-block;min-height:44px;padding:8px}
+.ui-tab-panel{display:none}
+.ui-tabs>.ui-tab-input:nth-of-type(1):checked~.ui-tab-panel:nth-of-type(1),.ui-tabs>.ui-tab-input:nth-of-type(2):checked~.ui-tab-panel:nth-of-type(2),
+.ui-tabs>.ui-tab-input:nth-of-type(3):checked~.ui-tab-panel:nth-of-type(3){display:block}</style></head>
+<body><h1>Tabs</h1>
+<div role="tablist" id="aria-tabs" aria-label="ARIA のタブ">
+<button role="tab" id="t1" aria-selected="true" aria-controls="p1" tabindex="0">概要</button>
+<button role="tab" id="t2" aria-selected="false" aria-controls="p2" tabindex="-1">詳細</button>
+<button role="tab" id="t3" aria-selected="false" aria-controls="p3" tabindex="-1">履歴</button></div>
+<div role="tabpanel" id="p1" aria-labelledby="t1">概要の中身</div>
+<div role="tabpanel" id="p2" aria-labelledby="t2" hidden>詳細の中身</div>
+<div role="tabpanel" id="p3" aria-labelledby="t3" hidden>履歴の中身</div>
+<div role="tablist" id="aria-end" aria-orientation="vertical" aria-label="縦のタブ（最後が選ばれている）">
+<button role="tab" aria-selected="false" aria-controls="q1" tabindex="-1">一月</button>
+<button role="tab" aria-selected="true" aria-controls="q2" tabindex="0">二月</button></div>
+<div role="tabpanel" id="q1" hidden>一月の中身</div><div role="tabpanel" id="q2">二月の中身</div>
+<div class="ui-tabs" id="radio-tabs">
+<input type="radio" class="ui-tab-input" name="ui-tabs-demo" id="r0" checked><label class="ui-tab" for="r0">一</label>
+<input type="radio" class="ui-tab-input" name="ui-tabs-demo" id="r1"><label class="ui-tab" for="r1">二</label>
+<input type="radio" class="ui-tab-input" name="ui-tabs-demo" id="r2"><label class="ui-tab" for="r2">三</label>
+<div class="ui-tab-panel">一の中身</div><div class="ui-tab-panel">二の中身</div><div class="ui-tab-panel">三の中身</div></div>
+<script>
+for (const list of document.querySelectorAll('[role=tablist]')) {
+  const tabs = [...list.querySelectorAll('[role=tab]')], vertical = list.getAttribute('aria-orientation') === 'vertical';
+  const keys = vertical ? {ArrowDown: 1, ArrowUp: -1} : {ArrowRight: 1, ArrowLeft: -1};
+  const select = (tab) => {
+    for (const t of tabs) {
+      const on = t === tab;
+      t.setAttribute('aria-selected', String(on)); t.tabIndex = on ? 0 : -1;
+      document.getElementById(t.getAttribute('aria-controls')).hidden = !on;
+    }
+    tab.focus();
+  };
+  list.addEventListener('keydown', (e) => {
+    const i = tabs.indexOf(document.activeElement), step = keys[e.key];
+    if (i < 0 || !step) return;
+    e.preventDefault(); select(tabs[(i + step + tabs.length) % tabs.length]);
+  });
+  tabs.forEach((t) => t.addEventListener('click', () => select(t)));
+}
+</script>
+</body></html>

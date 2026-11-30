@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>gesture (pass)</title>
+<style>.row{display:flex;justify-content:space-between;align-items:center;min-height:56px;border-bottom:1px solid #ccc;touch-action:pan-y}
+.row button{min-height:44px}</style></head>
+<body><h1>Swipe to delete</h1>
+<!-- A horizontal swipe on a row deletes it; each row also has a visible 削除 button that does the same. -->
+<ul id="list">
+<li class="row" id="row-a"><span>りんご</span><button type="button">削除</button></li>
+<li class="row" id="row-b"><span>みかん</span><button type="button">削除</button></li>
+<li class="row" id="row-c"><span>ぶどう</span><button type="button">削除</button></li></ul>
+<script>
+for (const row of document.querySelectorAll('.row')) {
+  let x0 = null;
+  row.addEventListener('touchstart', (e) => { x0 = e.changedTouches[0].clientX; }, {passive: true});
+  row.addEventListener('touchend', (e) => { if (x0 !== null && Math.abs(e.changedTouches[0].clientX - x0) > 60) row.remove(); x0 = null; });
+  row.querySelector('button').addEventListener('click', () => row.remove());
+}
+</script>
+</body></html>

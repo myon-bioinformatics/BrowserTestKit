@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>gesture (fail)</title>
+<style>.row{display:flex;justify-content:space-between;align-items:center;min-height:56px;border-bottom:1px solid #ccc;touch-action:pan-y}
+.row button{min-height:44px} .hover .row button{display:none} .hover .row:hover button{display:inline-block}
+.invisible .row button{visibility:hidden} .narrow .row button{width:0;min-width:0;padding:0;border:0;overflow:hidden}
+.flat .row button{height:0;min-height:0;padding:0;border:0;overflow:hidden} .faded .row button{opacity:0}</style></head>
+<body><h1>Swipe to delete</h1>
+<!-- The swipe works; the 削除 button is wrong in the way ?break= names (one of): missing · hover (shown only on hover) · invisible
+     faded (opacity 0) · narrow (no width) · flat (no height) · noop (does nothing) · different (deletes the last row, not its own). With no ?break the button is missing. -->
+<ul id="list">
+<li class="row" id="row-a"><span>りんご</span><button type="button">削除</button></li>
+<li class="row" id="row-b"><span>みかん</span><button type="button">削除</button></li>
+<li class="row" id="row-c"><span>ぶどう</span><button type="button">削除</button></li></ul>
+<script>
+const mode = new URLSearchParams(location.search).get('break') || 'missing';
+if (['hover', 'invisible', 'faded', 'narrow', 'flat'].includes(mode)) document.body.classList.add(mode);
+for (const row of document.querySelectorAll('.row')) {
+  let x0 = null;
+  row.addEventListener('touchstart', (e) => { x0 = e.changedTouches[0].clientX; }, {passive: true});
+  row.addEventListener('touchend', (e) => { if (x0 !== null && Math.abs(e.changedTouches[0].clientX - x0) > 60) row.remove(); x0 = null; });
+  const button = row.querySelector('button');
+  if (mode === 'missing') button.remove();
+  else if (mode === 'different') button.addEventListener('click', () => document.querySelector('.row:last-child').remove());
+  else if (mode !== 'noop') button.addEventListener('click', () => row.remove());
+}
+</script>
+</body></html>
