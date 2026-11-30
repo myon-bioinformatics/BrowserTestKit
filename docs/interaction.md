@@ -126,6 +126,45 @@ expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWi
 npx playwright test --list --reporter=json > tests.json
 ```
 
+## ui_contracts: what a screen pattern must do, not how it moves
+
+`tools/ui_contracts.py` (stdlib only; the caller owns the Page, as here) checks
+the function of common screen patterns and writes one `ui-contract/1` record per
+plan entry. Motion is out of scope: every verdict is read from the state right
+after an action (no waits, no sampling of a transition), and "shown" ignores
+opacity and transforms, so a fade or a slide neither passes nor fails anything.
+A control that appears only on hover fails.
+
+| contract | plan entry | passes when |
+| --- | --- | --- |
+| `dialog` | `{"contract": "dialog", "opener": "css:#open"}` | opening gives `role=dialog`/`alertdialog` or `<dialog open>` with focus inside; the opener (or `background`) can be neither hit nor focused; Escape and a visible close button (named close/閉じる/×, or `close`) each close it and return focus to the opener |
+| `drawer` | `{"contract": "drawer", "opener": "css:#menu"}` | the dialog checks, and the opener's `aria-expanded` follows the real state. A `<details>` opened by its `<summary>` uses its `open` attribute instead; its opener is inside the panel, so the background is listed under `not_checked` unless `background` is given |
+| `tabs` | `{"contract": "tabs", "tablist": "css:#tabs"}` | ARIA tabs: `tablist`/`tab`/`tabpanel`, exactly one `aria-selected`, every `aria-controls` names an element. Radio tabs (radios sharing a name, each labelled; the container's other children, or `panels`, are the panels in order; no script needed) are accepted too. Arrow keys (Up/Down when `aria-orientation="vertical"`) move the selection, wrapping, and the shown panel follows |
+| `gesture` | `{"gesture": "swipe:css:.row", "alternative": "click:role:button[name=削除]", "state": "css:#list"}` | the alternative is there and usable without hover, changes `state`, and (from a fresh page each) gives the same `state` text as the gesture |
+
+Locators are btk's (`id:`, `testid:`, `css:` (first match), `role:ROLE/NAME#N`)
+plus `role:ROLE[name=NAME]`. Gestures and alternatives are btk steps run by
+`btk.perform_action`. Where btk cannot send a gesture (Firefox and WebKit, or a
+context without `hasTouch`) the record is `"status": "unsupported"` with btk's
+reason; the alternative is still checked, so a missing one fails everywhere.
+
+```python
+from ui_contracts import VIEWPORTS, context_options, run
+for size in VIEWPORTS:                       # 390x844 (is_mobile, has_touch) and 1440x900
+    context = browser.new_context(**context_options(size, browser_name))   # Firefox: no is_mobile
+    page = context.new_page(); page.goto(url)
+    records += run(page, plan, touch="has_touch" in VIEWPORTS[size])     # page.reload() before each entry
+```
+
+```bash
+python -S tools/ui_contracts.py check records.json               # 0 pass/unsupported, 1 a failure, 2 bad input
+python -S tools/ui_contracts.py check --viewports records.json   # also 1 when a contract lacks 390x844 or 1440x900
+```
+
+`check` also refuses (exit 2) a record whose `status` does not follow from its
+`checks`. Steppers, an expanding search and split views will follow as further
+contracts in `CONTRACTS`.
+
 ## Source and adoption
 
 Extracted from intermediate work that did not reach a shared place:
