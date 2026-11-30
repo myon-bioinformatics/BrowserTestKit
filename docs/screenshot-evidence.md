@@ -176,7 +176,7 @@ A mixed-engine bundle must be named honestly; it is not an individual engine pro
 
 A README wants one picture a reviewer can watch, not a bundle to download. `tools/evidence_gif.py`
 records a plan of shots (page × viewport × steps: `click`, `fill`, `select`, `press`, `scroll`, `wait`,
-`eval`, ⏺ `record`, 🔍 `zoom`, 🔲 `frame`) in Chromium, Firefox or WebKit (`--browser`) and writes
+`eval`, ⏺ `record`, 🔍 `zoom`, 🔲 `frame`, 🎬 `overlay`) in Chromium, Firefox or WebKit (`--browser`) and writes
 `docs/evidence/browser.gif` plus `docs/evidence/browser.json`.
 
 ```
@@ -225,6 +225,25 @@ page ──📸 PNG──▶ Python ──(identical? ♻️ skip)──▶ enco
   disk (`PLAYWRIGHT_BROWSERS_PATH`, the per-OS caches), or an installed Chrome / Chromium / Edge for chromium; the
   receipt's `executable` says which. `bundled` forbids the fallback; a path forces one browser. The finder is
   `btk.find_browser()`, which `btk observe` / `act` use too.
+- 🎬 `overlay` shows PySaiyanWeBoo's capture overlay (`capture_overlay_document`, the same component its own browser tests
+  check at 390x844 and 1440x900) over the page and feeds it what the runner knows: ● LIVE, step n/m (the shot's steps other
+  than 🎬), the time since the page loaded, the detection result (a `click` / `fill` / `select` / 🔲 / 🔍 / clipped ⏺ step that
+  finds its element: found; one that fails: missing, on the ⛔ frame) and the plan's `seed` on its 🎲 dial. `grid` takes 1-4
+  views (`caption`, `viewport`, and `url`, `eval` for a theme or a state, `color_scheme` light / dark) that the kit shoots in
+  their own contexts and passes in as JPEG data URLs, laid out 2x2 (phone vs PC, one theme vs another). It updates after every
+  step; `{"overlay": "hide"}` hides it, and every 📸 still is taken with it hidden right before (the stills are byte for byte
+  the ones of a run without it). The overlay is its own document in a sandboxed iframe (`allow-scripts` only: it cannot read or
+  store anything of the page), clicks go through it, nothing moves, and the kit talks to it only through PySaiyanWeBoo's
+  `ui-capture` event (`bindCapture`) — the dependency is one way, this kit on PySaiyanWeBoo. `detection`, `live` and `label`
+  override what the runner shows. A page whose Content-Security-Policy forbids inline scripts or styles cannot show it (the
+  iframe inherits the policy): that step fails with a message saying so.
+
+  ```json
+  {"label": "📱 Top", "url": "/index.html", "viewport": "390x844", "steps": [
+    {"overlay": {"seed": 7, "grid": [{"caption": "📱", "viewport": "390x844"}, {"caption": "🖥️", "viewport": "1440x900"},
+                                     {"caption": "🌙", "viewport": "390x844", "color_scheme": "dark"}]}},
+    {"click": "#save"}, {"frame": "#done"}, {"overlay": "hide"}]}
+  ```
 - 🔍 `zoom` eases onto an element (outlined) in `steps` frames over `ms` and holds — all drawn from one capture.
 - ⏺ `record` captures every `every` ms for `for` ms (delays are the measured ones), for animations and transitions.
 - 🎚️ Limits: `--colors` (≤ 255), `--max-bytes 800K` (fewer colours, then fewer ⏺ frames, until it fits; over
