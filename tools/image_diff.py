@@ -185,10 +185,22 @@ LABEL_FILL = "#111111"
 LABEL_INK = "#ffffff"
 
 
+def _label_char_allowed(char: str) -> bool:
+    """XML 1.0 Char minus the C0/C1 controls (category Cc), including tab, LF, and CR.
+
+    Allowed: [#x20-#xD7FF] | [#xE000-#xFFFD] | [#x10000-#x10FFFF]. Surrogates, U+FFFE,
+    U+FFFF, and every Cc character are refused.
+    """
+    if unicodedata.category(char) == "Cc":
+        return False
+    code = ord(char)
+    return 0x20 <= code <= 0xD7FF or 0xE000 <= code <= 0xFFFD or 0x10000 <= code <= 0x10FFFF
+
+
 def check_label(value: str, *, what: str = "label") -> str:
     if (not isinstance(value, str) or not value.strip() or len(value) > 80
-            or any(unicodedata.category(c) == "Cc" for c in value)):
-        raise ValueError(f"{what} is 1 to 80 characters of text, with no control characters")
+            or any(not _label_char_allowed(char) for char in value)):
+        raise ValueError(f"{what} is 1 to 80 characters of text, with no control characters or characters outside the XML Char range")
     return value
 
 
@@ -198,9 +210,20 @@ def check_position(value: str) -> str:
     return value
 
 
+def _char_em(char: str) -> float:
+    """Advance in ems: wide (W/F, CJK, dingbats, emoji) is 1, ASCII capitals 0.9, others about half."""
+    code = ord(char)
+    if (unicodedata.east_asian_width(char) in ("W", "F") or code >= 0x2E80
+            or 0x2600 <= code <= 0x27BF or code >= 0x1F000):
+        return 1.0
+    if "A" <= char <= "Z":
+        return 0.9
+    return 0.56
+
+
 def _text_width(text: str) -> float:
-    """Estimated width of ``text`` at LABEL_TEXT px: a wide (CJK, emoji) character is one em, others about half."""
-    return sum(LABEL_TEXT if ord(c) >= 0x2E80 else LABEL_TEXT * 0.56 for c in text)
+    """Estimated width of ``text`` at LABEL_TEXT px. See ``_char_em`` for the per-character advances."""
+    return sum(LABEL_TEXT * _char_em(char) for char in text)
 
 
 def _panel_label_box(panel_x: int, panel_y: int, panel_w: int, panel_h: int, text: str, position: str) -> tuple[float, float, float, float]:
@@ -230,7 +253,8 @@ def _svg_number(value: float) -> str:
 
 def _label_svg(text: str, x: float, y: float, w: float, h: float) -> str:
     num = _svg_number
-    ink = f'font-family="{LABEL_FONT}" font-size="{LABEL_TEXT}" font-weight="bold" fill="{LABEL_INK}"'
+    ink = (f'font-family="{LABEL_FONT}" font-size="{LABEL_TEXT}" font-weight="bold" fill="{LABEL_INK}" '
+           f'textLength="{num(w - 16)}" lengthAdjust="spacingAndGlyphs"')
     return (f'<rect x="{num(x)}" y="{num(y)}" width="{num(w)}" height="{num(h)}" rx="8" fill="{LABEL_FILL}"/>'
             f'<text x="{num(x + 8)}" y="{num(y + 22)}" {ink}>{html.escape(text)}</text>')
 

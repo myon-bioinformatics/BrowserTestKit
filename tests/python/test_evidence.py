@@ -2010,12 +2010,25 @@ def test_side_by_side_svg_puts_the_same_labels_on_both_panels():
         except ValueError:
             continue
         raise AssertionError(kwargs)
-    for kwargs in ({"left_label": "a" + chr(10) + "b"}, {"left_label": "a" + chr(9) + "b"}):
+    for kwargs in ({"left_label": "a" + chr(10) + "b"}, {"left_label": "a" + chr(9) + "b"},
+                   {"left_label": "ab\ufffe"}, {"left_label": "ab\uffff"}, {"left_label": "a\ud800b"}):
         try:
             image_diff.side_by_side_svg(left, right, **kwargs)
         except ValueError:
             continue
         raise AssertionError(kwargs)
+    assert image_diff.check_label("\uF900") == "\uF900"
+    assert image_diff.check_label("\U0001F600") == "\U0001F600"
+    assert image_diff._char_em("W") == 0.9 and image_diff._char_em("i") == 0.56
+    assert image_diff._char_em("\u2705") == 1.0 and image_diff._char_em("\u524d") == 1.0
+    assert image_diff._char_em("\U0001F600") == 1.0
+    assert image_diff._text_width("WWWWWWWWWW") == 16 * 0.9 * 10
+    assert image_diff._text_width("DARK MODE") == 16 * (0.9 * 8 + 0.56)
+    wide_panels = _tiny_png(400, 80, (255, 0, 0, 255))
+    fitted = image_diff.side_by_side_svg(wide_panels, wide_panels, left_label="DARK MODE", right_label="\u2705")
+    assert 'lengthAdjust="spacingAndGlyphs"' in fitted
+    dark_w = image_diff._text_width("DARK MODE") + 16
+    assert f'textLength="{image_diff._svg_number(dark_w - 16)}"' in fitted
     for size in ((0, 10), (10, 0)):
         try:
             image_diff._panel_label_box(0, 0, *size, "前", "top-left")
@@ -2103,10 +2116,50 @@ def test_compose_cli_writes_the_labeled_still_and_skips_the_numeric_diff(tmp_pat
     assert image_diff.main([str(left), str(right), "--compose", str(tmp_path / "wide.svg"),
                             "--left-label", "あ" * 30]) == 2
     assert "does not fit the panel" in capsys.readouterr().err
-    assert image_diff.main([str(left), str(right), "--compose", str(tmp_path / "ctrl.svg"),
-                            "--left-label", "abc"]) == 2
+    assert image_diff.main([str(left), str(right), "--compose", str(tmp_path / "nonchar.svg"),
+                            "--left-label", "ab\ufffe"]) == 2
     assert "left-label" in capsys.readouterr().err
-    assert image_diff.main([str(left), str(right), "--compose", str(tmp_path / "wide.svg"),
-                            "--left-label", "あ" * 30]) == 2
-    assert "does not fit the panel" in capsys.readouterr().err
+    assert image_diff.main([str(left), str(right), "--compose", str(tmp_path / "surrogate.svg"),
+                            "--left-label", "a\ud800b"]) == 2
+    assert "left-label" in capsys.readouterr().err
 
+
+@pytest.mark.browser
+@pytest.mark.parametrize("browser_name", ["chromium", "firefox", "webkit"])
+def test_compose_label_ink_stays_inside_the_pill(browser_name):
+    from playwright.sync_api import sync_playwright
+
+    left = _tiny_png(400, 80, (200, 0, 0, 255))
+    right = _tiny_png(400, 80, (0, 0, 200, 255))
+    samples = ("DARK MODE", "MENU OPEN", "\u2705", "日本語", "前", "WWWWWWWWWW", "BEFORE", "\u2705 OK")
+    parts = []
+    for label in samples:
+        parts.append(image_diff.side_by_side_svg(left, right, left_label=label, right_label="後"))
+    html = "<!doctype html><meta charset=utf-8><body style='margin:0;background:#fff'>" + "".join(parts) + "</body>"
+    with sync_playwright() as pw:
+        browser = getattr(pw, browser_name).launch()
+        page = browser.new_page(viewport={"width": 900, "height": 900})
+        page.set_content(html, wait_until="load")
+        page.evaluate("() => document.fonts && document.fonts.ready")
+        measured = page.evaluate(
+            """() => [...document.querySelectorAll('svg')].flatMap((svg) => {
+                const rects = [...svg.querySelectorAll('rect')];
+                const texts = [...svg.querySelectorAll('text')];
+                return texts.map((text, i) => {
+                    const tb = text.getBBox();
+                    const pb = rects[i].getBBox();
+                    return {
+                        label: text.textContent,
+                        left: tb.x - pb.x,
+                        right: pb.x + pb.width - (tb.x + tb.width),
+                        top: tb.y - pb.y,
+                        bottom: pb.y + pb.height - (tb.y + tb.height),
+                    };
+                });
+            })"""
+        )
+        browser.close()
+    assert measured, "no labels"
+    for row in measured:
+        for side in ("left", "right", "top", "bottom"):
+            assert row[side] >= -0.05, (browser_name, row)
