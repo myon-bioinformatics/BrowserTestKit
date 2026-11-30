@@ -17,7 +17,7 @@ from (or the recorded repository's) when that repository exists, else the PyPI n
 
 A shot is ``label|url|WIDTHxHEIGHT`` or, in ``--plan`` JSON, ``{"label", "url", "viewport", "steps", "hold", "allow"}``. A step is
 ``{"click": sel}``, ``{"fill": [sel, text]}``, ``{"select": [sel, value]}``, ``{"press": key}``, ``{"scroll": y}``, ``{"wait": ms}``,
-``{"eval": js}`` (each adds a frame showing what it did), and four that shape the GIF itself:
+``{"eval": js}`` (each adds a frame showing what it did), and steps that shape the GIF itself:
 
 * 🔲 ``{"frame": sel}`` or ``{"frame": {"selector": sel, "shape": "rect", "color": "#e53935", "width": 4, "pad": 8, "keep": false}}``
   — one frame with the element marked by a coloured shape (``rect`` / ``ellipse`` / ``triangle`` around it, ``arrow``
@@ -25,6 +25,10 @@ A shot is ``label|url|WIDTHxHEIGHT`` or, in ``--plan`` JSON, ``{"label", "url", 
   an overlay that takes no clicks; it goes when the next step starts, or with ``keep`` stays until the next 🔲 / the shot's end.
   A mark also takes ``label`` (a callout), ``number`` (a badge) and ``spotlight`` (dim the rest); a list draws up to 8 marks at
   once, numbered. element_overlay.mark_svg() draws them (the same marks as ``element_overlay.py --format svg --shape``).
+
+* 👆 ``{"pointer": sel}`` or ``{"pointer": {"selector": sel, "preset": "callout", "label": "保存する"}}`` points at
+  the visible centre of the element for one GIF frame. PySaiyanWeBoo draws the ``arrow`` (default), ``finger`` or
+  ``callout`` when composing the GIF. The source PNG stays clean.
 
 * 🎬 ``{"overlay": {"seed": 7, "label": "Demo", "grid": [{"caption": "📱", "viewport": "390x844"}, {"caption": "🖥️ dark", "viewport": "1440x900",
   "color_scheme": "dark"}]}}`` shows (or updates) PySaiyanWeBoo's capture overlay over the page — ● LIVE, step n/m and the time since
@@ -117,11 +121,12 @@ def _sibling(name: str):
 overlay = _sibling("element_overlay")       # 🔲 marks: the same drawer as element_overlay --format svg --shape
 cli_args = _sibling("cli_args")             # 🔗 remote_repository · github_links · ls_remote: links assembled one way
 SCHEMA = "btk-evidence-gif/2"
-STEP_KEYS = ("click", "fill", "select", "press", "scroll", "wait", "eval", "record", "zoom", "frame", "overlay")
+STEP_KEYS = ("click", "fill", "select", "press", "scroll", "wait", "eval", "record", "zoom", "frame", "overlay", "pointer")
 FRAME_MARK = "data-btk-frame"         # the overlay's attribute: what clear_frame removes
 CAPTURE_FRAME = "btk-capture"         # 🎬 the name of the iframe that holds PySaiyanWeBoo's capture overlay
 DETECTIONS = ("waiting", "found", "missing")
-FOUND_STEPS = ("click", "fill", "select", "frame", "zoom")   # 🎬 steps that find an element: done means found, failed means missing
+FOUND_STEPS = ("click", "fill", "select", "frame", "zoom", "pointer")
+POINTER_ICONS = {"arrow": "↖", "finger": "👆", "callout": "💬"}
 ENGINES = ("chromium", "firefox", "webkit")
 BATCH_BYTES = 4 << 20                 # base64 per call to the encoder page: one shot is usually one call
 MIN_EVERY = 20                        # ms: a GIF frame cannot be shorter (2 cs) without browsers stretching it
@@ -199,6 +204,22 @@ def check_step(step) -> dict:
         return {"frame": {"marks": marks, "keep": any(m.pop("keep") for m in marks)}}
     if kind == "overlay":
         return {"overlay": check_overlay(value, step)}
+    if kind == "pointer":
+        value = {"selector": value} if isinstance(value, str) else value
+        if not isinstance(value, dict) or set(value) - {"selector", "preset", "label"}:
+            raise ValueError(f"pointer takes a selector, preset and callout label: {step!r}")
+        selector, preset = value.get("selector"), value.get("preset", "arrow")
+        if not isinstance(selector, str) or not selector.strip() or not isinstance(preset, str) or preset not in POINTER_ICONS:
+            raise ValueError(f"pointer: selector must be nonempty and preset is arrow, finger or callout: {step!r}")
+        if preset == "callout":
+            label = value.get("label")
+            if not isinstance(label, str) or not label.strip() or len(label) > 40 or any(
+                ord(c) < 32 or 0xD800 <= ord(c) <= 0xDFFF or c in "\ufffe\uffff" for c in label
+            ):
+                raise ValueError(f"pointer: callout label must be 1-40 characters of single-line text: {step!r}")
+        elif "label" in value:
+            raise ValueError(f"pointer: label applies to the callout preset: {step!r}")
+        return {"pointer": {**value, "preset": preset}}
     return step
 
 
@@ -548,6 +569,27 @@ def run_step(page, step: dict) -> str:
     return f"fill {value[0]}" if kind == "fill" else f"{kind} {value}"
 
 
+def point_at(page, pointer: dict) -> tuple[str, dict]:
+    """Resolve the visible part of the target to PSWB's fractions of the screenshot."""
+    selector = pointer["selector"]
+    target = page.locator(selector).first
+    target.scroll_into_view_if_needed(timeout=5000)
+    position = target.evaluate("""el => {
+        const r = el.getBoundingClientRect(), v = window.visualViewport;
+        const x = v?.offsetLeft ?? 0, y = v?.offsetTop ?? 0;
+        const w = v?.width ?? innerWidth, h = v?.height ?? innerHeight;
+        const left = Math.max(r.left, x), right = Math.min(r.right, x + w);
+        const top = Math.max(r.top, y), bottom = Math.min(r.bottom, y + h);
+        if (right <= left || bottom <= top) return null;
+        return {x: ((left + right) / 2 - x) / w, y: ((top + bottom) / 2 - y) / h};
+    }""")
+    if position is None:
+        raise ValueError(f"pointer: {selector} has no visible area")
+    asset = {key: value for key, value in pointer.items() if key != "selector"}
+    caption = f"{POINTER_ICONS[asset['preset']]} {selector}"
+    return caption, {**asset, **position}
+
+
 def console_error(msg, errors: list, external: list) -> None:
     """A console error, with the resource URL Chromium attaches; a refused external request was already listed."""
     if msg.type != "error":
@@ -757,9 +799,12 @@ def record(out: Path, shots: list[dict], *, serve_dir: Path | None = None, width
     🪶 Without PySaiyanWeBoo (a nano environment) only the stills and the receipt are written, and ``stills`` is required.
     🧭 ``executable``: ``auto`` launches Playwright's build, or one already on disk when that revision is missing (btk.find_browser);
     ``bundled`` only Playwright's; a path that browser."""
+    needs_pointer = any("pointer" in step for shot in shots for step in shot["steps"])
     try:
         import pysaiyanweboo as pswb
     except ImportError as exc:
+        if needs_pointer:
+            raise RuntimeError(WEB_UI_HINT + "; pointer steps need its GIF encoder") from exc
         if stills is None:
             raise RuntimeError(WEB_UI_HINT + "; without it, --stills DIR records PNG stills only") from exc
         if any("overlay" in step for shot in shots for step in shot["steps"]):
@@ -795,6 +840,8 @@ def record(out: Path, shots: list[dict], *, serve_dir: Path | None = None, width
             if pswb is not None:
                 kernel = browser.new_context().new_page()                # its own context: no routes, no network
                 kernel.set_content(pswb.gif_recorder_document())
+                if needs_pointer and not kernel.evaluate("() => typeof window.UiGif?.pointerAsset === 'function'"):
+                    raise RuntimeError("pointer steps need a PySaiyanWeBoo version with GIF pointer support (#304)")
                 kernel.evaluate("o => { window.rec = new UiGif.Recorder(o); }", {"width": width, "height": height, "caption": CAPTION})
             total = len(shots)
             for index, shot in enumerate(shots, 1):
@@ -844,10 +891,15 @@ def record(out: Path, shots: list[dict], *, serve_dir: Path | None = None, width
                             show.place(page)
                             captures.full(page, w, done[-1], shot["hold"])
                         else:
-                            done.append(run_step(page, step))
+                            extra = {}
+                            if "pointer" in step:
+                                note, extra["pointer"] = point_at(page, step["pointer"])
+                            else:
+                                note = run_step(page, step)
+                            done.append(note)
                             show.after(step)
                             show.place(page)                           # 🧭 off this step's 🔲 labels
-                            png = captures.full(page, w, done[-1], shot["hold"])
+                            png = captures.full(page, w, note, shot["hold"], **extra)
                             if "frame" in step:                        # 📸 a marked view is what a slide wants, without the 🎬 overlay
                                 keep_still(show.clean(page) if show.shown else png, frame_what(step["frame"]))
                 except Exception as exc:  # noqa: BLE001 - the failure is the evidence; keep recording the other shots
