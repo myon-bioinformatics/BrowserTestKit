@@ -252,19 +252,21 @@ def label_ink_and_ground(style: str, background: tuple[float, float, float], *, 
 def check_mark(value: Dict[str, Any]) -> Dict[str, Any]:
     """Defaults and limits for one mark's look (``box`` and other keys are the caller's): raises ValueError."""
     mark = {"shape": value.get("shape", "rect"), "color": str(value.get("color", "#e53935")), "width": value.get("width", 4),
-            "pad": value.get("pad", 8), "label": value.get("label"), "number": value.get("number"), "spotlight": value.get("spotlight", False),
-            "label_style": value.get("label_style", "pill")}
+            "pad": value.get("pad", 8), "label": value.get("label"), "number": value.get("number"), "spotlight": value.get("spotlight", False)}
     colour = mark["color"]
+    style = value.get("label_style", "pill")
     if (mark["shape"] not in MARK_SHAPES or not isinstance(mark["width"], int) or not 1 <= mark["width"] <= 32
             or not isinstance(mark["pad"], int) or not 0 <= mark["pad"] <= 64
             or len(colour) not in (4, 7) or colour[0] != "#" or any(c not in "0123456789abcdefABCDEF" for c in colour[1:])
             or type(mark["spotlight"]) is not bool
-            or mark["label_style"] not in MARK_LABEL_STYLES
+            or style not in MARK_LABEL_STYLES
             or not (mark["label"] is None or isinstance(mark["label"], str) and 0 < len(mark["label"]) <= 80)
             or not (mark["number"] is None or type(mark["number"]) is int and 0 <= mark["number"] <= 99)):
         raise ValueError(f"a mark: shape {' / '.join(MARK_SHAPES)}, color #rgb or #rrggbb, width 1-32, pad 0-64, "
                          f"label 1-80 characters, number 0-99, spotlight true/false, "
                          f"label_style {' / '.join(MARK_LABEL_STYLES)}: {value!r}")
+    if "label_style" in value:
+        mark["label_style"] = style
     return mark
 
 

@@ -978,6 +978,8 @@ def test_mark_label_styles_keep_the_default_pill_and_meet_contrast():
         return element_overlay.mark_svg([{**element_overlay.check_mark({"label": "ここ", "pad": 0, **look}), "box": box}], (392, 848))
     pill = draw()
     assert 'rx="8" fill="#e53935"' in pill and 'viewBox="0 0 392 848"' in pill
+    assert "label_style" not in element_overlay.check_mark({"label": "ここ"})
+    assert element_overlay.check_mark({"label": "ここ", "label_style": "pill"})["label_style"] == "pill"
     assert 'fill-opacity="0.7"' not in pill and 'paint-order="stroke fill"' not in pill
     cushion = draw(label_style="cushion")
     assert 'fill="#000000" fill-opacity="0.7"' in cushion and 'fill="#fff"' in cushion
