@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>drawer (fail)</title>
+<style>#drawer{position:fixed;top:0;bottom:0;left:0;width:280px;background:#fff;border-right:1px solid #333}
+#scrim{position:fixed;inset:0;background:rgb(0 0 0 / .4)} button,summary{min-height:44px}
+#menu .panel{position:fixed;right:0;top:0;width:240px;background:#fff;border-left:1px solid #333}</style></head>
+<body>
+<!-- Same two drawers; each behaviour is right unless ?break= names it (comma separated), and with no ?break every one is broken.
+     expanded: aria-expanded stays "false" · details-escape: Escape leaves the <details> open · details-return: closing the <details>
+     leaves focus on its close button · none: nothing broken -->
+<main id="page"><h1>Drawer</h1>
+<button id="toggle" type="button" aria-expanded="false" aria-controls="drawer">メニュー</button>
+<button id="bg" type="button">背景のボタン</button>
+<details id="menu"><summary id="menu-summary">その他</summary><div class="panel"><a href="#a">リンク</a><button type="button" id="menu-close">閉じる</button></div></details>
+</main>
+<div id="scrim" hidden></div>
+<aside id="drawer" role="dialog" aria-modal="true" aria-label="メニュー" hidden><a href="#home" id="first">ホーム</a><button type="button" id="drawer-close" aria-label="閉じる">×</button></aside>
+<script>
+const query = new URLSearchParams(location.search).get('break');
+const broken = (name) => query === null || query.split(',').includes(name);
+const toggle = document.getElementById('toggle'), drawer = document.getElementById('drawer'), page = document.getElementById('page'), scrim = document.getElementById('scrim');
+const set = (open) => {
+  drawer.hidden = !open; scrim.hidden = !open; page.inert = open;
+  if (!broken('expanded')) toggle.setAttribute('aria-expanded', String(open));
+  (open ? document.getElementById('first') : toggle).focus();
+};
+toggle.addEventListener('click', () => set(true));
+document.getElementById('drawer-close').addEventListener('click', () => set(false));
+const menu = document.getElementById('menu'), summary = document.getElementById('menu-summary');
+const shut = () => { menu.open = false; if (!broken('details-return')) summary.focus(); };
+document.getElementById('menu-close').addEventListener('click', shut);
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  if (!drawer.hidden) set(false); else if (menu.open && !broken('details-escape')) shut();
+});
+</script>
+</body></html>
