@@ -2777,7 +2777,7 @@ def test_layout_records_recovered_100ms_overlap(tmp_path, monkeypatch):
     adapter = eg._sibling("platform_adapter")
     inspect = adapter.layout_checkpoint
 
-    def inject(page, selectors):
+    def inject(page, selectors, **options):
         if not page.evaluate("Boolean(window.injected)"):
             page.evaluate("""() => {
                 window.injected = true;
@@ -2787,7 +2787,7 @@ def test_layout_records_recovered_100ms_overlap(tmp_path, monkeypatch):
                   setTimeout(() => b.style.removeProperty('left'), 100);
                 }, 64);
             }""")
-        return inspect(page, selectors, duration_ms=350)
+        return inspect(page, selectors, **{**options, "duration_ms": 350})
 
     monkeypatch.setattr(adapter, "layout_checkpoint", inject)
     out = tmp_path / "pulse.gif"
