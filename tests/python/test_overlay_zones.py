@@ -87,19 +87,22 @@ def test_place_feeds_the_label_zones_and_counts_clashes():
 
 SEEN = """([name, k]) => { const f = document.querySelector(`iframe[name="${name}"]`), o = f.getBoundingClientRect(), s = o.width / f.clientWidth;
     return {labels: [...document.querySelectorAll('svg[data-btk-frame] rect[rx="8"], svg[data-btk-frame] circle')].map(r => { const b = r.getBoundingClientRect(); return [b.x, b.y, b.width, b.height] }),
+            marks: [...document.querySelectorAll(['rect', 'ellipse', 'polygon', 'line', 'circle'].map(t => `svg[data-btk-frame] ${t}`).join())].map(e => {
+                const b = e.getBoundingClientRect(), x = Math.max(b.left, 0), y = Math.max(b.top, 0);       // every shape, cut to the screen
+                return [x, y, Math.min(b.right, innerWidth) - x, Math.min(b.bottom, innerHeight) - y] }).filter(([, , w, h]) => w > 0 && h > 0),
             frame: [o.x, o.y, s], view: [innerWidth, innerHeight]} }"""
 BOX = """() => { const b = document.querySelector('[data-ui-capture]').getBoundingClientRect();
     return {box: [b.x, b.y, b.width, b.height], place: document.documentElement.dataset.btkPlace || null, size: [innerWidth, innerHeight]} }"""
 
 
 def _check(page):
-    """The overlay's box against the labels and the edges, measured here (page px), not taken from place()."""
+    """The overlay's box against the marks and labels and the edges, measured here (page px), not taken from place()."""
     seen = page.evaluate(SEEN, ["btk-capture", 0])
     inner = page.frame(name="btk-capture").evaluate(BOX)
     ox, oy, s = seen["frame"]
     x, y, w, h = inner["box"]
     box = (ox + x * s, oy + y * s, w * s, h * s)
-    for lx, ly, lw, lh in seen["labels"]:
+    for lx, ly, lw, lh in seen["labels"] + seen["marks"]:
         assert not (box[0] < lx + lw and lx < box[0] + box[2] and box[1] < ly + lh and ly < box[1] + box[3]), (box, seen["labels"])
     iw, ih = inner["size"]                                                              # the overlay's own viewport: the screen
     assert M - 0.5 <= x and x + w <= iw - M + 0.5 and M - 0.5 <= y and y + h <= ih - M + 0.5, (inner, M)
@@ -150,8 +153,8 @@ def test_overlay_takes_the_first_corner_clear_of_the_labels(tmp_path, browser_na
                         assert _check(page)[0] == want == show.placed["place"] and show.placed["hits"] == 0, (name, selectors)
                         seen, zones = page.evaluate(SEEN, ["btk-capture", 0]), page.evaluate(eg.CaptureOverlay.ZONES, "btk-capture")
                         k = seen["frame"][2]                                           # the zones are in the overlay's own px
-                        assert len(zones) == len(seen["labels"]) and all(abs(z - l / k) < 0.5 for zone, label in zip(zones, seen["labels"])
-                                                                         for z, l in zip(zone, label)), (zones, seen, k)
+                        assert seen["marks"] and all(any(all(abs(z - m / k) < 0.5 for z, m in zip(zone, mark)) for zone in zones)
+                                                     for mark in seen["marks"]), (zones, seen, k)      # every shape is a zone, in the overlay's px
                     eg.clear_frame(page, kept=True)                                    # a number badge is a zone too
                     eg.draw_frame(page, eg.check_step({"frame": {"selector": "#bl" if phone else "#tr", "number": 1}})["frame"])
                     show.place(page)
@@ -253,3 +256,57 @@ def test_every_kind_of_step_places_the_overlay_in_a_recording(tmp_path):
     receipt = json.loads(out.with_suffix(".json").read_text(encoding="utf-8"))
     assert [(s["overlay"]["place"], s["overlay"]["clashes"]) for s in receipt["shots"]] == [
         ("bottom wide", 0), ("top wide", 0), ("bottom wide", 1), ("top right", 0), ("top left", 0), ("top right", 1)]
+
+
+REN = ("<!doctype html><meta charset=utf-8>{meta}<style>body{{margin:0}}button{{position:fixed;width:56px;height:51px;margin:0}}"
+       "#tr{{right:4px;top:4px}}#tl{{left:4px;top:4px}}#br{{right:4px;bottom:4px}}#bl{{left:4px;bottom:4px}}</style>"
+       "<button id=tr>⚙</button><button id=tl>≡</button><button id=br>OK</button><button id=bl>←</button>")
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize("browser_name", ["chromium", "firefox", "webkit"])
+def test_unlabelled_marks_in_the_corners_are_zones_too(tmp_path, browser_name):
+    """🧭 Ren's review: a bare {"frame": sel} has no label, yet the overlay must not cover the marked element. Corner buttons 4px off the
+    edges, marked without labels (each shape: rect, ellipse, triangle, arrow), at 390x844 (is_mobile) and 1440x900: the overlay
+    moves off the mark (cut to the screen); marks everywhere it could go are counted as a clash. Then Ren's two plans as recordings."""
+    pytest.importorskip("pysaiyanweboo")
+    from playwright.sync_api import sync_playwright
+    (tmp_path / "index.html").write_text(REN.format(meta=META), encoding="utf-8")
+    with eg.serve(tmp_path) as origin, sync_playwright() as pw:
+        browser = getattr(pw, browser_name).launch()
+        try:
+            for w, h in VIEWPORTS:
+                phone = w < 600
+                context = browser.new_context(viewport={"width": w, "height": h}, has_touch=phone, is_mobile=phone and browser_name != "firefox")
+                page = context.new_page()
+                page.goto(origin + "/index.html")
+                show = eg.CaptureOverlay(page, 3, None)
+                show.apply(eg.check_overlay({"label": "Demo"}, {}))
+                usual, own, other = ("bottom wide", ("#br", "#bl"), "top wide") if phone else ("top right", ("#tr",), "top left")
+                for shape in ("rect", "ellipse", "triangle", "arrow"):
+                    for target in own:
+                        eg.clear_frame(page, kept=True)
+                        eg.draw_frame(page, eg.check_step({"frame": {"selector": target, "shape": shape}})["frame"])
+                        show.place(page)
+                        assert (_check(page)[0], show.placed["hits"]) == (other, 0), (shape, target)
+                eg.clear_frame(page, kept=True)                                        # a corner the overlay does not use: it stays
+                eg.draw_frame(page, eg.check_step({"frame": "#tr" if phone else "#br"})["frame"])
+                show.place(page)
+                assert _check(page)[0] == usual and show.clashes == 0
+                eg.clear_frame(page, kept=True)
+                eg.draw_frame(page, eg.check_step({"frame": ["#tr", "#tl", "#br", "#bl"]})["frame"])   # every corner (numbered: badges too)
+                show.place(page)
+                assert show.placed["hits"] >= 1 and show.clashes == 1
+                context.close()
+        finally:
+            browser.close()
+    shots = [{"label": "pc", "url": "/index.html", "viewport": "1440x900", "steps": [{"overlay": {}}, {"frame": "#tr"}]},
+             {"label": "phone", "url": "/index.html", "viewport": "390x844", "steps": [{"overlay": {}}, {"frame": "#br"}]},
+             {"label": "pc all", "url": "/index.html", "viewport": "1440x900", "steps": [{"overlay": {}}, {"frame": ["#tr", "#tl", "#br", "#bl"]}]},
+             {"label": "phone all", "url": "/index.html", "viewport": "390x844", "steps": [{"overlay": {}}, {"frame": ["#tr", "#br"]}]}]
+    plan, out = tmp_path / "plan.json", tmp_path / "ren.gif"
+    plan.write_text(json.dumps(shots), encoding="utf-8")
+    assert eg.main([str(out), "--serve", str(tmp_path), "--plan", str(plan), "--browser", browser_name]) == 0
+    receipt = json.loads(out.with_suffix(".json").read_text(encoding="utf-8"))
+    assert [(s["overlay"]["place"], s["overlay"]["clashes"]) for s in receipt["shots"]] == [
+        ("top left", 0), ("top wide", 0), ("top right", 1), ("bottom wide", 1)]
