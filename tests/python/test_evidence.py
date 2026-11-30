@@ -2026,7 +2026,7 @@ def test_side_by_side_svg_puts_the_same_labels_on_both_panels():
     assert image_diff._char_em("W") == 0.7 and image_diff._char_em("i") == 0.56
     assert image_diff._char_em("\u2705") == 1.2 and image_diff._char_em("\u524d") == 1.0
     assert image_diff._char_em("\U0001F600") == 1.2
-    assert image_diff._char_em("\uff9a") == 0.5  # halfwidth katakana RO, East Asian Width H
+    assert image_diff._char_em("ﾛ") == 0.5  # halfwidth katakana, East Asian Width H
     assert image_diff._char_em("0") == 0.6 and image_diff._char_em("%") == 1.0
     assert image_diff._char_em("\u0301") == 0.0 and image_diff._char_em("\u20dd") == 0.0
     assert image_diff._char_em("\u200b") == 0.0 and image_diff._char_em("\u200d") == 0.0
@@ -2035,7 +2035,7 @@ def test_side_by_side_svg_puts_the_same_labels_on_both_panels():
     assert abs(image_diff._text_width("DARK MODE") - (16 * 0.7 * 8 + 16 * 0.56)) < 1e-9
     assert abs(image_diff._text_width("OFF") - 16 * 0.7 * 3) < 1e-9
     assert abs(image_diff._text_width("100%") - 16 * (0.6 * 3 + 1.0)) < 1e-9
-    assert image_diff._text_width("\uff9a\uff78\uff9e\uff72\uff9d") == 16 * 0.5 * 5
+    assert image_diff._text_width("ﾛｸﾞｲﾝ") == 16 * 0.5 * 5
     assert image_diff._text_width("e\u0301") == image_diff._text_width("e")
     assert image_diff._text_width("A\u20dd") == image_diff._text_width("A")
     assert image_diff._text_width("a\u200bb") == image_diff._text_width("ab")
@@ -2154,12 +2154,12 @@ def test_compose_label_ink_stays_inside_the_pill(browser_name):
     samples = (
         "OFF",
         "BEFORE",
-        "\uff9a\uff78\uff9e\uff72\uff9d",
+        "ﾛｸﾞｲﾝ",
         "100%",
         "DARK MODE",
-        "\u2705",
+        "✅",
         "日本語",
-        "\U0001F468\u200d\U0001F469\u200d\U0001F467",
+        "👨‍👩‍👧",
     )
     parts = []
     for label in samples:
@@ -2203,8 +2203,15 @@ def test_compose_label_ink_stays_inside_the_pill(browser_name):
     for row in measured:
         for side in ("left", "right", "top", "bottom"):
             assert row[side] >= -0.05, (browser_name, row)
-        if row["label"] != "後":
-            assert row["scale"] is not None, (browser_name, row)
-            assert 0.85 <= row["scale"] <= 1.2, (browser_name, row)
-            checked.append(row["label"])
-    assert checked, "no scale samples"
+        if row["label"] == "後":
+            continue
+        assert row["scale"] is not None, (browser_name, row)
+        estimated = image_diff._text_width(row["label"])
+        # Skip the scale check when the engine falls back to a font whose advances
+        # are far from Meiryo / Noto Sans CJK (common in Chromium headless shell).
+        if not (0.7 * estimated <= row["natural"] <= 1.3 * estimated):
+            continue
+        assert 0.85 <= row["scale"] <= 1.2, (browser_name, row)
+        checked.append(row["label"])
+    for label in ("OFF", "BEFORE", "100%", "DARK MODE"):
+        assert label in checked, (browser_name, checked)
