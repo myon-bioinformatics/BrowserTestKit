@@ -207,6 +207,12 @@ page ──📸 PNG──▶ Python ──(identical? ♻️ skip)──▶ enco
   `number` badge and `"spotlight": true` (everything else dimmed); a list of up to 8 marks draws them together,
   numbered ① ② … . The drawing is `element_overlay.mark_svg()` — the same marks `element_overlay.py --format svg
   --shape` writes from a DOM capture.
+- 👆 `{"pointer": "#save"}` adds an arrow for one GIF frame. For a finger use
+  `{"pointer": {"selector": "#save", "preset": "finger"}}`. For a speech bubble use
+  `{"pointer": {"selector": "#save", "preset": "callout", "label": "保存する"}}` with 1–40 characters on one line.
+  The kit scrolls the element into view and points at the centre of its visible part. PySaiyanWeBoo's GIF
+  encoder draws the pointer at composition time, so source screenshots and PNG stills keep their original pixels.
+  The graphic can extend into the padded area around the image and is clipped at the canvas edges.
 - 📸 `--stills DIR` also writes the page as loaded and every 🔲 frame as a PNG (no caption, for a deck or a doc), named
   `<--stills-prefix>01-top-1280x800-02-save<--stills-suffix>.png`: shot number and label, viewport, the still's number
   in the shot and what is marked. The receipt lists each file with its sha256.

@@ -761,6 +761,24 @@ def test_shot_and_plan_checks():
     assert eg.resolve("https://example.test/", None) == "https://example.test/"
 
 
+def test_pointer_step_validation(tmp_path, monkeypatch):
+    assert eg.check_step({"pointer": "#save"}) == {"pointer": {"selector": "#save", "preset": "arrow"}}
+    callout = {"selector": "#save", "preset": "callout", "label": "👆" * 40}
+    assert eg.check_step({"pointer": callout}) == {"pointer": callout}
+    for value in ("  ", 1, {"selector": 123}, {"selector": "#save", "preset": []},
+                  {"selector": "#save", "preset": "image"}, {"selector": "#save", "x": 0.5},
+                  {"selector": "#save", "preset": "finger", "label": "ここ"}):
+        with pytest.raises(ValueError, match="pointer"):
+            eg.check_step({"pointer": value})
+    for label in (None, " ", "あ" * 41, "x\ny", "\x01", "\ud800"):
+        with pytest.raises(ValueError, match="callout label"):
+            eg.check_step({"pointer": {**callout, "label": label}})
+    shots = eg.check_plan([{"url": "/index.html", "steps": [{"pointer": "#save"}]}])
+    monkeypatch.setitem(sys.modules, "pysaiyanweboo", None)
+    with pytest.raises(RuntimeError, match="pointer steps"):
+        eg.record(tmp_path / "test.gif", shots, stills=tmp_path / "stills")
+
+
 def test_cli_usage_errors_exit_2(capsys):
     with pytest.raises(SystemExit) as exit_info:
         eg.main(["out.gif"])
@@ -868,6 +886,51 @@ def gif_blocks(data: bytes) -> dict:
         frames.append({"rect": (x, y, w, h), **(gce or {})})
         gce = None
     return {"size": (width, height), "loop": loop, "comment": comment.decode("latin1"), "frames": frames}
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize("browser_name", ["chromium", "firefox", "webkit"])
+def test_pointer_steps_draw_on_gif_only(tmp_path, monkeypatch, browser_name):
+    pytest.importorskip("pysaiyanweboo")
+    fixture = ("<!doctype html><meta charset=utf-8>{meta}<style>"
+               "body{{margin:0;background:#fff}}button{{position:fixed;left:45%;top:48%;width:48px;"
+               "height:28px;transform:translate(-50%,-50%)}}</style><button id=save>保存</button>")
+    for name, meta in (("index", '<meta name="viewport" content="width=device-width,initial-scale=1">'), ("bare", "")):
+        (tmp_path / f"{name}.html").write_text(fixture.format(meta=meta), encoding="utf-8")
+
+    send = eg.send
+
+    def send_with_fixed_caption(kernel, items, transfer):
+        # Delta rectangles reflect changes in the picture instead of the step captions.
+        assert "png" in items[0] and all("png" not in item for item in items[1:])
+        assert [item["pointer"]["preset"] for item in items[1:4]] == ["arrow", "finger", "callout"]
+        assert "pointer" not in items[-1]
+        send(kernel, [{**item, "caption": "Same page"} for item in items], transfer)
+
+    monkeypatch.setattr(eg, "send", send_with_fixed_caption)
+    steps = [{"pointer": "#save"}, {"pointer": {"selector": "#save", "preset": "finger"}},
+             {"pointer": {"selector": "#save", "preset": "callout", "label": "保存する"}}, {"wait": 0}]
+    for name, w, h in (("index", 390, 844), ("bare", 390, 844), ("index", 1440, 900)):
+        out = tmp_path / f"{name}-{w}.gif"
+        stills = out.with_suffix("")
+        raw = [{"url": f"/{name}.html", "viewport": f"{w}x{h}", "steps": steps}]
+        assert eg.main([str(out), "--browser", browser_name, "--serve", str(tmp_path), "--stills", str(stills),
+                        "--width", "480", "--height", "480", "--sha", "a" * 40, "--plan", str(_plan(tmp_path, raw))]) == 0
+        receipt = json.loads(out.with_suffix(".json").read_text(encoding="utf-8"))
+        assert receipt["plan"] == raw and receipt["shots"][0]["steps"] == ["↖ #save", "👆 #save", "💬 #save", "wait 0"]
+        assert receipt["encoder"]["images"] == 1 and receipt["transfer"]["identical"] == 4
+        (still,) = receipt["stills"]["files"]
+        assert still["what"] == "page" and (stills / still["file"]).read_bytes().startswith(b"\x89PNG")
+        frames = gif_blocks(out.read_bytes())["frames"]
+        assert len(frames) == 5
+        scale = min(480 / w, 480 / h)
+        dw, dh = round(w * scale), round(h * scale)
+        target_x = (480 - dw) // 2 + 0.45 * dw
+        target_y = eg.CAPTION + (480 - dh) // 2 + 0.48 * dh
+        for frame in frames[1:]:
+            left, top, width, height = frame["rect"]
+            assert eg.CAPTION <= top
+            assert left - 8 <= target_x <= left + width + 8 and top - 12 <= target_y <= top + height + 12
 
 
 @pytest.mark.browser
