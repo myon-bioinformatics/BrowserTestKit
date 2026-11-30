@@ -36,6 +36,10 @@ def test_labels_keep_the_edge_margin():
     edge = 390 - lw - M - 56                                                       # the right place ends exactly M px from the edge
     assert _labels(eo.mark_svg([box(edge, 400)], (390, 844)))[0][:2] == (edge + 56, 400 - 8 + 18 - 16)
     assert _labels(eo.mark_svg([box(edge + 1, 400)], (390, 844)))[0][:2] == (edge + 1 - 8, 400 - 8 + 36 + 8)   # 1px more: below
+    assert _labels(eo.mark_svg([box(-52, 400)], (390, 844)))[0][:2] == (M, 400 - 8 + 36 + 8)      # right of it is 4px in: too close, clamped
+    assert _labels(eo.mark_svg([box(100, 10)], (390, 844)))[0][:2] == (100 - 8, 10 - 8 + 36 + 8)     # beside it is 4px down: below instead
+    high = {"box": {"x": 0, "y": -40, "width": 390, "height": 20}, **eo.check_mark({"label": "上", "pad": 0})}
+    assert _labels(eo.mark_svg([high], (390, 844)))[0][:2] == (M, M)                               # above the screen: clamped M px down
     wide = {"box": {"x": 0, "y": 0, "width": 390, "height": 844}, **eo.check_mark({"label": "あ" * 23, "pad": 0})}
     (lx, ly, w, _), = _labels(eo.mark_svg([wide], (390, 844)))                     # no place at all: clamped to the margin
     assert (lx, ly) == (M, 844 - 32 - M) and w > 390 - 2 * M
@@ -79,7 +83,7 @@ def test_place_feeds_the_label_zones_and_counts_clashes():
 
 
 SEEN = """([name, k]) => { const f = document.querySelector(`iframe[name="${name}"]`), o = f.getBoundingClientRect(), s = o.width / f.clientWidth;
-    return {labels: [...document.querySelectorAll('svg[data-btk-frame] rect[rx="8"]')].map(r => { const b = r.getBoundingClientRect(); return [b.x, b.y, b.width, b.height] }),
+    return {labels: [...document.querySelectorAll('svg[data-btk-frame] rect[rx="8"], svg[data-btk-frame] circle')].map(r => { const b = r.getBoundingClientRect(); return [b.x, b.y, b.width, b.height] }),
             frame: [o.x, o.y, s], view: [innerWidth, innerHeight]} }"""
 BOX = """() => { const b = document.querySelector('[data-ui-capture]').getBoundingClientRect();
     return {box: [b.x, b.y, b.width, b.height], place: document.documentElement.dataset.btkPlace || null, size: [innerWidth, innerHeight]} }"""
@@ -141,6 +145,14 @@ def test_overlay_takes_the_first_corner_clear_of_the_labels(tmp_path, browser_na
                         eg.draw_frame(page, _frame(*selectors))
                         show.place(page)
                         assert _check(page)[0] == want == show.placed["place"] and show.placed["hits"] == 0, (name, selectors)
+                        seen, zones = page.evaluate(SEEN, ["btk-capture", 0]), page.evaluate(eg.CaptureOverlay.ZONES, "btk-capture")
+                        k = seen["frame"][2]                                           # the zones are in the overlay's own px
+                        assert len(zones) == len(seen["labels"]) and all(abs(z - l / k) < 0.5 for zone, label in zip(zones, seen["labels"])
+                                                                         for z, l in zip(zone, label)), (zones, seen, k)
+                    eg.clear_frame(page, kept=True)                                    # a number badge is a zone too
+                    eg.draw_frame(page, eg.check_step({"frame": {"selector": "#bl" if phone else "#tr", "number": 1}})["frame"])
+                    show.place(page)
+                    assert show.placed["place"] == ("top wide" if phone else "top left") and show.placed["hits"] == 0
                     eg.clear_frame(page, kept=True)
                     eg.draw_frame(page, _frame("#tr", "#tl", "#br", "#bl"))           # everywhere: the fewest, and it says so
                     show.place(page)
@@ -175,3 +187,66 @@ def test_a_recording_keeps_the_overlay_off_the_labels(tmp_path):
     files = [f["file"] for f in receipt["stills"]["files"]]
     assert files == [f["file"] for f in without["stills"]["files"]]
     assert all((tmp_path / "a" / f).read_bytes() == (tmp_path / "b" / f).read_bytes() for f in files)
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize("browser_name", ["chromium", "firefox", "webkit"])
+def test_placement_rules_with_zones_next_to_the_box(tmp_path, browser_name):
+    """🧭 PLACE on its own, with zones laid next to the usual box: one closer than M px on any side moves it (the gap), a tie keeps the
+    first place in order, and the root says the place it returned."""
+    pytest.importorskip("pysaiyanweboo")
+    from playwright.sync_api import sync_playwright
+    (tmp_path / "index.html").write_text(PAGE.format(meta=META), encoding="utf-8")
+    with eg.serve(tmp_path) as origin, sync_playwright() as pw:
+        browser = getattr(pw, browser_name).launch()
+        try:
+            for w, h in VIEWPORTS:
+                phone = w < 600
+                context = browser.new_context(viewport={"width": w, "height": h}, has_touch=phone, is_mobile=phone and browser_name != "firefox")
+                page = context.new_page()
+                page.goto(origin + "/index.html")
+                show = eg.CaptureOverlay(page, 1, None)
+                show.apply(eg.check_overlay({"label": "Demo"}, {}))
+                frame = page.frame(name="btk-capture")
+                place = lambda zones: (frame.evaluate(eg.CaptureOverlay.PLACE, [zones, M]), frame.evaluate(BOX)["place"])
+                usual = "bottom wide" if phone else "top right"
+                (got, root) = place([])
+                assert got["place"] == root == usual and got["hits"] == 0
+                x, y, bw, bh = got["box"]
+                for zone in ([x + bw + M - 2, y + 4, 4, 4], [x - M - 2, y + 4, 4, 4], [x + 4, y + bh + M - 2, 4, 4], [x + 4, y - M - 2, 4, 4]):
+                    got, root = place([zone])                                          # 10px off one side: inside the gap
+                    assert got["place"] == root != usual and got["hits"] == 0, zone
+                    far = [zone[0] + (zone[0] > x + bw) * 4 - (zone[0] < x) * 4, zone[1] + (zone[1] > y + bh) * 4 - (zone[1] < y) * 4, 4, 4]
+                    assert place([far])[0]["place"] == usual, far                      # 14px off: clear of it
+                tie = [[0, 0, w, h]]                                                   # one zone over everything: every place hits it once
+                got, root = place(tie)
+                assert (got["place"], got["hits"], root) == (usual, 1, usual)
+                got, root = place([[0, 0, w, h / 2], [0, h / 2, w, h / 2]] if phone else [[0, 0, w / 2, h], [w / 2, 0, w / 2, h]])
+                assert got["hits"] == 1 and root == got["place"] == usual
+                context.close()
+        finally:
+            browser.close()
+
+
+@pytest.mark.browser
+def test_every_kind_of_step_places_the_overlay_in_a_recording(tmp_path):
+    """🧭 A 🔍 step places it again (its label gone: back to the usual place), a 🎬 step places it at once (off a kept label), and a
+    step whose labels cover every place is counted in the receipt's clashes. At 390x844 and 1440x900."""
+    pytest.importorskip("pysaiyanweboo")
+    (tmp_path / "index.html").write_text(PAGE.format(meta=META), encoding="utf-8")
+    shots = []
+    for v in ("390x844", "1440x900"):
+        own = "#bl" if v == "390x844" else "#tr"                                       # a label where the overlay usually sits
+        shots += [{"label": f"zoom {v}", "url": "/index.html", "viewport": v, "steps": [
+                       {"overlay": {}}, {"frame": {"selector": own, "label": "ここ"}}, {"zoom": {"selector": "#tl", "steps": 2, "ms": 100, "hold": 100}}]},
+                  {"label": f"show {v}", "url": "/index.html", "viewport": v, "steps": [
+                       {"frame": {"selector": own, "label": "ここ", "keep": True}}, {"overlay": {}}]},
+                  {"label": f"all {v}", "url": "/index.html", "viewport": v, "steps": [
+                       {"overlay": {}}, {"frame": [{"selector": s, "label": "ここ"} for s in ("#tr", "#tl", "#br", "#bl")]}]}]
+    out = tmp_path / "k.gif"
+    plan = tmp_path / "plan.json"
+    plan.write_text(json.dumps(shots), encoding="utf-8")
+    assert eg.main([str(out), "--serve", str(tmp_path), "--plan", str(plan)]) == 0
+    receipt = json.loads(out.with_suffix(".json").read_text(encoding="utf-8"))
+    assert [(s["overlay"]["place"], s["overlay"]["clashes"]) for s in receipt["shots"]] == [
+        ("bottom wide", 0), ("top wide", 0), ("bottom wide", 1), ("top right", 0), ("top left", 0), ("top right", 1)]

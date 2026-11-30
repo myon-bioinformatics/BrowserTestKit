@@ -285,12 +285,11 @@ class CaptureOverlay:
              f":root[data-btk-place~=left] .ui-capture{{left:{M}px;right:auto}}:root[data-btk-place~=right] .ui-capture{{left:auto;right:{M}px}}"
              f":root[data-btk-place~=wide] .ui-capture{{left:{M}px;right:{M}px}}</style></head>")
     ZONES = """name => { const f = document.querySelector(`iframe[name="${name}"]`), o = f.getBoundingClientRect(), k = o.width / f.clientWidth;
-        return [...document.querySelectorAll('svg[data-btk-frame] text')].map(t => {    // a 🔲 label: its pill / cushion, a badge's circle, else the text
-            const p = t.previousElementSibling, r = (p && (p.tagName === 'circle' || p.tagName === 'rect' && p.getAttribute('rx') === '8') ? p : t).getBoundingClientRect();
+        return [...document.querySelectorAll('svg[data-btk-frame] text')].map(t => {    // a 🔲 label's pill or a badge's circle: what its text is on
+            const r = t.previousElementSibling.getBoundingClientRect();            // (a frame takes no label_style: never a bare outline text)
             return [(r.x - o.x) / k, (r.y - o.y) / k, r.width / k, r.height / k]; }); }"""
     PLACE = """([zones, gap]) => { const root = document.documentElement, box = document.querySelector('[data-ui-capture]');
-        delete root.dataset.btkPlace;                                   // PySaiyanWeBoo's own layout: a PC's box or a phone's sheet
-        const places = box.getBoundingClientRect().width * 2 < innerWidth ? ['top right', 'top left', 'bottom right', 'bottom left']
+        const places = box.getBoundingClientRect().width * 2 < innerWidth ? ['top right', 'top left', 'bottom right', 'bottom left']   // a PC's box
                                                                            : ['bottom wide', 'top wide'];   // a sheet as wide as a phone
         let best = null;
         for (const place of places) {
@@ -298,7 +297,6 @@ class CaptureOverlay:
             const r = box.getBoundingClientRect(), hits = zones.filter(([x, y, w, h]) =>
                 r.left < x + w + gap && x - gap < r.right && r.top < y + h + gap && y - gap < r.bottom).length;
             if (!best || hits < best.hits) best = {place, hits, box: [r.x, r.y, r.width, r.height].map(Math.round)};
-            if (!hits) break;
         }
         root.dataset.btkPlace = best.place;
         return best; }"""

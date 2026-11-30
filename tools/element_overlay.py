@@ -358,7 +358,8 @@ def mark_svg(marks: List[Dict[str, Any]], viewport: Union[tuple, list], *, attri
             layers.append(f'<rect x="{num(x)}" y="{num(y)}" width="{num(w)}" height="{num(h)}" rx="4" {stroke}/>')
         text = f'font-family="{MARK_FONT}" font-size="{MARK_TEXT}" font-weight="bold" fill="#fff"'
         if mark.get("number") is not None:                            # a badge on the padded box's top-left corner
-            bx, by = min(max(x, 16), vw - 16), min(max(y, 16), vh - 16)
+            reach = 14 + EDGE_MARGIN                                   # the badge's radius off the edges too
+            bx, by = min(max(x, reach), vw - reach), min(max(y, reach), vh - reach)
             layers.append(f'<circle cx="{num(bx)}" cy="{num(by)}" r="14" fill="{colour}"/>'
                           f'<text x="{num(bx)}" y="{num(by + 6)}" text-anchor="middle" {text}>{mark["number"]}</text>')
         if mark.get("label"):
