@@ -2206,10 +2206,12 @@ def test_compose_label_ink_stays_inside_the_pill(browser_name):
         if row["label"] == "後":
             continue
         assert row["scale"] is not None, (browser_name, row)
-        estimated = image_diff._text_width(row["label"])
-        # Skip the scale check when the engine falls back to a font whose advances
-        # are far from Meiryo / Noto Sans CJK (common in Chromium headless shell).
-        if not (0.7 * estimated <= row["natural"] <= 1.3 * estimated):
+        # CJK / emoji need Meiryo or Noto Sans CJK. Chromium's headless shell often
+        # falls back to a Latin font (halfwidth kana ~0.75em, 日本語 ~0.75em), so
+        # scale is only checked when the natural width matches those fonts.
+        typical = {"ﾛｸﾞｲﾝ": 40.0, "日本語": 48.0, "✅": 20.0, "👨‍👩‍👧": 20.0}
+        expected = typical.get(row["label"])
+        if expected is not None and abs(row["natural"] - expected) > 0.1 * expected:
             continue
         assert 0.85 <= row["scale"] <= 1.2, (browser_name, row)
         checked.append(row["label"])
