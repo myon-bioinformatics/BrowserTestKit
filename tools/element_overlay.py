@@ -203,6 +203,7 @@ MARK_FONT = "Meiryo, 'Hiragino Sans', 'Noto Sans CJK JP', 'Yu Gothic', sans-seri
 MARK_TEXT = 16                       # px: label and badge text; the label box is 32 high (8 above and below)
 MARK_LABEL_STYLES = ("pill", "band", "cushion", "outline")
 LABEL_BAND = 32                      # px: off-screen caption strip (same height as evidence_gif's caption)
+EDGE_MARGIN = 12                     # px: the least room a label (and evidence_gif's capture overlay) keeps from the viewport's edges
 CUSHION_FILL = "#000000"
 CUSHION_OPACITY = 0.7
 BAND_FILL = "#111111"
@@ -357,7 +358,8 @@ def mark_svg(marks: List[Dict[str, Any]], viewport: Union[tuple, list], *, attri
             layers.append(f'<rect x="{num(x)}" y="{num(y)}" width="{num(w)}" height="{num(h)}" rx="4" {stroke}/>')
         text = f'font-family="{MARK_FONT}" font-size="{MARK_TEXT}" font-weight="bold" fill="#fff"'
         if mark.get("number") is not None:                            # a badge on the padded box's top-left corner
-            bx, by = min(max(x, 16), vw - 16), min(max(y, 16), vh - 16)
+            reach = 14 + EDGE_MARGIN                                   # the badge's radius off the edges too
+            bx, by = min(max(x, reach), vw - reach), min(max(y, reach), vh - reach)
             layers.append(f'<circle cx="{num(bx)}" cy="{num(by)}" r="14" fill="{colour}"/>'
                           f'<text x="{num(bx)}" y="{num(by + 6)}" text-anchor="middle" {text}>{mark["number"]}</text>')
         if mark.get("label"):
@@ -368,9 +370,10 @@ def mark_svg(marks: List[Dict[str, Any]], viewport: Union[tuple, list], *, attri
             else:
                 places += [lambda lw, lh: (x + w + 8, cy - lh / 2), lambda lw, lh: (x, y + h + 8),
                            lambda lw, lh: (x, y - 8 - lh), lambda lw, lh: (x - 8 - lw, cy - lh / 2)]
-                inside = [(lx, ly) for lx, ly in (place(lw, lh) for place in places) if 0 <= lx <= vw - lw and 0 <= ly <= vh - lh]
+                e = EDGE_MARGIN                                           # never flush against the viewport's edges
+                inside = [(lx, ly) for lx, ly in (place(lw, lh) for place in places) if e <= lx <= vw - lw - e and e <= ly <= vh - lh - e]
                 free = [(lx, ly) for lx, ly in inside if not any(_overlaps((lx, ly, lw, lh), other) for other in taken)]
-                lx, ly = (free or inside or [(min(max(x, 0), max(0, vw - lw)), min(y + h + 8, max(0, vh - lh)))])[0]
+                lx, ly = (free or inside or [(min(max(x, e), max(e, vw - lw - e)), min(max(y + h + 8, e), max(e, vh - lh - e)))])[0]
                 taken.append((lx, ly, lw, lh))
                 escaped = html.escape(mark["label"])
                 if style == "cushion":

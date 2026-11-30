@@ -103,6 +103,10 @@ Output data adheres to schema `btk-element-overlay/1`:
   name field or element ID.
 - `--format svg --shape rect|ellipse|triangle|arrow` (with `--label-field`, `--spotlight`) draws the 🔲 marks
   `tools/evidence_gif.py` puts on screenshots instead of boxes and dots: both go through `mark_svg()`.
+- A callout (pill, cushion, outline) keeps `EDGE_MARGIN` (12 px) from every viewport edge. It takes the first place
+  beside the mark (right, below, above, left) that has that much room and covers no other mark or label. If no place
+  has that room, it is clamped 12 px inside the edges. evidence_gif's 🎬 capture overlay keeps the same margin.
+  That overlay also stays clear of every mark this draws, not only of the labels.
 - `--label-style` (or `label_style` on a mark) chooses the callout look. The default is `pill` (the current opaque
   rounded box, unchanged). `band` is a 32 px strip outside the viewport (the same height as the GIF caption bar,
   attached above, `viewBox` starts at `-32`). `cushion` is a semi-transparent black seat (`fill-opacity` 0.7) with
