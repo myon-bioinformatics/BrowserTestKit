@@ -2023,11 +2023,27 @@ def test_side_by_side_svg_puts_the_same_labels_on_both_panels():
         raise AssertionError(kwargs)
     assert image_diff.check_label("\uF900") == "\uF900"
     assert image_diff.check_label("\U0001F600") == "\U0001F600"
-    assert image_diff._char_em("W") == 0.9 and image_diff._char_em("i") == 0.56
-    assert image_diff._char_em("\u2705") == 1.0 and image_diff._char_em("\u524d") == 1.0
-    assert image_diff._char_em("\U0001F600") == 1.0
-    assert image_diff._text_width("WWWWWWWWWW") == sum(16 * image_diff._char_em(c) for c in "WWWWWWWWWW")
-    assert image_diff._text_width("DARK MODE") == sum(16 * image_diff._char_em(c) for c in "DARK MODE")
+    assert image_diff._char_em("W") == 0.7 and image_diff._char_em("i") == 0.56
+    assert image_diff._char_em("\u2705") == 1.2 and image_diff._char_em("\u524d") == 1.0
+    assert image_diff._char_em("\U0001F600") == 1.2
+    assert image_diff._char_em("\uff9a") == 0.5  # halfwidth katakana RO, East Asian Width H
+    assert image_diff._char_em("0") == 0.6 and image_diff._char_em("%") == 1.0
+    assert image_diff._char_em("\u0301") == 0.0 and image_diff._char_em("\u20dd") == 0.0
+    assert image_diff._char_em("\u200b") == 0.0 and image_diff._char_em("\u200d") == 0.0
+    assert image_diff._char_em("\ufe0f") == 0.0
+    assert abs(image_diff._text_width("WWWWWWWWWW") - 16 * 0.7 * 10) < 1e-9
+    assert abs(image_diff._text_width("DARK MODE") - (16 * 0.7 * 8 + 16 * 0.56)) < 1e-9
+    assert abs(image_diff._text_width("OFF") - 16 * 0.7 * 3) < 1e-9
+    assert abs(image_diff._text_width("100%") - 16 * (0.6 * 3 + 1.0)) < 1e-9
+    assert image_diff._text_width("\uff9a\uff78\uff9e\uff72\uff9d") == 16 * 0.5 * 5
+    assert image_diff._text_width("e\u0301") == image_diff._text_width("e")
+    assert image_diff._text_width("A\u20dd") == image_diff._text_width("A")
+    assert image_diff._text_width("a\u200bb") == image_diff._text_width("ab")
+    assert image_diff._text_width("\u200b\u524d") == image_diff._text_width("\u524d")
+    assert image_diff._text_width("\u2705\ufe0f") == 16 * 1.2
+    family = "\U0001F468\u200d\U0001F469\u200d\U0001F467"
+    assert image_diff._text_width(family) == 16 * 1.2
+    assert image_diff._text_width("A\u200d") == image_diff._text_width("A")
     wide_panels = _tiny_png(400, 80, (255, 0, 0, 255))
     fitted = image_diff.side_by_side_svg(wide_panels, wide_panels, left_label="DARK MODE", right_label="\u2705")
     assert 'lengthAdjust="spacingAndGlyphs"' in fitted
@@ -2135,7 +2151,16 @@ def test_compose_label_ink_stays_inside_the_pill(browser_name):
 
     left = _tiny_png(400, 80, (200, 0, 0, 255))
     right = _tiny_png(400, 80, (0, 0, 200, 255))
-    samples = ("DARK MODE", "MENU OPEN", "\u2705", "日本語", "前", "WWWWWWWWWW", "BEFORE", "\u2705 OK")
+    samples = (
+        "OFF",
+        "BEFORE",
+        "\uff9a\uff78\uff9e\uff72\uff9d",
+        "100%",
+        "DARK MODE",
+        "\u2705",
+        "日本語",
+        "\U0001F468\u200d\U0001F469\u200d\U0001F467",
+    )
     parts = []
     for label in samples:
         parts.append(image_diff.side_by_side_svg(left, right, left_label=label, right_label="後"))
@@ -2152,18 +2177,34 @@ def test_compose_label_ink_stays_inside_the_pill(browser_name):
                 return texts.map((text, i) => {
                     const tb = text.getBBox();
                     const pb = rects[i].getBBox();
+                    const fitted = text.getComputedTextLength();
+                    const clone = text.cloneNode(true);
+                    clone.removeAttribute('textLength');
+                    clone.removeAttribute('lengthAdjust');
+                    text.parentNode.appendChild(clone);
+                    const natural = clone.getComputedTextLength();
+                    clone.remove();
                     return {
                         label: text.textContent,
                         left: tb.x - pb.x,
                         right: pb.x + pb.width - (tb.x + tb.width),
                         top: tb.y - pb.y,
                         bottom: pb.y + pb.height - (tb.y + tb.height),
+                        scale: natural === 0 ? null : fitted / natural,
+                        fitted,
+                        natural,
                     };
                 });
             })"""
         )
         browser.close()
     assert measured, "no labels"
+    checked = []
     for row in measured:
         for side in ("left", "right", "top", "bottom"):
             assert row[side] >= -0.05, (browser_name, row)
+        if row["label"] != "後":
+            assert row["scale"] is not None, (browser_name, row)
+            assert 0.85 <= row["scale"] <= 1.2, (browser_name, row)
+            checked.append(row["label"])
+    assert checked, "no scale samples"

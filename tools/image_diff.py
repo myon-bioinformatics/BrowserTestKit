@@ -210,20 +210,54 @@ def check_position(value: str) -> str:
     return value
 
 
-def _char_em(char: str) -> float:
-    """Advance in ems: wide (W/F, CJK, dingbats, emoji) is 1, ASCII capitals 0.9, others about half."""
+def _is_zero_width(char: str) -> bool:
+    """Marks and format characters that do not advance: Mn / Me / Cf, ZWJ, and variation selectors."""
     code = ord(char)
-    if (unicodedata.east_asian_width(char) in ("W", "F") or code >= 0x2E80
-            or 0x2600 <= code <= 0x27BF or code >= 0x1F000):
+    return unicodedata.category(char) in ("Mn", "Me", "Cf") or code == 0x200D or 0xFE00 <= code <= 0xFE0F
+
+
+def _char_em(char: str) -> float:
+    """Advance in ems for one character (ZWJ sequences are grouped in ``_text_width``).
+
+    Zero-width is 0, halfwidth (East Asian Width H) is 0.5, dingbats and emoji are 1.2,
+    other wide / CJK letters are 1, ASCII capitals 0.7, digits 0.6, ``%`` 1, and others
+    about half. H is checked before the CJK range so halfwidth katakana stays 0.5.
+    """
+    if _is_zero_width(char):
+        return 0.0
+    width = unicodedata.east_asian_width(char)
+    code = ord(char)
+    if width == "H":
+        return 0.5
+    if 0x2600 <= code <= 0x27BF or code >= 0x1F000:
+        return 1.2
+    if width in ("W", "F") or code >= 0x2E80:
         return 1.0
     if "A" <= char <= "Z":
-        return 0.9
+        return 0.7
+    if "0" <= char <= "9":
+        return 0.6
+    if char == "%":
+        return 1.0
     return 0.56
 
 
 def _text_width(text: str) -> float:
-    """Estimated width of ``text`` at LABEL_TEXT px. See ``_char_em`` for the per-character advances."""
-    return sum(LABEL_TEXT * _char_em(char) for char in text)
+    """Estimated width of ``text`` at LABEL_TEXT px. A ZWJ-joined emoji sequence is one cluster."""
+    total, index, length = 0.0, 0, len(text)
+    while index < length:
+        char = text[index]
+        if _is_zero_width(char):
+            index += 1
+            continue
+        total += LABEL_TEXT * _char_em(char)
+        index += 1
+        while index < length and _is_zero_width(text[index]):
+            joined = text[index] == "\u200d"
+            index += 1
+            if joined and index < length and not _is_zero_width(text[index]):
+                index += 1
+    return total
 
 
 def _panel_label_box(panel_x: int, panel_y: int, panel_w: int, panel_h: int, text: str, position: str) -> tuple[float, float, float, float]:
