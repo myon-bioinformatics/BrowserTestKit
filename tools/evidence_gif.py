@@ -26,6 +26,10 @@ A shot is ``label|url|WIDTHxHEIGHT`` or, in ``--plan`` JSON, ``{"label", "url", 
   A mark also takes ``label`` (a callout), ``number`` (a badge) and ``spotlight`` (dim the rest); a list draws up to 8 marks at
   once, numbered. element_overlay.mark_svg() draws them (the same marks as ``element_overlay.py --format svg --shape``).
 
+* ``{"layout": ["#menu", "#door"]}`` checks each target at six points on every animation frame for 250 ms.
+  The JSON records the first geometry, frame number and elapsed time for each distinct failure. The GIF
+  marks those recorded points or rectangles on the checkpoint screenshot, including failures that have cleared.
+
 * 👆 ``{"pointer": sel}`` or ``{"pointer": {"selector": sel, "preset": "callout", "label": "保存する"}}`` points at
   the visible centre of the element for one GIF frame. PySaiyanWeBoo draws the ``arrow`` (default), ``finger`` or
   ``callout`` when composing the GIF. The source PNG stays clean.
@@ -281,6 +285,23 @@ def draw_marks(page, marks, *, keep=False):
         Object.assign(document.documentElement.lastElementChild.style, { position: 'fixed', left: '0', top: '0', zIndex: '2147483647',
                                                                          pointerEvents: 'none', overflow: 'visible' }); }""", svg)
 
+
+
+def layout_evidence(page, selectors, *, duration_ms=250, reference=None):
+    """Measure a layout checkpoint and mark its historical geometry for the next screenshot."""
+    check = _sibling("platform_adapter").layout_checkpoint(page, selectors, duration_ms=duration_ms, reference=reference)
+    marks = []
+    for event in check["events"]:
+        boxes = list(event["overlaps"])
+        for shift in event["shifts"]:
+            boxes.extend([shift["expected"], shift["actual"]])
+        for occlusion in event["occlusions"]:
+            boxes.extend({"x": p["x"] - 4, "y": p["y"] - 4, "width": 8, "height": 8} for p in occlusion["blocked"])
+        marks.extend({**overlay.check_mark({"pad": 0}), "box": box} for box in boxes)
+    if marks:
+        draw_marks(page, marks)
+    note = ", ".join(f"{e['reason']} @ {e['elapsed_ms']:.0f}ms" for e in check["events"])
+    return check, "layout: " + (note or "pass")
 
 
 class CaptureOverlay:
@@ -902,12 +923,8 @@ def record(out: Path, shots: list[dict], *, serve_dir: Path | None = None, width
                             show.after(step)
                             show.place(page)
                         elif "layout" in step:
-                            check = page.evaluate(_sibling("platform_adapter").LAYOUT_JS,
-                                                  {"elements": step["layout"], "targets": []})
+                            check, note = layout_evidence(page, step["layout"])
                             layouts.append({"step": group, **check})
-                            if check["overlaps"]:
-                                draw_marks(page, [{**overlay.check_mark({"pad": 0}), "box": rect} for rect in check["overlaps"]])
-                            note = "layout: " + (", ".join(check["failed"]) or "pass")
                             done.append(note)
                             show.after(step)
                             show.place(page)

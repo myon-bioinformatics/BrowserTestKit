@@ -9,7 +9,7 @@ from pathlib import Path; from urllib.parse import urljoin, urlsplit
 
 
 LAYOUT_JS = r"""cfg => {
-  const failed = [], boxes = [], overlaps = [], unmatched = [];
+  const failed = [], boxes = [], overlaps = [], unmatched = [], occlusions = [];
   const de = document.documentElement;
   if (de.scrollWidth > de.clientWidth + .5) failed.push('horizontal_overflow');
   for (const selector of cfg.elements) {
@@ -41,14 +41,66 @@ LAYOUT_JS = r"""cfg => {
   for (const selector of cfg.targets) {
     const e=document.querySelector(selector);
     if (!e) continue;
-    const r=e.getBoundingClientRect(), top=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);
-    // Flutter semantics have pointer-events:none and forward events to the canvas below.
-    // Real coordinate input plus an app postcondition remains the deciding check there.
-    if (!cfg.flutter_semantics && (!top || !(e===top || e.contains(top))))
+    if (cfg.flutter_semantics) continue;
+    const r = e.getBoundingClientRect(), blocked = [];
+    for (const fx of [.15, .5, .85]) for (const fy of [.25, .75]) {
+      const x = r.x + r.width * fx, y = r.y + r.height * fy;
+      const hit = document.elementFromPoint(x, y);
+      if (!e.contains(hit)) blocked.push({x, y, blocker: hit && (hit.id ? '#' + hit.id : hit.localName)});
+    }
+    if (blocked.length) {
       failed.push('occluded:' + selector);
+      occlusions.push({selector, blocked});
+    }
   }
-  return {ok:failed.length===0, failed, boxes, overlaps, unmatched};
+  return {ok:failed.length===0, failed, boxes, overlaps, unmatched, occlusions};
 }"""
+
+
+# Keep the first geometry for each failure, even when the page recovers before the screenshot.
+FRAME_LAYOUT_JS = """async cfg => {
+  const inspect = (""" + LAYOUT_JS + """);
+  const witnesses = new Map();
+  let first, frame = 0, elapsed_ms = 0, start;
+  do {
+    const now = await new Promise(requestAnimationFrame);
+    start ??= now;
+    elapsed_ms = now - start;
+    frame++;
+    const sample = inspect(cfg);
+    first ??= sample;
+    const baseline = cfg.reference ?? first.boxes;
+    const shifts = [];
+    for (const box of sample.boxes) {
+      const expected = baseline.find(b => b.selector === box.selector);
+      if (expected && ['x', 'y', 'width', 'height'].some(k => Math.abs(box[k] - expected[k]) > 1)) {
+        sample.failed.push('shift:' + box.selector);
+        shifts.push({expected, actual: box});
+      }
+    }
+    for (const reason of sample.failed) {
+      if (!witnesses.has(reason)) witnesses.set(reason, {reason, frame, elapsed_ms, affected_frames: 0,
+        overlaps: sample.overlaps.filter(o => reason === 'overlap:' + o.selectors.join(':')),
+        occlusions: sample.occlusions.filter(o => reason === 'occluded:' + o.selector),
+        shifts: shifts.filter(s => reason === 'shift:' + s.actual.selector),
+        unmatched: sample.unmatched.filter(u => reason === 'missing_or_ambiguous:' + u.selector)});
+      const event = witnesses.get(reason);
+      event.last_frame = frame;
+      event.affected_frames++;
+    }
+  } while (elapsed_ms < cfg.duration_ms);
+  const events = [...witnesses.values()];
+  return {ok: !events.length, failed: [...witnesses.keys()], frames: frame, elapsed_ms, events,
+    boxes: first.boxes, overlaps: events.flatMap(e => e.overlaps), unmatched: events.flatMap(e => e.unmatched)};
+}"""
+
+
+def layout_checkpoint(page, selectors, *, duration_ms=250, reference=None):
+    """Sample each animation frame, optionally comparing to boxes from a previous checkpoint at this viewport."""
+    if type(duration_ms) is not int or not 0 < duration_ms <= 60000:
+        raise ValueError("duration_ms must be an integer from 1 to 60000")
+    return page.evaluate(FRAME_LAYOUT_JS, {"elements": selectors, "targets": selectors,
+                                          "duration_ms": duration_ms, "reference": reference})
 
 
 def load_adapters(path: str | Path) -> dict[str, dict]:

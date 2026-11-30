@@ -2766,3 +2766,41 @@ def test_layout_checkpoint_reports_and_marks_the_overlap(tmp_path):
     assert failed["unmatched"] == [{"selector": "#missing", "count": 0}, {"selector": "button", "count": 2}]
     assert passed["step"] == 3 and passed["ok"] and shot["status"] == "fail"
     assert len(gif_blocks(out.read_bytes())["frames"]) >= 3
+
+
+@pytest.mark.browser
+def test_layout_records_recovered_100ms_overlap(tmp_path, monkeypatch):
+    # The page moves B across the left edge of A for 100ms, leaving A's centre clickable.
+    (tmp_path / "index.html").write_text(
+        '<style>button{position:fixed;top:32px;width:96px;height:48px}#a{left:80px}#b{left:200px}</style>'
+        '<button id=a>A</button><button id=b>B</button>', encoding="utf-8")
+    adapter = eg._sibling("platform_adapter")
+    inspect = adapter.layout_checkpoint
+
+    def inject(page, selectors):
+        if not page.evaluate("Boolean(window.injected)"):
+            page.evaluate("""() => {
+                window.injected = true;
+                setTimeout(() => {
+                  const b = document.querySelector('#b');
+                  b.style.left = '4px';
+                  setTimeout(() => b.style.removeProperty('left'), 100);
+                }, 64);
+            }""")
+        return inspect(page, selectors, duration_ms=350)
+
+    monkeypatch.setattr(adapter, "layout_checkpoint", inject)
+    out = tmp_path / "pulse.gif"
+    steps = [{"layout": ["#a", "#b"]}] * 2
+    assert eg.main([str(out), "--serve", str(tmp_path), "--plan",
+                    str(_plan(tmp_path, [{"url": "/index.html", "steps": steps}]))]) == 1
+    shot, = json.loads(out.with_suffix(".json").read_text())["shots"]
+    pulse, recovered = shot["layout_checks"]
+    events = {event["reason"]: event for event in pulse["events"]}
+    assert set(events) == {"shift:#b", "occluded:#a", "overlap:#a:#b"}
+    blocked = events["occluded:#a"]["occlusions"][0]["blocked"]
+    assert len(blocked) == 2 and all(p["blocker"] == "#b" for p in blocked)
+    assert all(1 < e["frame"] <= e["last_frame"] < pulse["frames"] for e in events.values())
+    assert recovered["ok"] and shot["status"] == "fail"
+    assert all(n % 8 == 0 for n in struct.unpack_from("<HH", out.read_bytes(), 6))
+    assert len(gif_blocks(out.read_bytes())["frames"]) >= 3
