@@ -7,11 +7,12 @@
 <body>
 <!-- Two drawers. ARIA: a button with aria-expanded/aria-controls opens a role=dialog panel and the page behind is inert;
      shut, the panel stays rendered, slid off-screen and inert (so only inert says it is closed).
-     <details>: the <summary> opens it, and the open attribute is its state (no aria-expanded). -->
+     <details>: a plain disclosure. Its <summary> opens and closes it, the open attribute is its state (no aria-expanded),
+     and there is no separate close button; Escape also closes it. -->
 <main id="page"><h1>Drawer</h1>
 <button id="toggle" type="button" aria-expanded="false" aria-controls="drawer">メニュー</button>
 <button id="bg" type="button">背景のボタン</button>
-<details id="menu"><summary id="menu-summary">その他</summary><div class="panel"><a href="#a">リンク</a><button type="button" id="menu-close">閉じる</button></div></details>
+<details id="menu"><summary id="menu-summary">その他</summary><div class="panel"><a href="#a">リンク</a></div></details>
 </main>
 <div id="scrim" hidden></div>
 <aside id="drawer" role="dialog" aria-modal="true" aria-label="メニュー" inert><a href="#home" id="first">ホーム</a><button type="button" id="drawer-close" aria-label="閉じる">×</button></aside>
@@ -25,7 +26,6 @@ toggle.addEventListener('click', () => set(true));
 document.getElementById('drawer-close').addEventListener('click', () => set(false));
 const menu = document.getElementById('menu'), summary = document.getElementById('menu-summary');
 const shut = () => { menu.open = false; summary.focus(); };
-document.getElementById('menu-close').addEventListener('click', shut);
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
   if (!drawer.inert) set(false); else if (menu.open) shut();

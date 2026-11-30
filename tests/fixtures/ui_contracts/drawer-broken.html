@@ -5,12 +5,12 @@
 #menu .panel{position:fixed;right:0;top:0;width:240px;background:#fff;border-left:1px solid #333}</style></head>
 <body>
 <!-- Same two drawers; each behaviour is right unless ?break= names it (comma separated), and with no ?break every one is broken.
-     expanded: aria-expanded stays "false" · details-escape: Escape leaves the <details> open · details-return: closing the <details>
-     leaves focus on its close button · none: nothing broken -->
+     expanded: aria-expanded stays "false" · details-escape: Escape leaves the <details> open · details-return: Escape closes the
+     <details> but drops focus · details-summary: its <summary> no longer closes it · none: nothing broken -->
 <main id="page"><h1>Drawer</h1>
 <button id="toggle" type="button" aria-expanded="false" aria-controls="drawer">メニュー</button>
 <button id="bg" type="button">背景のボタン</button>
-<details id="menu"><summary id="menu-summary">その他</summary><div class="panel"><a href="#a">リンク</a><button type="button" id="menu-close">閉じる</button></div></details>
+<details id="menu"><summary id="menu-summary">その他</summary><div class="panel"><a href="#a">リンク</a></div></details>
 </main>
 <div id="scrim" hidden></div>
 <aside id="drawer" role="dialog" aria-modal="true" aria-label="メニュー" hidden><a href="#home" id="first">ホーム</a><button type="button" id="drawer-close" aria-label="閉じる">×</button></aside>
@@ -26,8 +26,8 @@ const set = (open) => {
 toggle.addEventListener('click', () => set(true));
 document.getElementById('drawer-close').addEventListener('click', () => set(false));
 const menu = document.getElementById('menu'), summary = document.getElementById('menu-summary');
-const shut = () => { menu.open = false; if (!broken('details-return')) summary.focus(); };
-document.getElementById('menu-close').addEventListener('click', shut);
+const shut = () => { menu.open = false; if (broken('details-return')) document.activeElement.blur(); else summary.focus(); };
+summary.addEventListener('click', (e) => { if (menu.open && broken('details-summary')) e.preventDefault(); });
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
   if (!drawer.hidden) set(false); else if (menu.open && !broken('details-escape')) shut();

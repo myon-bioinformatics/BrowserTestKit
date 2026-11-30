@@ -265,7 +265,11 @@ def _modal(run: _Run, drawer: bool) -> None:
     if not run.ok("opens", state and state["shown"] and state["role"],
                   "no shown panel" if not state or not state["shown"] else ("" if state["role"] else "panel has no role=dialog and is not <dialog open>")):
         return
-    run.ok("focus_moves_inside", state["focus_inside"])
+    details = state["details"]
+    if details:
+        run.not_checked["focus_moves_inside"] = "the opener is the <summary> inside the panel, so focus is inside without moving"
+    else:
+        run.ok("focus_moves_inside", state["focus_inside"])
     if drawer:
         run.ok("expanded_true_when_open", state["expanded"] == "true", f"{_expanded_name(state)}={state['expanded']}")
     if background is None and state["opener_inside"]:
@@ -281,6 +285,9 @@ def _modal(run: _Run, drawer: bool) -> None:
             return
     if entry.get("close"):
         close = run.usable("close_button_usable", entry["close"])
+    elif details:                                    # a <details> is closed by its own <summary>
+        usable = opener.evaluate(_USABLE)["usable"]
+        close = opener if run.ok("close_button_usable", usable, "the <summary> of the <details>") else None
     else:
         handle = page.evaluate_handle(_CLOSE, [panel, opener.element_handle()]).as_element()
         usable = handle is not None and handle.evaluate(_USABLE)["usable"]
@@ -439,6 +446,10 @@ def validate(record) -> str:
     unsupported = record.get("unsupported")
     if unsupported is not None and not (isinstance(unsupported, dict) and isinstance(unsupported.get("reason"), str) and unsupported["reason"]):
         raise InputError("unsupported must give a reason")
+    not_checked = record.get("not_checked")
+    if not_checked is not None and not (isinstance(not_checked, dict) and not_checked and all(
+            isinstance(k, str) and k and isinstance(v, str) and v for k, v in not_checked.items())):
+        raise InputError("not_checked must map each unchecked part to a non-empty reason")
     if not checks and not unsupported:
         raise InputError("a record without checks must be unsupported")
     if status_of(checks, unsupported) != status:
@@ -466,8 +477,13 @@ def main(argv=None) -> int:
                     raise InputError(f"{path}[{index}]: {exc}") from exc
                 size = f"{record['viewport']['width']}x{record['viewport']['height']}"
                 seen.setdefault((record["contract"], record.get("name", ""), record.get("browser", "")), set()).add(size)
-                bad = [c["name"] for c in record["checks"] if not c["ok"]]
-                note = f" ({', '.join(bad)})" if bad else (f" ({record['unsupported']['reason'][:120]})" if status == "unsupported" else "")
+                notes = [", ".join(c["name"] for c in record["checks"] if not c["ok"])]
+                if status == "unsupported":
+                    notes.append(record["unsupported"]["reason"][:120])
+                if record.get("not_checked"):
+                    notes.append("not checked: " + ", ".join(sorted(record["not_checked"])))
+                notes = [n for n in notes if n]
+                note = f" ({'; '.join(notes)})" if notes else ""
                 print(f"{status} {record['contract']} {record.get('name', '')} {record.get('browser', '')} {size}{note}")
                 failed += status == "fail"
         except InputError as exc:

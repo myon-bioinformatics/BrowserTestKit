@@ -138,7 +138,7 @@ A control that appears only on hover fails.
 | contract | plan entry | passes when |
 | --- | --- | --- |
 | `dialog` | `{"contract": "dialog", "opener": "css:#open"}` | opening gives `role=dialog`/`alertdialog` or `<dialog open>` with focus inside; the opener (or `background`) can be neither hit nor focused; Escape and a visible close button (named close/閉じる/×, or `close`) each close it and return focus to the opener |
-| `drawer` | `{"contract": "drawer", "opener": "css:#menu"}` | the dialog checks, and the opener's `aria-expanded` follows the real state. A `<details>` opened by its `<summary>` uses its `open` attribute instead; its opener is inside the panel, so the background is listed under `not_checked` unless `background` is given |
+| `drawer` | `{"contract": "drawer", "opener": "css:#menu"}` | the dialog checks, and the opener's `aria-expanded` follows the real state. A `<details>` opened by its `<summary>` uses its `open` attribute instead, and its `<summary>` is the close control (no separate button needed). Its opener is inside the panel, so `focus_moves_inside` and the background are listed under `not_checked` with a reason (`background` checks the page behind) |
 | `tabs` | `{"contract": "tabs", "tablist": "css:#tabs"}` | ARIA tabs: `tablist`/`tab`/`tabpanel`, exactly one `aria-selected`, every `aria-controls` names an element. Radio tabs (radios sharing a name, each labelled; the container's other children, or `panels`, are the panels in order; no script needed) are accepted too. Arrow keys (Up/Down when `aria-orientation="vertical"`) move the selection, wrapping, and the shown panel follows |
 | `gesture` | `{"gesture": "swipe:css:.row", "alternative": "click:role:button[name=削除]", "state": "css:#list"}` | the alternative is there and usable without hover, changes `state`, and (from a fresh page each) gives the same `state` text as the gesture |
 
@@ -162,7 +162,9 @@ python -S tools/ui_contracts.py check --viewports records.json   # also 1 when a
 ```
 
 `check` also refuses (exit 2) a record whose `status` does not follow from its
-`checks`. Steppers, an expanding search and split views will follow as further
+`checks`, or whose `not_checked` is not `{part: non-empty reason}`. Each result line
+ends with the failed checks, the unsupported reason and `not checked: …`, so a part
+that was not checked never reads as checked. Steppers, an expanding search and split views will follow as further
 contracts in `CONTRACTS`.
 
 ## Source and adoption

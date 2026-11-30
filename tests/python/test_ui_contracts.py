@@ -169,6 +169,15 @@ def test_cli_exit_codes(tmp_path, capsys):
     unsupported = _record(contract="gesture", status="unsupported", checks=[], unsupported={"step": "swipe", "reason": "x" * 200})
     code, out, _ = _cli(tmp_path, capsys, unsupported)
     assert code == 0 and out == f"unsupported gesture #open chromium 390x844 ({'x' * 120})\n"
+    shallow = _record(contract="drawer", not_checked={"focus_moves_inside": "r1", "background": "r2"})
+    code, out, _ = _cli(tmp_path, capsys, shallow)
+    assert code == 0 and out == "pass drawer #open chromium 390x844 (not checked: background, focus_moves_inside)\n"
+    both = dict(shallow, status="fail", checks=[{"name": "closes_by_escape", "ok": False}, {"name": "opens", "ok": False}])
+    code, out, _ = _cli(tmp_path, capsys, both)
+    assert code == 1 and out == "fail drawer #open chromium 390x844 (closes_by_escape, opens; not checked: background, focus_moves_inside)\n"
+    gone = _record(contract="gesture", status="unsupported", checks=[], unsupported={"reason": "no touch"}, not_checked={"x": "y"})
+    code, out, _ = _cli(tmp_path, capsys, gone)
+    assert code == 0 and out == "unsupported gesture #open chromium 390x844 (no touch; not checked: x)\n"
     lines = "\n".join(json.dumps(r) for r in (_record(), _record(viewport={"width": 1440, "height": 900}))) + "\n\n"
     code, out, _ = _cli(tmp_path, capsys, None, "--viewports", raw=lines)
     assert code == 0 and out.count("pass") == 2
@@ -201,6 +210,12 @@ def test_cli_reads_stdin(monkeypatch, capsys):
     (_record(unsupported={"reason": 3}), None, "unsupported must give a reason"),
     (_record(unsupported="no"), None, "unsupported must give a reason"),
     (_record(checks=[]), None, "a record without checks must be unsupported"),
+    (_record(not_checked={}), None, "not_checked must map each unchecked part to a non-empty reason"),
+    (_record(not_checked=["background"]), None, "not_checked must map"),
+    (_record(not_checked={"background": ""}), None, "not_checked must map"),
+    (_record(not_checked={"background": 1}), None, "not_checked must map"),
+    (_record(not_checked={"": "why"}), None, "not_checked must map"),
+    (_record(not_checked={"a": "why", "b": None}), None, "not_checked must map"),
     (_record(status="fail"), None, "status fail does not follow from its checks"),
     (_record(status="unsupported"), None, "status unsupported does not follow"),
     (_record(checks=[{"name": "a", "ok": False}]), None, "status pass does not follow"),
@@ -342,24 +357,36 @@ def test_drawer_contract_with_aria_expanded_and_details(browsers, browser_name, 
             _assert_pass(record)
         assert {"expanded_true_when_open", "expanded_false_after_escape", "expanded_false_after_button",
                 "background_not_clickable"} <= {c["name"] for c in aria["checks"]} and "not_checked" not in aria
-        assert "background_not_clickable" not in {c["name"] for c in details["checks"]}
-        assert details["not_checked"] == {"background": "the opener is inside the panel (a <summary>); pass background to test the page behind it"}
+        assert [c["name"] for c in details["checks"]] == [
+            "opener_usable", "opens", "expanded_true_when_open", "closes_by_escape", "focus_returns_after_escape",
+            "expanded_false_after_escape", "reopens", "close_button_usable", "closes_by_button", "focus_returns_after_button",
+            "expanded_false_after_button"]
+        assert details["checks"][7] == {"name": "close_button_usable", "ok": True, "detail": "the <summary> of the <details>"}
+        assert details["not_checked"] == {
+            "focus_moves_inside": "the opener is the <summary> inside the panel, so focus is inside without moving",
+            "background": "the opener is inside the panel (a <summary>); pass background to test the page behind it"}
         assert [c for c in details["checks"] if c["name"].startswith("expanded")] == [
             {"name": "expanded_true_when_open", "ok": True, "detail": "open=true"},
             {"name": "expanded_false_after_escape", "ok": True, "detail": "open=false"},
             {"name": "expanded_false_after_button", "ok": True, "detail": "open=false"}]
         (record,) = _records(page, "drawer.html", [dict(DETAILS, background="css:#bg")])  # a <details> drawer is not modal
-        assert _failed(record) == {"background_not_clickable", "background_not_focusable"} and "not_checked" not in record
+        assert _failed(record) == {"background_not_clickable", "background_not_focusable"}
+        assert list(record["not_checked"]) == ["focus_moves_inside"]
+        (record,) = _records(page, "drawer.html", [dict(DETAILS, close="css:#menu-summary")])    # naming the summary works too
+        _assert_pass(record)
+        assert record["checks"][7] == {"name": "close_button_usable", "ok": True}
         for record in _records(page, "drawer-broken.html", [DRAWER, DETAILS], "none"):
             _assert_pass(record)
         (record,) = _records(page, "drawer-broken.html", [DRAWER], "expanded")
         assert _failed(record) == {"expanded_true_when_open"} and record["checks"][3]["detail"] == "aria-expanded=false"
         (record,) = _records(page, "drawer-broken.html", [DETAILS], "details-escape")
         assert _failed(record) == {"closes_by_escape"}
-        (record,) = _records(page, "drawer-broken.html", [DETAILS], "details-return")    # Escape: focus was still on the summary
-        assert _failed(record) == {"focus_returns_after_button"}
+        (record,) = _records(page, "drawer-broken.html", [DETAILS], "details-return")
+        assert _failed(record) == {"focus_returns_after_escape"}
+        (record,) = _records(page, "drawer-broken.html", [DETAILS], "details-summary")
+        assert _failed(record) == {"closes_by_button"}
         aria, details = _records(page, "drawer-broken.html", [DRAWER, DETAILS])
-        assert _failed(aria) == {"expanded_true_when_open"} and _failed(details) == {"closes_by_escape", "focus_returns_after_button"}
+        assert _failed(aria) == {"expanded_true_when_open"} and _failed(details) == {"closes_by_escape", "closes_by_button"}
     finally:
         context.close()
 
