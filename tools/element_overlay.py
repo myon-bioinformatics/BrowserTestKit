@@ -14,7 +14,7 @@ Stdlib-only; runs under ``python -S``::
 
 🔲 Marks for slides and README GIFs: ``mark_svg(marks, viewport)`` draws ``rect`` / ``ellipse`` / ``triangle`` around a box or an
 ``arrow`` at it, with an optional callout ``label`` (Meiryo), a number badge and a ``spotlight`` that dims everything else.
-A label's look is ``label_style``: ``pill`` (default, opaque), ``band`` (a 32 px strip outside the viewport),
+A label's look is ``label_style``: ``pill`` (default, opaque), ``band`` (a caption strip outside the viewport),
 ``cushion`` (a semi-transparent seat), or ``outline`` (white letters with a dark edge).
 ``tools/evidence_gif.py``'s 🔲 frame step and ``--format svg --shape`` here draw with this one function.
 
@@ -22,8 +22,9 @@ Exit codes: 0 OK; 1 assertion failure or no search match; 2 usage or input error
 """
 from __future__ import annotations
 
-import argparse, html, json, math, re, sys
-from decimal import Decimal, localcontext, ROUND_HALF_UP; from typing import Any, Dict, List, Optional, Union
+import argparse, html, json, math, re, sys, unicodedata
+from decimal import Decimal, localcontext, ROUND_HALF_UP
+from typing import Any, Dict, List, NamedTuple, Optional, Union
 
 SCHEMA = "btk-element-overlay/1"
 
@@ -197,12 +198,14 @@ def build_highlight_css(
 MARK_SHAPES = ("rect", "ellipse", "triangle", "arrow")
 MARK_KEYS = ("shape", "color", "width", "pad", "label", "number", "spotlight")
 # label_style is a mark_svg / CLI option only. evidence_gif's frame step allows MARK_KEYS;
-# a band SVG is 32 px taller than the viewport, and draw_frame pins it at top:0, which would
+# a band SVG is taller than the viewport, and draw_frame pins it at top:0, which would
 # shift the marks down and paint the strip over the page.
 MARK_FONT = "Meiryo, 'Hiragino Sans', 'Noto Sans CJK JP', 'Yu Gothic', sans-serif"
-MARK_TEXT = 16                       # px: label and badge text; the label box is 32 high (8 above and below)
+MARK_TEXT = 16                       # px: label and badge text
 MARK_LABEL_STYLES = ("pill", "band", "cushion", "outline")
-LABEL_BAND = 32                      # px: off-screen caption strip (same height as evidence_gif's caption)
+LABEL_INSET = 8
+LABEL_HEIGHT = MARK_TEXT + 2 * LABEL_INSET
+LABEL_LINE_HEIGHT = 20
 EDGE_MARGIN = 12                     # px: the least room a label (and evidence_gif's capture overlay) keeps from the viewport's edges
 CUSHION_FILL = "#000000"
 CUSHION_OPACITY = 0.7
@@ -274,43 +277,133 @@ def check_mark(value: Dict[str, Any]) -> Dict[str, Any]:
     return mark
 
 
-def _text_width(text: str) -> float:
-    """Estimated width of ``text`` at MARK_TEXT px: a wide (CJK, emoji) character is one em, others about half."""
-    return sum(MARK_TEXT if ord(c) >= 0x2E80 else MARK_TEXT * 0.56 for c in text)
+def _cluster_width(cluster: str) -> float:
+    """Estimate the cluster's advance, allowing for unjoined emoji fallback glyphs."""
+    if "\u20e3" in cluster and cluster[0] in "0123456789#*":
+        return MARK_TEXT * 1.3
+    width = 0.0
+    for char in cluster:
+        code = ord(char)
+        if unicodedata.category(char) in ("Mn", "Me", "Cf"):
+            continue
+        if 0x2600 <= code <= 0x27BF or 0x1F000 <= code <= 0x1FAFF:
+            width += MARK_TEXT * 1.3
+        elif char in "MmWw":
+            width += MARK_TEXT * 1.15
+        elif not char.isascii() and unicodedata.east_asian_width(char) in ("A", "N"):
+            width += MARK_TEXT * 1.1
+        elif char in "Iilj.,':;" or char.isascii() and char.isspace():
+            width += MARK_TEXT * 0.5
+        elif "a" <= char <= "z" or "0" <= char <= "9":
+            width += MARK_TEXT * 0.75
+        elif "A" <= char <= "Z":
+            width += MARK_TEXT * 0.9
+        else:
+            width += MARK_TEXT
+    return width
+
+
+def _label_clusters(label: str) -> list[str]:
+    """Keep combining marks, emoji sequences, and regional-indicator pairs together at wraps."""
+    def regional_indicator(char: str) -> bool:
+        return "\U0001f1e6" <= char <= "\U0001f1ff"
+
+    clusters: list[str] = []
+    for char in label:
+        previous = clusters[-1] if clusters else ""
+        if previous and (
+            unicodedata.category(char) in ("Mn", "Mc", "Me", "Cf")
+            or "\U0001f3fb" <= char <= "\U0001f3ff"
+            or previous.endswith("\u200d")
+            or len(previous) == 1 and regional_indicator(previous) and regional_indicator(char)
+        ):
+            clusters[-1] += char
+        else:
+            clusters.append(char)
+    return clusters
+
+
+class _LabelLayout(NamedTuple):
+    lines: list[str]
+    width: float
+    height: float
+    scale: float
+
+
+def _layout_label(label: str, max_width: float, max_height: float = math.inf) -> _LabelLayout:
+    """Wrap within the available space, scaling only if a cluster or the block cannot fit."""
+    clusters = [(cluster, _cluster_width(cluster)) for cluster in _label_clusters(label)]
+    padding = 2 * LABEL_INSET
+    scale = min(1, max_width / (max(width for _, width in clusters) + padding))
+    line_limit = max_width / scale - padding
+    lines, line = [], ""
+    line_width = widest = 0.0
+    for cluster, width in clusters:
+        if line and line_width + width > line_limit:
+            lines.append(line)
+            widest = max(widest, line_width)
+            line, line_width = "", 0.0
+        line += cluster
+        line_width += width
+    lines.append(line)
+    natural_width = max(widest, line_width) + padding
+    natural_height = LABEL_HEIGHT + (len(lines) - 1) * LABEL_LINE_HEIGHT
+    scale = min(scale, max_height / natural_height)
+    return _LabelLayout(lines, min(max_width, natural_width * scale),
+                        min(max_height, natural_height * scale), scale)
+
+
+def _label_text(layout: _LabelLayout, x: float, y: float, ink: str) -> str:
+    num = _svg_number
+    scale = layout.scale
+    left = num(x + LABEL_INSET * scale)
+    baseline = y + 22 * scale
+    font = (f'font-family="{MARK_FONT}" font-size="{num(MARK_TEXT * scale)}" font-weight="bold" '
+            'xml:space="preserve"')
+    if len(layout.lines) == 1:
+        content = html.escape(layout.lines[0])
+    else:
+        content = "".join(f'<tspan x="{left}" y="{num(baseline + i * LABEL_LINE_HEIGHT * scale)}">'
+                          f'{html.escape(line)}</tspan>' for i, line in enumerate(layout.lines))
+    return f'<text x="{left}" y="{num(baseline)}" {font} {ink}>{content}</text>'
 
 
 def _overlaps(a: tuple, b: tuple) -> bool:
     return a[0] < b[0] + b[2] and b[0] < a[0] + a[2] and a[1] < b[1] + b[3] and b[1] < a[1] + a[3]
 
 
-def _place_band_labels(items: list, vw: float) -> list:
-    """Place band labels so they always fit when the widths sum to at most ``vw``.
+def _place_band_labels(items: list[tuple[str, float]], vw: float) -> tuple[list[tuple[_LabelLayout, float, float]], float]:
+    """Pack labels in mark-x order, adding rows and growing the strip if necessary."""
+    left = min(EDGE_MARGIN, vw / 4)
+    right = vw - left
+    rows: list[list[tuple[_LabelLayout, float]]] = [[]]
+    remaining = right - left
+    for label, x in sorted(items, key=lambda item: item[1]):
+        layout = _layout_label(label, right - left)
+        if rows[-1] and layout.width > remaining:
+            rows.append([])
+            remaining = right - left
+        rows[-1].append((layout, x))
+        remaining -= layout.width
 
-    Labels are taken in mark-x order (stable), packed from the left at each mark's x, then
-    any overflow past the right edge is pushed back from the right. A single label wider
-    than the band, or a set whose widths sum to more than ``vw``, raises ValueError.
-    """
-    widths = []
-    for label, _x in items:
-        lw = _text_width(label) + 16
-        if lw > vw:
-            raise ValueError("the label does not fit the band")
-        widths.append(lw)
-    if sum(widths) > vw:
-        raise ValueError("the labels do not fit the band")
-    order = sorted(range(len(items)), key=lambda i: (items[i][1], i))
-    placed = [0.0] * len(items)
-    cursor = 0.0
-    for i in order:
-        preferred = min(max(items[i][1], 0.0), vw - widths[i])
-        placed[i] = max(preferred, cursor)
-        cursor = placed[i] + widths[i]
-    if cursor > vw:
-        edge = vw
-        for i in reversed(order):
-            placed[i] = min(placed[i], edge - widths[i])
-            edge = placed[i]
-    return [(items[i][0], placed[i]) for i in range(len(items))]
+    placed = []
+    height = 0.0
+    for row in rows:
+        row_height = max(layout.height for layout, _ in row)
+        positions = []
+        edge = left
+        for layout, x in row:
+            x = max(min(max(x, left), right - layout.width), edge)
+            positions.append(x)
+            edge = x + layout.width
+        if edge > right:
+            edge = right
+            for i in reversed(range(len(row))):
+                positions[i] = edge = min(positions[i], edge - row[i][0].width)
+        for (layout, _), x in zip(row, positions):
+            placed.append((layout, x, height + (row_height - layout.height) / 2))
+        height += row_height
+    return placed, height
 
 
 def mark_svg(marks: List[Dict[str, Any]], viewport: Union[tuple, list], *, attributes: str = "") -> str:
@@ -322,6 +415,7 @@ def mark_svg(marks: List[Dict[str, Any]], viewport: Union[tuple, list], *, attri
     refuse it): the caller positions the SVG."""
     vw, vh = float(viewport[0]), float(viewport[1])
     num = _svg_number
+    mx, my = min(EDGE_MARGIN, vw / 4), min(EDGE_MARGIN, vh / 4)
     padded = [(m["box"]["x"] - m["pad"], m["box"]["y"] - m["pad"], m["box"]["width"] + 2 * m["pad"], m["box"]["height"] + 2 * m["pad"]) for m in marks]
     taken = list(padded)
     layers, holes, band_labels = [], [], []
@@ -363,36 +457,40 @@ def mark_svg(marks: List[Dict[str, Any]], viewport: Union[tuple, list], *, attri
             layers.append(f'<circle cx="{num(bx)}" cy="{num(by)}" r="14" fill="{colour}"/>'
                           f'<text x="{num(bx)}" y="{num(by + 6)}" text-anchor="middle" {text}>{mark["number"]}</text>')
         if mark.get("label"):
+            label = mark["label"]
             style = mark.get("label_style", "pill")
-            lw, lh = _text_width(mark["label"]) + 16, 32
             if style == "band":
-                band_labels.append((mark["label"], x))
+                band_labels.append((label, x))
             else:
+                layout = _layout_label(label, vw - 2 * mx, vh - 2 * my)
+                lw, lh = layout.width, layout.height
                 places += [lambda lw, lh: (x + w + 8, cy - lh / 2), lambda lw, lh: (x, y + h + 8),
                            lambda lw, lh: (x, y - 8 - lh), lambda lw, lh: (x - 8 - lw, cy - lh / 2)]
-                e = EDGE_MARGIN                                           # never flush against the viewport's edges
-                inside = [(lx, ly) for lx, ly in (place(lw, lh) for place in places) if e <= lx <= vw - lw - e and e <= ly <= vh - lh - e]
-                free = [(lx, ly) for lx, ly in inside if not any(_overlaps((lx, ly, lw, lh), other) for other in taken)]
-                lx, ly = (free or inside or [(min(max(x, e), max(e, vw - lw - e)), min(max(y + h + 8, e), max(e, vh - lh - e)))])[0]
+                right, bottom = max(mx, vw - mx - lw), max(my, vh - my - lh)
+                preferred = [place(lw, lh) for place in places]
+                inside = [(lx, ly) for lx, ly in preferred if mx <= lx <= right and my <= ly <= bottom]
+                clamped = [(min(max(lx, mx), right), min(max(ly, my), bottom)) for lx, ly in preferred]
+                fallback = (min(max(x, mx), right), min(max(y + h + 8, my), bottom))
+                free = ((lx, ly) for lx, ly in inside + [fallback] + clamped
+                        if not any(_overlaps((lx, ly, lw, lh), other) for other in taken))
+                lx, ly = next(free, inside[0] if inside else fallback)
                 taken.append((lx, ly, lw, lh))
-                escaped = html.escape(mark["label"])
-                if style == "cushion":
-                    layers.append(f'<rect x="{num(lx)}" y="{num(ly)}" width="{num(lw)}" height="{lh}" rx="8" fill="{CUSHION_FILL}" fill-opacity="0.7"/>'
-                                  f'<text x="{num(lx + 8)}" y="{num(ly + 22)}" {text}>{escaped}</text>')
-                elif style == "outline":
-                    outline = f'font-family="{MARK_FONT}" font-size="{MARK_TEXT}" font-weight="bold" fill="{OUTLINE_FILL}" stroke="{OUTLINE_STROKE}" stroke-width="{OUTLINE_WIDTH}" paint-order="stroke fill"'
-                    layers.append(f'<text x="{num(lx + 8)}" y="{num(ly + 22)}" {outline}>{escaped}</text>')
+                ink = 'fill="#fff"'
+                if style == "outline":
+                    ink = (f'fill="{OUTLINE_FILL}" stroke="{OUTLINE_STROKE}" stroke-width="{num(OUTLINE_WIDTH * layout.scale)}" '
+                           'paint-order="stroke fill" stroke-linejoin="round"')
                 else:
-                    layers.append(f'<rect x="{num(lx)}" y="{num(ly)}" width="{num(lw)}" height="{lh}" rx="8" fill="{colour}"/>'
-                                  f'<text x="{num(lx + 8)}" y="{num(ly + 22)}" {text}>{escaped}</text>')
+                    fill = f'fill="{CUSHION_FILL}" fill-opacity="{CUSHION_OPACITY}"' if style == "cushion" else f'fill="{colour}"'
+                    layers.append(f'<rect x="{num(lx)}" y="{num(ly)}" width="{num(lw)}" height="{num(lh)}" '
+                                  f'rx="{num(LABEL_INSET * layout.scale)}" {fill}/>')
+                layers.append(_label_text(layout, lx, ly, ink))
     dim = (f'<path d="M0 0H{num(vw)}V{num(vh)}H0Z{"".join(holes)}" fill="#000" fill-opacity=".48" fill-rule="evenodd"/>' if holes else "")
-    band = ""
     if band_labels:
-        band = f'<rect x="0" y="-{LABEL_BAND}" width="{num(vw)}" height="{LABEL_BAND}" fill="{BAND_FILL}"/>'
-        for label, lx in _place_band_labels(band_labels, vw):
-            band += (f'<text x="{num(lx + 8)}" y="{num(-LABEL_BAND + 22)}" {text}>{html.escape(label)}</text>')
-        return (f'<svg xmlns="http://www.w3.org/2000/svg"{attributes} width="{num(vw)}" height="{num(vh + LABEL_BAND)}" '
-                f'viewBox="0 -{LABEL_BAND} {num(vw)} {num(vh + LABEL_BAND)}">{dim}{"".join(layers)}{band}</svg>')
+        placed, band_height = _place_band_labels(band_labels, vw)
+        band = f'<rect x="0" y="-{num(band_height)}" width="{num(vw)}" height="{num(band_height)}" fill="{BAND_FILL}"/>'
+        band += "".join(_label_text(layout, lx, ly - band_height, 'fill="#fff"') for layout, lx, ly in placed)
+        return (f'<svg xmlns="http://www.w3.org/2000/svg"{attributes} width="{num(vw)}" height="{num(vh + band_height)}" '
+                f'viewBox="0 -{num(band_height)} {num(vw)} {num(vh + band_height)}">{dim}{"".join(layers)}{band}</svg>')
     return (f'<svg xmlns="http://www.w3.org/2000/svg"{attributes} width="{num(vw)}" height="{num(vh)}" '
             f'viewBox="0 0 {num(vw)} {num(vh)}">{dim}{"".join(layers)}</svg>')
 
