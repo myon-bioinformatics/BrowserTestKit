@@ -40,6 +40,9 @@ def test_labels_keep_the_edge_margin():
     assert _labels(eo.mark_svg([box(100, 10)], (390, 844)))[0][:2] == (100 - 8, 10 - 8 + 36 + 8)     # beside it is 4px down: below instead
     high = {"box": {"x": 0, "y": -40, "width": 390, "height": 20}, **eo.check_mark({"label": "上", "pad": 0})}
     assert _labels(eo.mark_svg([high], (390, 844)))[0][:2] == (M, M)                               # above the screen: clamped M px down
+    for (vw, vh), (x, y), want in (((390, 844), (380, 840), (390 - 14 - M, 844 - 14 - M)), ((1440, 900), (-5, -5), (14 + M, 14 + M))):
+        badge = {"box": {"x": x, "y": y, "width": 4, "height": 4}, **eo.check_mark({"number": 1})}
+        assert re.search(r'<circle cx="([\d.]+)" cy="([\d.]+)" r="14"', eo.mark_svg([badge], (vw, vh))).groups() == tuple(map(str, want))   # a badge too
     wide = {"box": {"x": 0, "y": 0, "width": 390, "height": 844}, **eo.check_mark({"label": "あ" * 23, "pad": 0})}
     (lx, ly, w, _), = _labels(eo.mark_svg([wide], (390, 844)))                     # no place at all: clamped to the margin
     assert (lx, ly) == (M, 844 - 32 - M) and w > 390 - 2 * M
