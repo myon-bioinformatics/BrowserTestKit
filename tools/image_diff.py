@@ -11,7 +11,7 @@ Source forms: PATH or ZIP::member. Exit 0 = identical (within --tolerance), 1 = 
 """
 from __future__ import annotations
 
-import argparse, html, importlib.util, io, math, os, sys, zipfile
+import argparse, html, importlib.util, io, math, os, sys, unicodedata, zipfile
 from pathlib import Path
 
 
@@ -186,8 +186,9 @@ LABEL_INK = "#ffffff"
 
 
 def check_label(value: str, *, what: str = "label") -> str:
-    if not isinstance(value, str) or not value.strip() or len(value) > 80:
-        raise ValueError(f"{what} is 1 to 80 characters of text")
+    if (not isinstance(value, str) or not value.strip() or len(value) > 80
+            or any(unicodedata.category(c) == "Cc" for c in value)):
+        raise ValueError(f"{what} is 1 to 80 characters of text, with no control characters")
     return value
 
 
@@ -206,6 +207,8 @@ def _panel_label_box(panel_x: int, panel_y: int, panel_w: int, panel_h: int, tex
     lw, lh = _text_width(text) + 16, float(LABEL_HEIGHT)
     if panel_w <= 0 or panel_h <= 0:
         raise ValueError("a panel must have a positive size")
+    if lw > panel_w or lh > panel_h:
+        raise ValueError("the label does not fit the panel")
     if "left" in position:
         lx = panel_x + LABEL_INSET
     else:
@@ -214,8 +217,8 @@ def _panel_label_box(panel_x: int, panel_y: int, panel_w: int, panel_h: int, tex
         ly = panel_y + LABEL_INSET
     else:
         ly = panel_y + panel_h - LABEL_INSET - lh
-    lx = min(max(lx, float(panel_x)), float(panel_x + panel_w - lw) if panel_w >= lw else float(panel_x))
-    ly = min(max(ly, float(panel_y)), float(panel_y + panel_h - lh) if panel_h >= lh else float(panel_y))
+    lx = min(max(lx, float(panel_x)), float(panel_x + panel_w - lw))
+    ly = min(max(ly, float(panel_y)), float(panel_y + panel_h - lh))
     return lx, ly, lw, lh
 
 
@@ -261,7 +264,7 @@ def side_by_side_svg(image_a, image_b, *, left_label: str = "前", right_label: 
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.split("\\n\\n")[0])
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("a")
     parser.add_argument("b")
     parser.add_argument("--clip", type=parse_clip, metavar="X,Y,W,H")

@@ -31,7 +31,7 @@ python -S tools/image_diff.py --compose before-after.svg before.png after.png
 python -S tools/image_diff.py --compose on-off.svg a.png b.png --left-label on --right-label off --label-at bottom-right
 ```
 
-出力は SVG です。各パネルは PNG の data URI として埋め、ラベルは Meiryo の不透明なピルです。vendored の `pillow_min` には文字を画像へ焼き込むフォントの仕組みが無いため、合成結果は SVG にします。
+出力は SVG です。各パネルは PNG の data URI として埋め、ラベルは Meiryo の不透明なピルです。vendored の `pillow_min` には文字を画像へ焼き込むフォントの仕組みが無いため、合成結果は SVG にします。 ラベルに制御文字が含まれるとき、またはピルがパネルに収まらないとき（隣の画像にはみ出すとき）は ValueError にします。
 
 ## Regression tests
 

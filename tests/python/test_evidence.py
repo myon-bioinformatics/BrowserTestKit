@@ -1971,36 +1971,46 @@ def _tiny_png(width, height, color):
 
 
 def test_side_by_side_svg_puts_the_same_labels_on_both_panels():
-    left = _tiny_png(40, 20, (255, 0, 0, 255))
-    right = _tiny_png(40, 20, (0, 0, 255, 255))
+    left = _tiny_png(80, 48, (255, 0, 0, 255))
+    right = _tiny_png(80, 48, (0, 0, 255, 255))
     svg = image_diff.side_by_side_svg(left, right)
-    assert svg.startswith('<svg xmlns="http://www.w3.org/2000/svg" width="80" height="20"')
+    assert svg.startswith('<svg xmlns="http://www.w3.org/2000/svg" width="160" height="48"')
     assert svg.count("<image href=\"data:image/png;base64,") == 2
-    assert 'x="0" y="0" width="40" height="20"/>' in svg
-    assert 'x="40" y="0" width="40" height="20"/>' in svg
+    assert 'x="0" y="0" width="80" height="48"/>' in svg
+    assert 'x="80" y="0" width="80" height="48"/>' in svg
     assert ">前</text>" in svg and ">後</text>" in svg
-    left_box = image_diff._panel_label_box(0, 0, 40, 20, "前", "top-left")
-    right_box = image_diff._panel_label_box(40, 0, 40, 20, "後", "top-left")
-    assert left_box[0] == right_box[0] - 40 and left_box[1] == right_box[1]
+    left_box = image_diff._panel_label_box(0, 0, 80, 48, "前", "top-left")
+    right_box = image_diff._panel_label_box(80, 0, 80, 48, "後", "top-left")
+    assert left_box[0] == right_box[0] - 80 and left_box[1] == right_box[1]
     assert f'x="{image_diff._svg_number(left_box[0])}" y="{image_diff._svg_number(left_box[1])}"' in svg
     for place in ("top-right", "bottom-left"):
         placed = image_diff.side_by_side_svg(left, right, position=place)
-        box = image_diff._panel_label_box(0, 0, 40, 20, "前", place)
+        box = image_diff._panel_label_box(0, 0, 80, 48, "前", place)
         assert f'x="{image_diff._svg_number(box[0])}" y="{image_diff._svg_number(box[1])}"' in placed
     english = image_diff.side_by_side_svg(left, right, left_label="on", right_label="off", position="bottom-right")
     assert ">on</text>" in english and ">off</text>" in english
-    on_box = image_diff._panel_label_box(0, 0, 40, 20, "on", "bottom-right")
-    off_box = image_diff._panel_label_box(40, 0, 40, 20, "off", "bottom-right")
-    assert on_box[0] == off_box[0] - 40 and on_box[1] == off_box[1]
+    on_box = image_diff._panel_label_box(0, 0, 80, 48, "on", "bottom-right")
+    off_box = image_diff._panel_label_box(80, 0, 80, 48, "off", "bottom-right")
+    assert on_box[1] == off_box[1]
+    assert 0 <= on_box[0] and on_box[0] + on_box[2] <= 80
+    assert 80 <= off_box[0] and off_box[0] + off_box[2] <= 160
     assert f'x="{image_diff._svg_number(on_box[0])}" y="{image_diff._svg_number(on_box[1])}"' in english
-    taller = image_diff.side_by_side_svg(_tiny_png(10, 30, (0, 0, 0, 255)), _tiny_png(20, 10, (255, 255, 255, 255)))
-    assert 'width="30" height="30"' in taller
-    assert 'x="0" y="0" width="10" height="30"/>' in taller
-    assert 'x="10" y="0" width="20" height="10"/>' in taller
+    taller = image_diff.side_by_side_svg(_tiny_png(80, 64, (0, 0, 0, 255)), _tiny_png(96, 48, (255, 255, 255, 255)))
+    assert 'width="176" height="64"' in taller
+    assert 'x="0" y="0" width="80" height="64"/>' in taller
+    assert 'x="80" y="0" width="96" height="48"/>' in taller
     hostile = image_diff.side_by_side_svg(left, right, left_label="a <b>", right_label="c")
     assert ">a &lt;b&gt;</text>" in hostile
     for kwargs in ({"left_label": ""}, {"left_label": " "}, {"left_label": "x" * 81}, {"left_label": 1},
-                   {"right_label": ""}, {"right_label": None}, {"position": "centre"}, {"position": "top"}):
+                   {"left_label": "abc"},
+                   {"right_label": ""}, {"right_label": None}, {"right_label": "x"},
+                   {"position": "centre"}, {"position": "top"}):
+        try:
+            image_diff.side_by_side_svg(left, right, **kwargs)
+        except ValueError:
+            continue
+        raise AssertionError(kwargs)
+    for kwargs in ({"left_label": "a" + chr(10) + "b"}, {"left_label": "a" + chr(9) + "b"}):
         try:
             image_diff.side_by_side_svg(left, right, **kwargs)
         except ValueError:
@@ -2012,18 +2022,51 @@ def test_side_by_side_svg_puts_the_same_labels_on_both_panels():
         except ValueError:
             continue
         raise AssertionError(size)
-    cramped = image_diff._panel_label_box(0, 0, 8, 8, "前", "bottom-right")
-    assert cramped[0] == 0 and cramped[1] == 0
+    try:
+        image_diff._panel_label_box(0, 0, 8, 8, "前", "bottom-right")
+    except ValueError as err:
+        assert "does not fit the panel" in str(err)
+    else:
+        raise AssertionError("cramped panel")
+    # 30 wide CJK letters are 496 px: they would overlap the other panel on a 390 px screenshot.
+    wide = _tiny_png(390, 80, (0, 128, 0, 255))
+    try:
+        image_diff.side_by_side_svg(wide, wide, left_label="あ" * 30)
+    except ValueError as err:
+        assert "does not fit the panel" in str(err)
+    else:
+        raise AssertionError("wide label")
+    try:
+        image_diff._panel_label_box(0, 0, 40, 20, "前", "top-left")
+    except ValueError as err:
+        assert "does not fit the panel" in str(err)
+    else:
+        raise AssertionError("short panel")
     class Fake:
         size = (0, 10)
         def to_base64(self, data_uri=True):
             raise AssertionError("should not encode")
     try:
-        image_diff.side_by_side_svg(Fake(), _tiny_png(10, 10, (0, 0, 0, 255)))
+        image_diff.side_by_side_svg(Fake(), _tiny_png(80, 48, (0, 0, 0, 255)))
     except ValueError:
         pass
     else:
         raise AssertionError("zero-size image")
+
+
+def test_help_is_the_first_paragraph(capsys):
+    try:
+        image_diff.main(["--help"])
+    except SystemExit as exc:
+        assert exc.code == 0
+    else:
+        raise AssertionError("help")
+    out = capsys.readouterr().out
+    # argparse wraps the first paragraph; later docstring sections must stay out of --help.
+    assert "Compare two images (files or zip members) and print one line: size, changed" in out
+    assert "pixels, bbox, max delta." in out
+    assert "Needs Python" not in out
+    assert "Source forms:" not in out
 
 
 def test_compose_cli_writes_the_labeled_still_and_skips_the_numeric_diff(tmp_path: Path, capsys) -> None:
@@ -2054,4 +2097,16 @@ def test_compose_cli_writes_the_labeled_still_and_skips_the_numeric_diff(tmp_pat
     proc = run_image_diff(str(left), str(right), "--compose", str(tmp_path / "cli.svg"))
     assert proc.returncode == 0, proc.stderr
     assert ">前</text>" in (tmp_path / "cli.svg").read_text(encoding="utf-8")
+    assert image_diff.main([str(left), str(right), "--compose", str(tmp_path / "ctrl.svg"),
+                            "--left-label", "ab" + chr(1) + "c"]) == 2
+    assert "left-label" in capsys.readouterr().err
+    assert image_diff.main([str(left), str(right), "--compose", str(tmp_path / "wide.svg"),
+                            "--left-label", "あ" * 30]) == 2
+    assert "does not fit the panel" in capsys.readouterr().err
+    assert image_diff.main([str(left), str(right), "--compose", str(tmp_path / "ctrl.svg"),
+                            "--left-label", "abc"]) == 2
+    assert "left-label" in capsys.readouterr().err
+    assert image_diff.main([str(left), str(right), "--compose", str(tmp_path / "wide.svg"),
+                            "--left-label", "あ" * 30]) == 2
+    assert "does not fit the panel" in capsys.readouterr().err
 
