@@ -94,7 +94,7 @@ board. They do not certify browser rendering or screenshot pixels.
   Run a source script with `python -S tools/btk.py check-png --help`, or install the
   base package with `uv venv && uv pip install .` (an active virtual environment is required) and use `python -m btk --help`. Every tool lives
   under `tools/` (the former `scripts/` copies were merged into it); installed modules keep their names.
-- Image diff (`tools/image_diff.py` / `python -m image_diff`): **Python 3.11+**, using the vendored stdlib-only `pillow_min.py` backend. See [image comparison](docs/image-diff.md).
+- Image diff (`tools/image_diff.py` / `python -m image_diff`): **Python 3.11+**, using the vendored stdlib-only `pillow_min.py` backend. Compare two images, or `--compose` a labeled left-right still (default 前 / 後). See [image comparison](docs/image-diff.md).
 - Development, tests, browser integrations, and this repository's **uv project
   environment/lockfile: Python 3.11+**. Use
   `uv run --locked --python 3.11 pytest tests/python -q -m "not browser"`. Add `--group browser` for browser
