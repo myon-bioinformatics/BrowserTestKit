@@ -40,20 +40,18 @@ STATUSES = ("pass", "fail", "unsupported")
 TIMEOUT_MS = 5000
 _ROLE_NAME = re.compile(r"^role:([A-Za-z0-9_-]+)\[name=(.*)\]$")
 
-# Shared page-side helpers. "Shown" is the functional state: connected, not hidden by
-# hidden/inert/aria-hidden/display/visibility/closed <dialog>, with a box. Opacity and
-# transforms are ignored so a fade or slide (motion) never changes the verdict.
+# Shared page-side helpers. "Shown" is the functional state: connected, not inert, not aria-hidden, not display:none
+# (which also covers the hidden attribute and a closed <dialog>), not visibility:hidden, with a box. Opacity and
+# transforms are ignored, so a fade or a slide (motion) never changes the verdict; a panel slid off-screen but still
+# rendered counts as closed only when the page marks it inert or aria-hidden.
 _JS = """
 const shown = (el) => {
-  if (!el || !el.isConnected) return false;
+  if (!el.isConnected) return false;
   for (let n = el; n && n.nodeType === 1; n = n.parentElement) {
-    if (n.hidden || n.inert || n.getAttribute('aria-hidden') === 'true') return false;
-    if (n.localName === 'dialog' && !n.open) return false;
-    const s = getComputedStyle(n);
-    if (s.display === 'none') return false;
+    if (n.inert || n.getAttribute('aria-hidden') === 'true' || getComputedStyle(n).display === 'none') return false;
   }
-  const s = getComputedStyle(el), r = el.getBoundingClientRect();
-  return s.visibility !== 'hidden' && r.width > 0 && r.height > 0;
+  const r = el.getBoundingClientRect();
+  return getComputedStyle(el).visibility !== 'hidden' && r.width > 0 && r.height > 0;
 };
 const usable = (el) => {
   if (!shown(el)) return false;
@@ -81,14 +79,14 @@ _PANEL_STATE = "([d, o]) => {" + _JS + """
           expanded: details ? String(d.open) : o.getAttribute('aria-expanded')};
 }"""
 _BACKGROUND = """([d, b]) => {
-  const r = b.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
-  const hit = document.elementFromPoint(x, y);
+  const r = b.getBoundingClientRect();
+  const hit = b.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
   const before = document.activeElement;
   if (before === b) b.blur();   // focus that never left the opener is the focus_moves_inside failure, not this one
   b.focus();
-  const focused = document.activeElement === b || b.contains(document.activeElement);
-  if (focused && before && d.contains(before)) before.focus();
-  return {hit: !!hit && (hit === b || b.contains(hit)), focused};
+  const focused = b.contains(document.activeElement);
+  if (d.contains(before)) before.focus();
+  return {hit, focused};
 }"""
 _CLOSE = "([d, o]) => {" + _JS + """
   const named = [...d.querySelectorAll('button, [role=button]')].filter((b) => b !== o).find((b) =>

@@ -10,7 +10,8 @@
 <!-- ARIA tabs and radio tabs; each behaviour is right unless ?break= names it (comma separated), and with no ?break every one is broken.
      roles: the panels have no role=tabpanel · two-selected: two tabs are aria-selected · controls: a tab's aria-controls names no element
      arrows: no arrow-key handling · lose: an arrow key leaves no tab selected · panel: arrows move the selection but the panel stays · radio-names: the radios do not share a name
-     radio-panel: the first radio panel stays shown · none: nothing broken -->
+     radio-panel: the first radio panel stays shown · radio-label: the third radio has no label · radio-blank: the second label is empty
+     tablist: the ARIA tabs' container has no role=tablist · none: nothing broken -->
 <div role="tablist" id="aria-tabs" aria-label="ARIA のタブ">
 <button role="tab" id="t1" aria-selected="true" aria-controls="p1" tabindex="0">概要</button>
 <button role="tab" id="t2" aria-selected="false" aria-controls="p2" tabindex="-1">詳細</button>
@@ -29,6 +30,9 @@ if (broken('roles')) document.querySelectorAll('[role=tabpanel]').forEach((p) =>
 if (broken('two-selected')) tabs[1].setAttribute('aria-selected', 'true');
 if (broken('controls')) tabs[2].setAttribute('aria-controls', 'nowhere');
 if (broken('radio-names')) document.getElementById('r2').name = 'other';
+if (broken('radio-label')) document.querySelector('label[for=r2]').remove();
+if (broken('radio-blank')) document.querySelector('label[for=r1]').textContent = ' ';
+if (broken('tablist')) document.getElementById('aria-tabs').removeAttribute('role');
 if (broken('radio-panel')) document.getElementById('radio-tabs').classList.add('stuck');
 const select = (tab) => {
   for (const t of tabs) {

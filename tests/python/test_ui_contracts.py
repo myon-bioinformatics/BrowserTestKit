@@ -43,6 +43,32 @@ def test_steps_are_btk_steps():
     assert uc._step("reload")["action"] == "reload"
 
 
+class _Roles:
+    def __init__(self):
+        self.calls = []
+
+    def get_by_role(self, role, **kwargs):
+        self.calls.append((role, kwargs))
+        return self
+
+    def locator(self, selector):
+        self.calls.append(selector)
+        return self
+
+    def nth(self, n):
+        self.calls.append(n)
+        return self
+
+
+def test_only_the_usable_check_finds_hidden_role_matches():
+    page = _Roles()
+    uc._locate(page, "role:button[name=削除]")
+    uc._locate(page, "role:button[name=削除]", hidden=True)
+    uc._locate(page, "css:.row", hidden=True)
+    assert page.calls == [("button", {"name": "削除", "exact": True}), 0,
+                          ("button", {"name": "削除", "exact": True, "include_hidden": True}), 0, ".row >> nth=0"]
+
+
 def test_viewports_and_context_options():
     assert set(uc.VIEWPORTS) == {"390x844", "1440x900"}
     assert uc.context_options("390x844", "webkit") == {"viewport": {"width": 390, "height": 844}, "is_mobile": True, "has_touch": True}
@@ -287,6 +313,8 @@ def test_dialog_contract(browsers, browser_name, viewport):
         assert _failed(record) == {"opens"} and record["checks"][-1]["detail"] == "panel has no role=dialog and is not <dialog open>"
         (record,) = _records(page, "dialog-broken.html", [DIALOG], "role")
         assert record["checks"][-1]["detail"] == "no shown panel"
+        (record,) = _records(page, "dialog-broken.html", [dict(DIALOG, close="css:#close")], "hover")
+        assert _failed(record) == {"close_button_usable"} and record["checks"][-1]["detail"] == "css:#close is not shown"
         (record,) = _records(page, "dialog-broken.html", [dict(DIALOG, close="css:#nope")], "none")
         assert _failed(record) == {"close_button_usable"} and record["checks"][-1]["detail"] == "css:#nope is missing"
         (record,) = _records(page, "dialog.html", [dict(DIALOG, opener="css:#nope")])
@@ -354,6 +382,7 @@ def test_tabs_contract_aria_and_radio(browsers, browser_name, viewport):
         assert records[2]["checks"][1]["detail"] == "3 radios named ui-tabs-demo; 3 panels"
         (record,) = _records(page, "tabs.html", [{"contract": "tabs", "tablist": "css:#radio-tabs", "panels": ".nope"}])
         assert _failed(record) == {"roles", "controls_exist", "panel_follows", "panel_follows_after_ArrowRight", "panel_follows_after_ArrowLeft"}
+        assert record["checks"][2]["detail"] == "r0, r1, r2" and record["checks"][1]["detail"] == "3 radios named ui-tabs-demo; 0 panels"
         for record in _records(page, "tabs-broken.html", [{"contract": "tabs", "tablist": "css:#aria-tabs"},
                                                           {"contract": "tabs", "tablist": "css:#radio-tabs"}], "none"):
             _assert_pass(record)
@@ -369,7 +398,10 @@ def test_tabs_contract_aria_and_radio(browsers, browser_name, viewport):
         assert record["checks"][-1] == {"name": "selection_moves_after_ArrowRight", "ok": False, "detail": "want 1, got []"}   # stops there
         (record,) = _records(page, "tabs-broken.html", [{"contract": "tabs", "tablist": "css:#aria-tabs"}], "controls")
         assert record["checks"][2]["detail"] == "nowhere"
-        for flag, want in {"radio-names": {"roles"}, "radio-panel": {"panel_follows_after_ArrowRight"}}.items():
+        (record,) = _records(page, "tabs-broken.html", [{"contract": "tabs", "tablist": "css:#aria-tabs"}], "tablist")
+        assert record["checks"][1] == {"name": "roles", "ok": False, "detail": "0 tabs; panels with role=tabpanel: 0"} and "form" in record
+        for flag, want in {"radio-names": {"roles"}, "radio-panel": {"panel_follows_after_ArrowRight"}, "radio-label": {"roles"},
+                           "radio-blank": {"roles"}}.items():
             (record,) = _records(page, "tabs-broken.html", [{"contract": "tabs", "tablist": "css:#radio-tabs"}], flag)
             assert record["status"] == "fail" and _failed(record) == want, (flag, record)
         (record,) = _records(page, "tabs.html", [{"contract": "tabs", "tablist": "css:#nope"}])
@@ -398,11 +430,15 @@ def test_gesture_alternatives(browsers, browser_name, viewport):
         (record,) = _records(page, "gesture-broken.html", [SWIPE], "different")
         assert record["status"] == ("fail" if swipes else "unsupported") and _failed(record) == ({"same_result"} if swipes else set())
         details = {"missing": "is missing", "hover": "appears only on hover", "invisible": "is not shown",
-                   "faded": "is transparent or ignores the pointer"}
+                   "faded": "is transparent or ignores the pointer", "narrow": "is not shown", "flat": "is not shown"}
         for flag, detail in details.items():
             (record,) = _records(page, "gesture-broken.html", [SWIPE], flag)
             assert record["status"] == "fail" and record["checks"] == [
                 {"name": "alternative_usable", "ok": False, "detail": f"role:button/%E5%89%8A%E9%99%A4#0 {detail}"}], (flag, record)
+        page.goto((FIXTURES / "gesture.html").as_uri())
+        page.locator("#row-c button").click()                                     # check() resets the page before each half
+        record = uc.check(page, SWIPE, touch=viewport == "390x844")
+        assert record["status"] == ("pass" if swipes else "unsupported") and not _failed(record)
         (record,) = _records(page, "gesture-broken.html", [SWIPE], "noop")
         assert _failed(record) == {"alternative_changes_state"} and "unsupported" not in record
         (record,) = _records(page, "gesture.html", [{"gesture": "swipe:css:.row"}])

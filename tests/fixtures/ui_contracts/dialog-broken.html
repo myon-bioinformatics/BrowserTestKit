@@ -1,16 +1,17 @@
 <!doctype html>
 <html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>dialog (fail)</title>
 <style>#dlg{position:fixed;top:30%;left:10%;width:60%;padding:16px;background:#fff;border:1px solid #333}
+#dlg[aria-hidden=true]{opacity:0;pointer-events:none}
 #scrim{position:fixed;inset:0;background:rgb(0 0 0 / .4)} button{min-height:44px}
 .hover #close{display:none} .hover #dlg:hover #close{display:inline-block}</style></head>
 <body>
-<!-- A div dialog. Each behaviour is right unless ?break= names it (comma separated); with no ?break every one is broken.
+<!-- A div dialog; shut, it stays rendered, faded out and aria-hidden (so only aria-hidden says it is closed). Each behaviour is right unless ?break= names it (comma separated); with no ?break every one is broken.
      role: no role=dialog · focus: focus stays outside · background: no scrim, page not inert · escape: Escape ignored
      return: focus not returned · hover: the close button shows only on hover · once: the opener works only once
      noclose: no close button · none: nothing broken -->
 <main id="page"><h1>Dialog</h1><button id="open" type="button">設定を開く</button><button id="bg" type="button">背景のボタン</button></main>
 <div id="scrim" hidden></div>
-<div id="dlg" hidden><h2>設定</h2><label>名前 <input id="name"></label><button type="button" id="close">閉じる</button></div>
+<div id="dlg" aria-hidden="true"><h2>設定</h2><label>名前 <input id="name"></label><button type="button" id="close">閉じる</button></div>
 <script>
 const query = new URLSearchParams(location.search).get('break');
 const broken = (name) => query === null || query.split(',').includes(name);
@@ -21,16 +22,16 @@ if (broken('noclose')) document.getElementById('close').remove();
 let opened = 0;
 const show = () => {
   if (opened++ && broken('once')) return;
-  dlg.hidden = false;
+  dlg.setAttribute('aria-hidden', 'false');
   if (!broken('background')) { scrim.hidden = false; page.inert = true; }
   if (!broken('focus')) document.getElementById('name').focus();
 };
 const hide = () => {
-  dlg.hidden = true; scrim.hidden = true; page.inert = false;
+  dlg.setAttribute('aria-hidden', 'true'); scrim.hidden = true; page.inert = false;
   if (!broken('return')) open.focus();
 };
 open.addEventListener('click', show);
 document.getElementById('close')?.addEventListener('click', hide);
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !dlg.hidden && !broken('escape')) hide(); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && dlg.getAttribute('aria-hidden') === 'false' && !broken('escape')) hide(); });
 </script>
 </body></html>
