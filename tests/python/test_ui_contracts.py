@@ -212,7 +212,8 @@ def test_cli_input_errors(tmp_path, capsys, data, raw, message):
 
 def test_cli_missing_file_and_usage(tmp_path, capsys):
     assert uc.main(["check", str(tmp_path / "nope.json")]) == 2
-    assert "nope.json" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert err.startswith("ui_contracts: ") and err.rstrip().endswith("nope.json: No such file or directory")
     with pytest.raises(SystemExit) as exc:
         uc.main([])
     assert exc.value.code == 2
@@ -287,6 +288,7 @@ def test_dialog_contract(browsers, browser_name, viewport):
         record = uc.check(page, DIALOG)                                        # touch and browser read from the page
         _assert_pass(record)
         assert record["browser"] == browser_name and record["viewport"] == uc.VIEWPORTS[viewport]["viewport"]
+        assert record["checks"][0] == {"name": "opener_usable", "ok": True}                # no empty detail
         names = [c["name"] for c in record["checks"]]
         assert names == ["opener_usable", "opens", "focus_moves_inside", "background_not_clickable", "background_not_focusable",
                          "closes_by_escape", "focus_returns_after_escape", "reopens", "close_button_usable", "closes_by_button",

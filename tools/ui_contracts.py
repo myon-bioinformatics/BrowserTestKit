@@ -213,7 +213,6 @@ class _Run:
             near.hover(timeout=self.timeout_ms)
             if found.evaluate(_USABLE)["usable"]:
                 detail = f"{locator} appears only on hover"
-            self.page.mouse.move(0, 0)
         self.ok(name, False, detail)
         return None
 
