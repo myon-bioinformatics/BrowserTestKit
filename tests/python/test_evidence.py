@@ -6,6 +6,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import signal
 import struct
 import subprocess
@@ -1043,6 +1044,402 @@ def test_stills_are_written_and_a_nano_run_needs_no_pysaiyanweboo(tmp_path, monk
     assert eg._sibling("btk").main(check) == 0                                         # the kit's own validator accepts the stills
     (stills / files[1]).write_bytes((stills / files[0]).read_bytes())                   # a swapped picture is caught
     assert eg._sibling("btk").main(check) == 1
+
+
+def test_overlay_step_checks_what_it_shows():
+    """🎬 {"overlay": "hide"} or {"overlay": {seed, detection, live, label, grid}}: checked before any browser starts."""
+    assert eg.check_step({"overlay": "hide"}) == {"overlay": "hide"}
+    assert eg.check_step({"overlay": {}}) == {"overlay": {"seed": None, "detection": None, "live": True, "label": "BrowserTestKit", "grid": None}}
+    view = {"caption": "🖥️ dark", "viewport": (1440, 900), "url": "/b.html", "eval": "x()", "color_scheme": "dark"}
+    assert eg.check_step({"overlay": {"seed": 2**31 - 1, "detection": "missing", "live": False, "label": "Demo", "grid": [
+        {"caption": "📱", "viewport": "390x844"}, {"caption": "🖥️ dark", "viewport": "1440x900", "url": "/b.html", "eval": "x()", "color_scheme": "dark"},
+        {"caption": "light", "color_scheme": "light", "url": "", "eval": ""}]}}) == {"overlay": {
+            "seed": 2**31 - 1, "detection": "missing", "live": False, "label": "Demo", "grid": [
+                {"caption": "📱", "viewport": (390, 844), "url": None, "eval": None, "color_scheme": None}, view,
+                {"caption": "light", "viewport": (1280, 800), "url": None, "eval": None, "color_scheme": "light"}]}}
+    assert eg.check_step({"overlay": {"seed": 0, "detection": "found"}})["overlay"]["seed"] == 0
+    for bad in ("show", None, [], {"step": 1}, {"seed": -1}, {"seed": 2**31}, {"seed": 1.0}, {"seed": True}, {"seed": "7"},
+                {"detection": "seen"}, {"live": 1}, {"label": " "}, {"label": 3}, {"grid": []}, {"grid": [{"caption": "a"}] * 5},
+                {"grid": {"caption": "a"}}, {"grid": ["390x844"]}, {"grid": [{"viewport": "390x844"}]}, {"grid": [{"caption": " "}]},
+                {"grid": [{"caption": 1}]}, {"grid": [{"caption": "a", "url": 1}]}, {"grid": [{"caption": "a", "eval": 1}]},
+                {"grid": [{"caption": "a", "color_scheme": "sepia"}]}, {"grid": [{"caption": "a", "theme": "red"}]},
+                {"grid": [{"caption": "a", "viewport": "big"}]}):
+        with pytest.raises(ValueError):
+            eg.check_step({"overlay": bad})
+    for bad in ({"caption": "a"}, "abcd", 3):                                         # not a list of views: said so
+        with pytest.raises(ValueError, match="grid takes 1-4 views"):
+            eg.check_step({"overlay": {"grid": bad}})
+    shots = eg.check_plan([{"url": "/a", "steps": [{"overlay": {}}, {"click": "#a"}, {"overlay": "hide"}]}])
+    assert eg.static_frames(shots) == 4                                                # each 🎬 step is a frame of its own
+
+
+class _Frame:
+    """A stand-in for the overlay's frame: what the runner sends through ui-capture, and whether it ever started."""
+
+    def __init__(self, starts=True, breaks=None, detaches=True):
+        self.sent, self.starts, self.detached, self.breaks, self.detaches = [], starts, False, breaks, detaches
+
+    def is_detached(self):
+        return self.detached
+
+    def evaluate(self, script, detail):
+        assert script == eg.CaptureOverlay.SEND
+        if self.breaks is not None and len(self.sent) >= self.breaks:          # the page moves on while it is sent (or a plain error)
+            self.detached = self.detaches
+            raise RuntimeError("Frame.evaluate: Frame was detached" if self.detaches else "boom")
+        self.sent.append(detail)
+
+    def wait_for_selector(self, selector, state, timeout):
+        assert (selector, state, timeout) == ("[data-ui-capture-bound]", "attached", 5000)
+        if not self.starts:
+            raise TimeoutError("never bound")
+
+
+class _Page:
+    def __init__(self, frame):
+        self.frame_, self.mounted, self.shots, self.next, self.loads = frame, [], 0, [], []
+
+    def evaluate(self, script, args):
+        assert script == eg.CaptureOverlay.MOUNT and args[0] == "btk-capture"
+        self.mounted.append(args[1])
+        if self.next:                                                                  # the new document's iframe
+            self.frame_ = self.next.pop(0)
+
+    def wait_for_load_state(self, state):
+        self.loads.append(state)
+
+    def frame(self, name):
+        assert name == "btk-capture"
+        return self.frame_
+
+    def screenshot(self, type):
+        assert type == "png" and self.frame_.sent[-1] == {"action": "hide"}             # hidden right before the still
+        self.shots += 1
+        return b"clean"
+
+
+def test_the_runner_feeds_the_overlay_steps_time_detection_and_seed(monkeypatch):
+    """🎬 CaptureOverlay without a browser: what goes into PySaiyanWeBoo's document and through its ui-capture event, and when it mounts again."""
+    pswb = pytest.importorskip("pysaiyanweboo")
+    now = [100.0]
+    monkeypatch.setattr(eg.time, "monotonic", lambda: now[0])
+    frame = _Frame()
+    page = _Page(frame)
+    shot = []
+    show = eg.CaptureOverlay(page, 0, lambda view: shot.append(view) or (f"data:image/png;base64,{len(shot)}A==", view["caption"]))
+    assert (show.steps, show.started, show.shown, show.frame) == (1, 100.0, False, None)
+    assert show.apply("hide") == "🎬 hide" and frame.sent == [] and page.mounted == []      # nothing to hide yet
+    show = eg.CaptureOverlay(page, 3, lambda view: shot.append(view) or (f"data:image/png;base64,{len(shot)}A==", view["caption"]))
+    now[0] = 101.2346                                                                  # 1234.6 ms: rounded, not cut
+    show.after({"click": "#a"})                                                        # a step done before the overlay shows
+    assert (show.done, show.detection) == (1, "found") and frame.sent == []
+    grid = eg.check_overlay({"seed": 7, "label": "Demo", "grid": [{"caption": "📱", "viewport": "390x844"}, {"caption": "🖥️"}]}, {})
+    assert show.apply(grid) == "🎬 1/3 · 0:01.2 · found"
+    assert [v["caption"] for v in shot] == ["📱", "🖥️"] and len(page.mounted) == 1
+    html = pswb.capture_overlay_document("", title="Demo", step=1, steps=3, elapsed_ms=1234, detection="found", live=True, seed=True,
+                                         maximum=99, images=[("data:image/png;base64,1A==", "📱"), ("data:image/png;base64,2A==", "🖥️")], label="Demo")
+    assert page.mounted[0] == html.replace("</head>", eg.CaptureOverlay.CLEAR, 1) and "background:transparent" in page.mounted[0]
+    assert frame.sent == [{"step": 1, "steps": 3, "elapsed": 1235, "detection": "found", "live": True, "seed": 7}, {"action": "show"}]
+    assert show.shown and show.maximum == 99
+    frame.sent.clear()
+    for at, step, ok in ((102.0, {"wait": 5}, True),                                    # no element looked for: detection stays
+                         (102.25, {"click": "#gone"}, False),                           # a failed step: not done, missing
+                         (102.5, {"wait": 5}, True),                                    # still missing after a step that finds nothing
+                         (103.0, {"record": {"every": 50, "for": 100, "clip": "#a"}}, True),
+                         (103.5, {"record": {"every": 50, "for": 100, "clip": None}}, True)):   # n never passes m
+        now[0] = at
+        show.after(step, ok)
+    show.after({"overlay": "hide"})
+    assert frame.sent == [{"step": 2, "steps": 3, "elapsed": 2000, "detection": "found", "live": True},
+                          {"step": 2, "steps": 3, "elapsed": 2250, "detection": "missing", "live": True},
+                          {"step": 3, "steps": 3, "elapsed": 2500, "detection": "missing", "live": True},
+                          {"step": 3, "steps": 3, "elapsed": 3000, "detection": "found", "live": True},
+                          {"step": 3, "steps": 3, "elapsed": 3500, "detection": "found", "live": True}]
+    assert show.clean(page) == b"clean" and frame.sent[-2:] == [{"action": "hide"}, {"action": "show"}] and show.shown
+    frame.sent.clear()
+    now[0] = 104.0
+    assert show.apply(eg.check_overlay({"live": False, "detection": "waiting", "label": "Demo"}, {})) == "🎬 3/3 · 0:04.0 · waiting"
+    assert len(page.mounted) == 1 and frame.sent[0] == {"step": 3, "steps": 3, "elapsed": 4000, "detection": "waiting", "live": False, "seed": 7}
+    assert show.apply(eg.check_overlay({"seed": 150, "label": "Demo"}, {})).startswith("🎬 3/3")   # past the dial: a new one
+    assert len(page.mounted) == 2 and show.maximum == 150 and 'max="150"' in page.mounted[1] and "● LIVE" in page.mounted[1]
+    assert show.apply(eg.check_overlay({"label": "Demo"}, {})) and len(page.mounted) == 2         # same label, seed and views: updated in place
+    assert show.apply(eg.check_overlay({"label": "Other"}, {})) and len(page.mounted) == 3        # a new label: mounted again, views kept
+    assert page.mounted[2].count("data:image/png;base64,") == 2 and 'aria-label="Other"' in page.mounted[2]
+    assert show.apply(eg.check_overlay({"label": "Other", "grid": [{"caption": "🆕"}]}, {})) and len(page.mounted) == 4   # new views: again
+    assert page.mounted[3].count("data:image/png;base64,") == 1 and ">🆕</figcaption>" in page.mounted[3]
+    for step, ok, seen in (({"click": "#x"}, False, "missing"), ({"fill": ["#f", "x"]}, True, "found"), ({"click": "#x"}, False, "missing"),
+                           ({"zoom": {"selector": "#z"}}, True, "found"), ({"select": ["#s", "a"]}, False, "missing"),
+                           ({"frame": {"marks": []}}, True, "found")):
+        show.after(step, ok)
+        assert frame.sent[-1]["detection"] == seen, step
+    assert show.apply("hide") == "🎬 hide" and frame.sent[-1] == {"action": "hide"} and not show.shown
+    show.after({"click": "#a"})                                                        # hidden: counted, nothing sent
+    assert frame.sent[-1] == {"action": "hide"} and show.done == 9
+    plain = eg.CaptureOverlay(_Page(_Frame()), 2, None)
+    plain.apply(eg.check_overlay({}, {}))
+    assert "data-ui-seed aria-label" not in plain.page.mounted[0] and "seed" not in plain.frame.sent[0]
+    plain.apply(eg.check_overlay({"seed": 3}, {}))                                     # a seed now: the dial comes
+    assert len(plain.page.mounted) == 2 and "data-ui-seed aria-label" in plain.page.mounted[1] and plain.frame.sent[-2]["seed"] == 3
+    with pytest.raises(RuntimeError, match="did not start"):
+        eg.CaptureOverlay(_Page(_Frame(starts=False)), 1, None).apply(eg.check_overlay({}, {}))
+
+
+def test_the_overlay_comes_back_when_the_page_moves_on(monkeypatch):
+    """🎬 A link or a reload takes the overlay's iframe with the old document: mounted again (shown, its values and seed) before
+    anything is sent; a hidden one stays gone until shown; a page that moves while a value is sent gets it after the remount."""
+    pytest.importorskip("pysaiyanweboo")
+    monkeypatch.setattr(eg.time, "monotonic", lambda: 50.0)
+    old, new, newer, third, fourth = _Frame(), _Frame(), _Frame(), _Frame(breaks=0), _Frame()
+    page = _Page(old)
+    show = eg.CaptureOverlay(page, 3, None)
+    show.apply(eg.check_overlay({"seed": 4, "label": "Demo"}, {}))
+    assert len(page.mounted) == 1 and show.remounts == 0 and not show.gone()
+    old.detached, page.next = True, [new]                                              # 🔗 a link to another page
+    show.after({"click": "#go"})
+    assert (len(page.mounted), show.remounts, page.loads, show.frame) == (2, 1, ["load"], new) and old.sent[-1] == {"action": "show"}
+    assert 'aria-label="Demo"' in page.mounted[1] and "data-ui-seed aria-label" in page.mounted[1]
+    state = {"step": 1, "steps": 3, "elapsed": 0, "detection": "found", "live": True}
+    assert new.sent == [{**state, "seed": 4}, state]                                   # the state and seed it had, then the step's
+    assert show.apply("hide") == "🎬 hide" and new.sent[-1] == {"action": "hide"}
+    new.detached = True                                                                # 🔄 a reload while hidden
+    assert show.apply("hide") == "🎬 hide" and len(new.sent) == 3                      # nothing left to hide, nothing mounted
+    show.after({"click": "#b"})
+    assert len(page.mounted) == 2 and show.remounts == 1                               # hidden: not brought back by a step
+    page.next = [newer]
+    show.apply(eg.check_overlay({"seed": 4, "label": "Demo"}, {}))                     # shown again: on the new document
+    assert (len(page.mounted), show.frame, show.remounts) == (3, newer, 1) and newer.sent[-1] == {"action": "show"}
+    show.frame, page.next = third, [fourth]                                            # the page moves while a value is sent
+    show.after({"wait": 1})
+    assert third.detached and show.remounts == 2 and show.frame is fourth and len(page.mounted) == 4
+    state = {**state, "step": 3}
+    assert fourth.sent == [{**state, "seed": 4}, state]                                # remounted, then the value sent again
+    show.frame, page.next = _Frame(breaks=0), [_Frame(breaks=1)]                       # moves again while the remounted one is sent to
+    with pytest.raises(RuntimeError, match="detached"):                                 # moving again and again: the error is the evidence
+        show.after({"wait": 1})
+    sixth = _Frame(breaks=0, detaches=False)
+    show.frame = sixth
+    with pytest.raises(RuntimeError, match="boom"):                                     # any other error is not swallowed
+        show.after({"wait": 1})
+    assert show.remounts == 3
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize("browser_name", ["chromium", "firefox", "webkit"])
+def test_overlay_over_a_page_on_a_phone_and_a_pc(tmp_path, browser_name):
+    """🎬 PySaiyanWeBoo's capture overlay over a page at 390x844 and 1440x900: the runner's values in it, clicks through it, 2x2 views shot
+    here, gone (byte for byte) for a clean still and when hidden, also over a dark page; nothing moves; a strict CSP is reported."""
+    pytest.importorskip("pysaiyanweboo")
+    from playwright.sync_api import sync_playwright
+    page_html = ("<!doctype html><meta charset=utf-8><meta name=viewport content=\"width=device-width,initial-scale=1\"><style>body{margin:0;font:16px sans-serif}#low{position:fixed;bottom:8px;left:8px}"
+                 "#high{position:fixed;top:24px;right:24px}</style><h1 id=t>Under capture</h1><button id=low>low</button><button id=high>high</button>"
+                 "<script>addEventListener('click', e => { (window.clicks ||= []).push(e.target.id) })</script>")
+    (tmp_path / "index.html").write_text(page_html, encoding="utf-8")
+    (tmp_path / "dark.html").write_text(page_html.replace("<style>", "<style>:root{color-scheme:dark;background:#111;color:#eee}"), encoding="utf-8")
+    (tmp_path / "views.html").write_text("<meta name=viewport content=\"width=device-width,initial-scale=1\"><style>body{margin:0;background:#fff}"
+                                         "@media (prefers-color-scheme: dark){body{background:#000}}</style><p>view</p>"
+                                         "<script>if ('ontouchstart' in window || navigator.maxTouchPoints > 0) document.body.style.background = '#00aa00'</script>", encoding="utf-8")
+    (tmp_path / "csp.html").write_text("<meta http-equiv=Content-Security-Policy content=\"default-src 'self'\"><h1>strict</h1>", encoding="utf-8")
+    state = """() => { const q = s => document.querySelector(s), box = q('[data-ui-capture]');
+        return {hidden: box.hidden, step: q('[data-ui-capture-step]').textContent, elapsed: q('[data-ui-capture-elapsed]').textContent,
+                detect: q('[data-ui-capture-detect]').dataset.state, live: q('[data-ui-capture-live]').hidden, label: box.getAttribute('aria-label'),
+                seed: q('[data-ui-seed]') && [q('[data-ui-seed]').value, q('[data-ui-seed]').max, q('[data-ui-seed-out]').textContent],
+                cells: [...document.querySelectorAll('.ui-capture-cell')].map(f => [f.querySelector('figcaption').textContent,
+                        f.querySelector('img').complete && f.querySelector('img').naturalWidth > 0, f.querySelector('img').src.slice(0, 23)]),
+                motion: document.getAnimations().length} }"""
+    with eg.serve(tmp_path) as origin, sync_playwright() as pw:
+        browser = getattr(pw, browser_name).launch()
+        try:
+            for w, h in ((390, 844), (1440, 900)):
+                context = browser.new_context(viewport={"width": w, "height": h}, has_touch=w < 600, is_mobile=w < 600 and browser_name != "firefox")
+                page = context.new_page()
+                errors = []
+                page.on("pageerror", lambda exc: errors.append(str(exc)))
+                page.goto(origin + "/index.html")
+                base = page.screenshot(type="png")
+                external = []
+                show = eg.CaptureOverlay(page, 3, lambda view: eg.shoot_view(browser, browser_name, view, "/index.html", origin, [], external))
+                note = show.apply(eg.check_overlay({"seed": 7, "label": "Demo", "grid": [                # each view in its own context
+                    {"caption": "📱", "viewport": "390x844", "url": "/views.html"}, {"caption": "🖥️", "viewport": "1440x900", "url": "/views.html"},
+                    {"caption": "🌙", "viewport": "1440x900", "url": "/views.html", "color_scheme": "dark"},
+                    {"caption": "🎨", "viewport": "1440x900", "url": origin + "/views.html", "eval": "document.body.style.background = '#123456'"}]}, {}))
+                assert re.fullmatch(r"🎬 0/3 · 0:0\d\.\d · waiting", note), note
+                frame = page.frame(name="btk-capture")
+                got = frame.evaluate(state)
+                assert {k: got[k] for k in ("hidden", "step", "detect", "live", "label", "seed", "motion")} == {
+                    "hidden": False, "step": "0/3", "detect": "waiting", "live": False, "label": "Demo", "seed": ["7", "99", "7"], "motion": 0}
+                assert got["cells"] == [[c, True, "data:image/jpeg;base64,"] for c in ("📱", "🖥️", "🌙", "🎨")] and external == []
+                views = frame.evaluate("""() => [...document.querySelectorAll('.ui-capture-cell img')].map(img => {
+                    const c = Object.assign(document.createElement('canvas'), {width: img.naturalWidth, height: img.naturalHeight}), g = c.getContext('2d');
+                    g.drawImage(img, 0, 0); return [img.src.slice(23, 27), img.naturalWidth, img.naturalHeight, ...g.getImageData(4, img.naturalHeight - 4, 1, 1).data.slice(0, 3)] })""")
+                assert [v[:3] for v in views] == [["/9j/", 390, 844], ["/9j/", 1440, 900], ["/9j/", 1440, 900], ["/9j/", 1440, 900]]   # JPEG, view-sized
+                touch = [(0, 170, 0)] if browser_name == "chromium" else [(0, 170, 0), (255, 255, 255)]    # how a touch screen shows varies by engine
+                for (_, _, _, *rgb), wants in zip(views, (touch, [(255, 255, 255)], [(0, 0, 0)], [(18, 52, 86)])):   # touch · plain · dark · eval
+                    assert any(all(abs(a - b) <= 12 for a, b in zip(rgb, want)) for want in wants), (rgb, wants)
+                iframe = page.evaluate("""() => { const f = document.querySelector('iframe[name=btk-capture]'), s = getComputedStyle(f), r = f.getBoundingClientRect();
+                    return [f.getAttribute('sandbox'), s.pointerEvents, s.position, r.width, r.height, document.documentElement.scrollWidth - innerWidth] }""")
+                assert iframe == ["allow-scripts", "none", "fixed", w, h, 0]
+                page.click("#low")                                                     # under the phone's sheet: the click goes through
+                page.click("#high")                                                    # under the PC's box too
+                assert page.evaluate("window.clicks") == ["low", "high"]
+                page.evaluate("document.activeElement.blur()")
+                page.mouse.move(w / 2, 4)                                              # off the buttons: no hover state in the stills
+                show.after({"click": "#low"})
+                show.after({"click": "#missing"}, ok=False)
+                got = frame.evaluate(state)
+                assert (got["step"], got["detect"], got["hidden"]) == ("1/3", "missing", False) and got["elapsed"] != "0:00.0"
+                assert show.clean(page) == base and frame.evaluate(state)["hidden"] is False   # 📸 a clean still, then the overlay again
+                assert page.screenshot(type="png") != base
+                show.apply(eg.check_overlay({"seed": 1234, "live": False, "detection": "found"}, {}))
+                got = page.frame(name="btk-capture").evaluate(state)
+                assert (got["seed"], got["live"], got["detect"], len(got["cells"])) == (["1234", "1234", "1234"], True, "found", 4)
+                assert show.apply("hide") == "🎬 hide" and page.screenshot(type="png") == base
+                page.goto(origin + "/dark.html")                                       # a dark page: the frame paints nothing of its own
+                dark = page.screenshot(type="png")
+                hidden = eg.CaptureOverlay(page, 1, None)
+                hidden.apply(eg.check_overlay({}, {}))
+                assert hidden.clean(page) == dark
+                page.goto(origin + "/csp.html")
+                with pytest.raises(RuntimeError, match="did not start"):
+                    eg.CaptureOverlay(page, 1, None).apply(eg.check_overlay({}, {}))
+                assert [e for e in errors if "Content-Security-Policy" not in e] == []
+                context.close()
+        finally:
+            browser.close()
+
+
+OVERLAY_STATE = """() => { const q = s => document.querySelector(s), box = q('[data-ui-capture]'), r = box.getBoundingClientRect();
+    return {hidden: box.hidden, step: q('[data-ui-capture-step]').textContent, label: box.getAttribute('aria-label'),
+            seed: q('[data-ui-seed]') && q('[data-ui-seed]').value, size: [innerWidth, innerHeight],
+            box: [r.x, r.y, r.width, r.height].map(Math.round)} }"""
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize("browser_name", ["chromium", "firefox", "webkit"])
+def test_overlay_comes_back_after_a_link_and_a_reload(tmp_path, browser_name):
+    """🎬 A same-origin link and a reload at 390x844 and 1440x900: the overlay is on the new page as it was (values, seed, label),
+    once; hidden it stays hidden across a reload until a 🎬 shows it; a clean still on the new page is still the page alone."""
+    pytest.importorskip("pysaiyanweboo")
+    from playwright.sync_api import sync_playwright
+    meta = "<!doctype html><meta charset=utf-8><meta name=viewport content=\"width=device-width,initial-scale=1\"><style>body{margin:0}</style>"
+    (tmp_path / "index.html").write_text(meta + "<h1>one</h1><a id=go href=page2.html>next</a>", encoding="utf-8")
+    (tmp_path / "page2.html").write_text(meta + "<h1 id=t2>two</h1><button id=b2>b2</button>", encoding="utf-8")
+    with eg.serve(tmp_path) as origin, sync_playwright() as pw:
+        browser = getattr(pw, browser_name).launch()
+        try:
+            for w, h in ((390, 844), (1440, 900)):
+                context = browser.new_context(viewport={"width": w, "height": h}, has_touch=w < 600, is_mobile=w < 600 and browser_name != "firefox")
+                page = context.new_page()
+                page.goto(origin + "/index.html")
+                show = eg.CaptureOverlay(page, 4, None)
+                show.apply(eg.check_overlay({"seed": 3, "label": "Demo"}, {}))
+                first = page.frame(name="btk-capture").evaluate(OVERLAY_STATE)
+                page.click("#go")                                                      # 🔗 the iframe goes with the old document
+                show.after({"click": "#go"})
+                got = page.frame(name="btk-capture").evaluate(OVERLAY_STATE)
+                assert page.url == origin + "/page2.html" and show.remounts == 1
+                assert {**got, "step": "0/4"} == first and got["step"] == "1/4" and got["seed"] == "3" and got["size"] == [w, h]
+                page.click("#b2")
+                show.after({"click": "#b2"})
+                assert page.frame(name="btk-capture").evaluate(OVERLAY_STATE)["step"] == "2/4" and show.remounts == 1
+                page.reload()                                                          # 🔄 a reload: the same again
+                show.after({"wait": 0})
+                got = page.frame(name="btk-capture").evaluate(OVERLAY_STATE)
+                assert (got["step"], got["hidden"], show.remounts, page.locator("iframe[name=btk-capture]").count()) == ("3/4", False, 2, 1)
+                show.apply("hide")
+                page.reload()                                                          # hidden: it stays gone
+                base = page.screenshot(type="png")
+                show.after({"wait": 0})
+                assert page.frame(name="btk-capture") is None and show.remounts == 2 and show.apply("hide") == "🎬 hide"
+                show.apply(eg.check_overlay({"seed": 3, "label": "Demo"}, {}))           # shown again by a 🎬 step
+                got = page.frame(name="btk-capture").evaluate(OVERLAY_STATE)
+                assert (got["step"], got["hidden"], got["seed"]) == ("4/4", False, "3")
+                assert show.clean(page) == base and page.screenshot(type="png") != base
+                context.close()
+        finally:
+            browser.close()
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize("browser_name", ["chromium", "firefox", "webkit"])
+def test_overlay_keeps_its_phone_layout_on_a_page_without_a_viewport_meta(tmp_path, browser_name):
+    """🎬 On a phone a page without a viewport meta is laid out 980px wide and zoomed out: the overlay's iframe is the screen's size
+    (scaled back up), so its layout and box are the ones it has over a page with the meta; on a PC nothing changes."""
+    pytest.importorskip("pysaiyanweboo")
+    from playwright.sync_api import sync_playwright
+    body = "<style>body{margin:0}</style><h1>no viewport meta</h1><p>text</p>"
+    (tmp_path / "meta.html").write_text("<meta name=viewport content=\"width=device-width,initial-scale=1\">" + body, encoding="utf-8")
+    (tmp_path / "bare.html").write_text(body, encoding="utf-8")
+    box = """() => { const f = document.querySelector('iframe[name=btk-capture]'), r = f.getBoundingClientRect();
+        return [innerWidth, Math.round(r.x), Math.round(r.y), Math.round(r.width), Math.round(r.height), getComputedStyle(f).transform !== 'none'] }"""
+    with eg.serve(tmp_path) as origin, sync_playwright() as pw:
+        browser = getattr(pw, browser_name).launch()
+        try:
+            for w, h in ((390, 844), (1440, 900)):
+                context = browser.new_context(viewport={"width": w, "height": h}, has_touch=w < 600, is_mobile=w < 600 and browser_name != "firefox")
+                page = context.new_page()
+                seen = {}
+                for name in ("meta", "bare"):
+                    page.goto(f"{origin}/{name}.html")
+                    eg.CaptureOverlay(page, 1, None).apply(eg.check_overlay({"label": "Demo"}, {}))
+                    seen[name] = (page.frame(name="btk-capture").evaluate(OVERLAY_STATE), page.evaluate(box))
+                assert seen["bare"][0] == seen["meta"][0] and seen["bare"][0]["size"] == [w, h], seen      # the same layout, the screen's size
+                width = page.evaluate("innerWidth")
+                scaled = width > w                                                     # a mobile browser lays it out wider and zooms out
+                assert seen["meta"][1] == [w, 0, 0, w, h, False] and scaled == (w < 600 and browser_name == "chromium" or scaled and w < 600)
+                assert seen["bare"][1] == ([width, 0, 0, width, round(h * width / w), True] if scaled else [w, 0, 0, w, h, False]), seen
+                context.close()
+        finally:
+            browser.close()
+
+
+@pytest.mark.browser
+def test_overlay_survives_navigation_in_a_recording(tmp_path):
+    """🎬 Ren's plan — 🎬, a link to page 2, a click there, 🔲, a reload — passes at 390x844 and 1440x900; the receipt counts the remounts."""
+    pytest.importorskip("pysaiyanweboo")
+    (tmp_path / "index.html").write_text("<h1>one</h1><a id=go href=page2.html>next</a>", encoding="utf-8")
+    (tmp_path / "page2.html").write_text("<h1 id=t2>two</h1><button id=b2>b2</button>", encoding="utf-8")
+    steps = [{"overlay": {}}, {"click": "#go"}, {"click": "#b2"}, {"frame": "#t2"}, {"eval": "setTimeout(() => location.reload(), 0)"}, {"wait": 300}]
+    shots = [{"label": v, "url": "/index.html", "viewport": v, "steps": steps} for v in ("390x844", "1440x900")]
+    out = tmp_path / "nav.gif"
+    assert eg.main([str(out), "--serve", str(tmp_path), "--stills", str(tmp_path / "s"), "--plan", str(_plan(tmp_path, shots))]) == 0
+    receipt = json.loads(out.with_suffix(".json").read_text(encoding="utf-8"))
+    for shot in receipt["shots"]:
+        assert (shot["status"], shot["errors"], shot["overlay"]["remounts"], shot["overlay"]["step"]) == ("pass", [], 2, 5), shot
+        assert shot["steps"][1:4] == ["click #go", "click #b2", "🔲 #t2"]
+
+
+@pytest.mark.browser
+def test_overlay_steps_in_a_recording_and_clean_stills(tmp_path, monkeypatch):
+    """🎬 Overlay steps in a plan: notes in the receipt, the overlay in the GIF, the 📸 stills identical to a run without it, missing on a failure."""
+    pytest.importorskip("pysaiyanweboo")
+    (tmp_path / "index.html").write_text("<h1 id=t>ok</h1><button id=b>go</button>", encoding="utf-8")
+    steps = [{"overlay": {"seed": 5, "grid": [{"caption": "📱", "viewport": "390x844"}]}}, {"click": "#b"}, {"frame": "#t"},
+             {"overlay": "hide"}, {"overlay": {}}, {"zoom": {"selector": "#b", "steps": 2, "ms": 100, "hold": 100}}, {"overlay": {}},
+             {"fill": ["#t", "x"]}]   # a heading is no field: fails
+    plain = [s for s in steps if "overlay" not in s]
+    out, bare = tmp_path / "with.gif", tmp_path / "without.gif"
+    shots = [{"label": "📱", "url": "/index.html", "viewport": "390x844"}, {"label": "🖥️", "url": "/index.html", "viewport": "1440x900"}]
+    clock = {"label": "⏱", "url": "/index.html", "viewport": "390x844"}             # the clock starts when the page has loaded
+    assert eg.main([str(out), "--serve", str(tmp_path), "--stills", str(tmp_path / "a"), "--plan",
+                    str(_plan(tmp_path, [{**s, "steps": steps} for s in shots] + [{**clock, "steps": [{"overlay": {}}]}]))]) == 1
+    assert eg.main([str(bare), "--serve", str(tmp_path), "--stills", str(tmp_path / "b"), "--plan",
+                    str(_plan(tmp_path, [{**s, "steps": plain} for s in shots] + [{**clock, "steps": []}]))]) == 1
+    receipt, without = (json.loads(p.with_suffix(".json").read_text(encoding="utf-8")) for p in (out, bare))
+    for shot in receipt["shots"][:2]:
+        assert re.fullmatch(r"🎬 0/4 · 0:0\d\.\d · waiting", shot["steps"][0]) and shot["steps"][1:4] == ["click #b", "🔲 #t", "🎬 hide"]
+        assert re.fullmatch(r"🎬 2/4 · 0:0\d\.\d · found", shot["steps"][4]) and shot["steps"][5] == "🔍 #b"
+        assert re.fullmatch(r"🎬 3/4 · 0:0\d\.\d · found", shot["steps"][6]) and len(shot["steps"]) == 7      # the 🔍 counted and found
+        assert shot["status"] == "fail" and len(shot["errors"]) == 1 and "fill" in shot["errors"][0]
+        assert {k: shot["overlay"][k] for k in ("step", "steps", "detection", "live")} == {"step": 3, "steps": 4, "detection": "missing", "live": True}
+    assert re.fullmatch(r"🎬 0/1 · 0:00\.[0-4] · waiting", receipt["shots"][2]["steps"][0]), receipt["shots"][2]["steps"]
+    assert [s["overlay"] for s in without["shots"]] == [None] * 3
+    files = [f["file"] for f in receipt["stills"]["files"]]
+    assert files == [f["file"] for f in without["stills"]["files"]] and len(files) == 5
+    assert all((tmp_path / "a" / f).read_bytes() == (tmp_path / "b" / f).read_bytes() for f in files)   # 📸 stills never show the overlay
+    assert receipt["frames"] > without["frames"]                                       # the GIF does
+    monkeypatch.setitem(sys.modules, "pysaiyanweboo", None)                            # 🪶 the overlay is PySaiyanWeBoo's: a nano run refuses it
+    with pytest.raises(RuntimeError, match="overlay"):
+        eg.record(tmp_path / "n.gif", eg.check_plan([{**shots[0], "steps": steps}]), serve_dir=tmp_path, stills=tmp_path / "n")
 
 
 def _plan(tmp_path, shots):
