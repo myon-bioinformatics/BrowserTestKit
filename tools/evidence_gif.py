@@ -17,7 +17,7 @@ from (or the recorded repository's) when that repository exists, else the PyPI n
 
 A shot is ``label|url|WIDTHxHEIGHT`` or, in ``--plan`` JSON, ``{"label", "url", "viewport", "steps", "hold", "allow"}``. A step is
 ``{"click": sel}``, ``{"fill": [sel, text]}``, ``{"select": [sel, value]}``, ``{"press": key}``, ``{"scroll": y}``, ``{"wait": ms}``,
-``{"eval": js}`` (each adds a frame showing what it did), and three that shape the GIF itself:
+``{"eval": js}`` (each adds a frame showing what it did), and four that shape the GIF itself:
 
 * 🔲 ``{"frame": sel}`` or ``{"frame": {"selector": sel, "shape": "rect", "color": "#e53935", "width": 4, "pad": 8, "keep": false}}``
   — one frame with the element marked by a coloured shape (``rect`` / ``ellipse`` / ``triangle`` around it, ``arrow``
@@ -26,6 +26,14 @@ A shot is ``label|url|WIDTHxHEIGHT`` or, in ``--plan`` JSON, ``{"label", "url", 
   A mark also takes ``label`` (a callout), ``number`` (a badge) and ``spotlight`` (dim the rest); a list draws up to 8 marks at
   once, numbered. element_overlay.mark_svg() draws them (the same marks as ``element_overlay.py --format svg --shape``).
 
+* 🎬 ``{"overlay": {"seed": 7, "label": "Demo", "grid": [{"caption": "📱", "viewport": "390x844"}, {"caption": "🖥️ dark", "viewport": "1440x900",
+  "color_scheme": "dark"}]}}`` shows (or updates) PySaiyanWeBoo's capture overlay over the page — ● LIVE, step n/m and the time since
+  the page loaded, the detection result (a click / fill / select / 🔲 / 🔍 / clipped ⏺ step that finds its element: found, or
+  missing when it fails), the 🎲 seed and a 2x2 grid of the ``grid`` views, each shot here in its own context (``url``, ``eval``
+  for a theme, ``color_scheme``) — and keeps it up to date after every step; ``{"overlay": "hide"}`` hides it. It is its own sandboxed
+  document (``capture_overlay_document``), driven only through its ``ui-capture`` event; clicks go through it, nothing moves, and
+  every 📸 still is taken with it hidden; a link or a reload mounts it again on the new page as it was (shown or hidden), and on a
+  phone a page without a viewport meta still gets its phone layout. ``detection`` / ``live`` / ``label`` override what the runner would show.
 * ⏺ ``{"record": {"every": 200, "for": 2000, "clip": sel}}`` — frames every ``every`` ms for ``for`` ms (an animation, a
   transition); delays are the measured ones. With ``clip`` only that element's box is captured and laid on the last full
   screenshot, so a spinner costs its own few hundred bytes on the socket instead of the whole page.
@@ -109,8 +117,11 @@ def _sibling(name: str):
 overlay = _sibling("element_overlay")       # 🔲 marks: the same drawer as element_overlay --format svg --shape
 cli_args = _sibling("cli_args")             # 🔗 remote_repository · github_links · ls_remote: links assembled one way
 SCHEMA = "btk-evidence-gif/2"
-STEP_KEYS = ("click", "fill", "select", "press", "scroll", "wait", "eval", "record", "zoom", "frame")
+STEP_KEYS = ("click", "fill", "select", "press", "scroll", "wait", "eval", "record", "zoom", "frame", "overlay")
 FRAME_MARK = "data-btk-frame"         # the overlay's attribute: what clear_frame removes
+CAPTURE_FRAME = "btk-capture"         # 🎬 the name of the iframe that holds PySaiyanWeBoo's capture overlay
+DETECTIONS = ("waiting", "found", "missing")
+FOUND_STEPS = ("click", "fill", "select", "frame", "zoom")   # 🎬 steps that find an element: done means found, failed means missing
 ENGINES = ("chromium", "firefox", "webkit")
 BATCH_BYTES = 4 << 20                 # base64 per call to the encoder page: one shot is usually one call
 MIN_EVERY = 20                        # ms: a GIF frame cannot be shorter (2 cs) without browsers stretching it
@@ -186,7 +197,36 @@ def check_step(step) -> dict:
             for index, mark in enumerate(marks, 1):
                 mark["number"] = index if mark["number"] is None else mark["number"]
         return {"frame": {"marks": marks, "keep": any(m.pop("keep") for m in marks)}}
+    if kind == "overlay":
+        return {"overlay": check_overlay(value, step)}
     return step
+
+
+def check_overlay(value, step) -> str | dict:
+    """🎬 ``"hide"``, or what to show: ``seed`` (shown on the dial), ``detection`` (else the runner's own: found / missing), ``live``,
+    ``label`` and ``grid`` (1-4 views the kit shoots and lays out 2x2: ``caption``, ``viewport``, and ``url``, ``eval``, ``color_scheme``)."""
+    if value == "hide":
+        return value
+    if not isinstance(value, dict) or set(value) - {"seed", "detection", "live", "label", "grid"}:
+        raise ValueError(f'overlay is "hide" or takes seed, detection, live, label and grid: {step!r}')
+    seed, label, grid = value.get("seed"), value.get("label", "BrowserTestKit"), value.get("grid")
+    if seed is not None and (type(seed) is not int or not 0 <= seed <= 2**31 - 1):
+        raise ValueError(f"overlay: seed is an integer from 0 to 2147483647: {step!r}")
+    if value.get("detection") not in (None, *DETECTIONS) or type(value.get("live", True)) is not bool:
+        raise ValueError(f"overlay: detection is one of {', '.join(DETECTIONS)} and live true/false: {step!r}")
+    if not isinstance(label, str) or not label.strip():
+        raise ValueError(f"overlay: label is some text: {step!r}")
+    if grid is not None and (not isinstance(grid, list) or not 1 <= len(grid) <= 4):
+        raise ValueError(f"overlay: grid takes 1-4 views: {step!r}")
+    views = []
+    for item in grid or ():
+        if not isinstance(item, dict) or set(item) - {"caption", "viewport", "url", "eval", "color_scheme"} or not isinstance(item.get("caption"), str) \
+                or not item["caption"].strip() or not all(isinstance(item.get(k, ""), str) for k in ("url", "eval")) \
+                or item.get("color_scheme") not in (None, "light", "dark"):
+            raise ValueError(f"overlay: a grid view takes a caption, a viewport (and url, eval, color_scheme light/dark): {step!r}")
+        views.append({"caption": item["caption"], "viewport": parse_viewport(str(item.get("viewport", "1280x800"))),
+                      "url": item.get("url") or None, "eval": item.get("eval") or None, "color_scheme": item.get("color_scheme")})
+    return {"seed": seed, "detection": value.get("detection"), "live": value.get("live", True), "label": label, "grid": views if grid else None}
 
 
 def clear_frame(page, *, kept: bool = False) -> None:
@@ -210,6 +250,146 @@ def draw_frame(page, frame: dict) -> str:
         Object.assign(document.documentElement.lastElementChild.style, { position: 'fixed', left: '0', top: '0', zIndex: '2147483647',
                                                                          pointerEvents: 'none', overflow: 'visible' }); }""", svg)
     return "🔲 " + " ".join(m.get("label") or m["selector"] for m in frame["marks"])
+
+
+class CaptureOverlay:
+    """🎬 PySaiyanWeBoo's capture overlay (``capture_overlay_document``) over one shot's page, fed what the runner knows: step n/m (the
+    shot's steps other than 🎬), the time since the page loaded, the detection result (a step that finds an element: found, or missing
+    when it fails), the plan's seed and the 2x2 views ``shoot`` captures. The page is untouched: the overlay is its own document in a
+    sandboxed iframe (scripts only, no same origin: it reads and stores nothing of the page) that lets every click through; it talks
+    to it only through PySaiyanWeBoo's ``ui-capture`` event (``bindCapture``). Nothing moves. A page whose Content-Security-Policy
+    forbids inline scripts or styles cannot show it (the iframe inherits the policy): the step fails and says so. When the page goes
+    to another document (a link, a reload) the iframe goes with the old one: the overlay is mounted again on the new page, with the
+    state it had (shown or hidden), before anything is sent to it. On a phone a page without a viewport meta is laid out 980px wide
+    and zoomed out; the iframe is then sized to the screen and scaled back up, so the overlay keeps its phone layout."""
+
+    MOUNT = """([name, html]) => new Promise(done => {
+        document.querySelector(`iframe[name="${name}"]`)?.remove();
+        const frame = Object.assign(document.createElement('iframe'), {name, srcdoc: html, title: 'capture overlay', tabIndex: -1});
+        frame.setAttribute('sandbox', 'allow-scripts');
+        frame.setAttribute('aria-hidden', 'true');
+        const s = Math.min(1, window.visualViewport?.scale || 1);      // < 1: a phone zoomed out over a page with no viewport meta
+        Object.assign(frame.style, {position: 'fixed', inset: '0', width: '100%', height: '100%', border: '0', background: 'transparent',
+                                    colorScheme: 'normal', pointerEvents: 'none', zIndex: '2147483646'});
+        if (s < 1) Object.assign(frame.style, {width: `${Math.round(innerWidth * s)}px`, height: `${Math.round(innerHeight * s)}px`,
+                                               transform: `scale(${1 / s})`, transformOrigin: '0 0'});   // the screen's size, scaled back up
+        frame.onload = () => done();
+        document.documentElement.append(frame); })"""
+    SEND = "d => document.querySelector('[data-ui-capture]').dispatchEvent(new CustomEvent('ui-capture', {detail: d}))"
+    CLEAR = "<style>body,.ui-page{background:transparent!important}</style></head>"
+
+    def __init__(self, page, steps: int, shoot):
+        self.page, self.steps, self.shoot = page, max(1, steps), shoot
+        self.started, self.done, self.detection, self.live, self.seed = time.monotonic(), 0, "waiting", True, None
+        self.frame, self.shown, self.label, self.images, self.maximum, self.remounts = None, False, None, [], 99, 0
+
+    def state(self) -> dict:
+        return {"step": min(self.done, self.steps), "steps": self.steps, "elapsed": round((time.monotonic() - self.started) * 1000),
+                "detection": self.detection, "live": self.live}
+
+    def gone(self) -> bool:
+        """The overlay went with a document the page has left (a link, a reload): its iframe is detached."""
+        return self.frame.is_detached()
+
+    def send(self, detail: dict) -> None:
+        """One ``ui-capture`` event; when the page has moved on (before or while sending) the overlay is mounted again first."""
+        if self.gone():
+            self.remount()
+        try:
+            self.frame.evaluate(self.SEND, detail)
+        except Exception:
+            if not self.gone():
+                raise
+            self.remount()                                                    # it moved while sending: once more on the new page
+            self.frame.evaluate(self.SEND, detail)
+
+    def remount(self) -> None:
+        """🎬 The overlay again on the page's new document, with the state it had (the values, the seed). Only a shown one comes back
+        by itself; a hidden one stays gone until the next 🎬 shows it, and a ``hide`` sent while the page moves is sent again after."""
+        self.page.wait_for_load_state("load")
+        self.mount(self.label)
+        self.remounts += 1
+        self.frame.evaluate(self.SEND, self.values())             # it starts shown: a hidden one is only mounted again when shown
+
+    def values(self) -> dict:
+        return {**self.state(), **({"seed": self.seed} if self.seed is not None else {})}
+
+    def apply(self, value) -> str:
+        """One 🎬 step: hide, or show with these values (mounting the overlay first when it is new or its label, seed dial or views change)."""
+        if value == "hide":
+            if self.frame is not None and not self.gone():                    # gone with an old document: nothing left to hide
+                self.send({"action": "hide"})
+            self.shown = False
+            return "🎬 hide"
+        self.detection = value["detection"] or self.detection
+        self.live = value["live"]
+        seeded = self.seed is not None
+        self.seed = self.seed if value["seed"] is None else value["seed"]
+        if value["grid"] is not None:
+            self.images = [self.shoot(view) for view in value["grid"]]
+        if self.frame is None or self.gone() or value["grid"] is not None or value["label"] != self.label or seeded != (self.seed is not None) \
+                or (self.seed or 0) > self.maximum:
+            self.mount(value["label"])
+        state = self.state()
+        self.send(self.values())
+        self.send({"action": "show"})
+        self.shown = True
+        import pysaiyanweboo as pswb
+        return f"🎬 {state['step']}/{state['steps']} · {pswb.capture_elapsed(state['elapsed'])} · {state['detection']}"
+
+    def mount(self, label: str) -> None:
+        import pysaiyanweboo as pswb
+        state, self.maximum = self.state(), max(99, self.seed or 0)          # the dial reaches the seed (99, else the seed itself)
+        html = pswb.capture_overlay_document("", title=label, step=state["step"], steps=state["steps"], elapsed_ms=state["elapsed"],
+                                             detection=state["detection"], live=self.live, seed=self.seed is not None, maximum=self.maximum,
+                                             images=self.images, label=label)
+        self.page.evaluate(self.MOUNT, [CAPTURE_FRAME, html.replace("</head>", self.CLEAR, 1)])
+        self.frame, self.label = self.page.frame(name=CAPTURE_FRAME), label
+        try:
+            self.frame.wait_for_selector("[data-ui-capture-bound]", state="attached", timeout=5000)
+        except Exception as exc:
+            raise RuntimeError("overlay: the capture overlay did not start (a Content-Security-Policy against inline scripts?)") from exc
+
+    def after(self, step: dict, ok: bool = True) -> None:
+        """What a step tells the overlay: one more step done, and found / missing for a step that looks for an element."""
+        kind, value = next(iter(step.items()))
+        if kind == "overlay":
+            return
+        finds = kind in FOUND_STEPS or (kind == "record" and value["clip"] is not None)
+        self.done += ok
+        self.detection = ("found" if ok else "missing") if finds else self.detection
+        if self.shown:
+            self.send(self.state())
+
+    def clean(self, page) -> bytes:
+        """📸 A screenshot of a shown overlay's page without it: hidden right before, shown again right after."""
+        self.send({"action": "hide"})
+        try:
+            return page.screenshot(type="png")
+        finally:
+            self.send({"action": "show"})
+
+
+def shoot_view(browser, browser_name: str, view: dict, url: str, origin: str | None, maps: list, external: list) -> tuple[str, str]:
+    """🎬 One grid view for the capture overlay: the page (``url``: the view's, else the shot's) at the view's viewport and colour scheme,
+    after its ``eval`` (a theme, a state), as a JPEG data URL with its caption — what PySaiyanWeBoo's grid takes."""
+    w, h = view["viewport"]
+    options = {"color_scheme": view["color_scheme"]} if view["color_scheme"] else {}
+    context = browser.new_context(viewport={"width": w, "height": h}, has_touch=w < 600, is_mobile=w < 600 and browser_name != "firefox", **options)
+    try:
+        target = view["url"] or url
+        if target.startswith("/"):
+            context.route(lambda u: not is_local(u), route_handler(maps, external))
+        page = context.new_page()
+        page.set_default_timeout(10000)
+        page.goto(resolve(target, origin), wait_until="load")
+        page.wait_for_timeout(300)
+        if view["eval"]:
+            page.evaluate(view["eval"])
+        jpeg = page.screenshot(type="jpeg", quality=70)
+    finally:
+        context.close()
+    return "data:image/jpeg;base64," + base64.b64encode(jpeg).decode("ascii"), view["caption"]
 
 
 def parse_bytes(text: str | int | None) -> int | None:
@@ -548,6 +728,8 @@ def record(out: Path, shots: list[dict], *, serve_dir: Path | None = None, width
     except ImportError as exc:
         if stills is None:
             raise RuntimeError(WEB_UI_HINT + "; without it, --stills DIR records PNG stills only") from exc
+        if any("overlay" in step for shot in shots for step in shot["steps"]):
+            raise RuntimeError(WEB_UI_HINT + "; the 🎬 overlay steps show its capture overlay") from exc
         pswb = None
     from playwright.sync_api import sync_playwright
     if browser_name not in ENGINES:
@@ -594,6 +776,9 @@ def record(out: Path, shots: list[dict], *, serve_dir: Path | None = None, width
                 page.on("pageerror", lambda exc, errs=errors: errs.append(f"pageerror: {exc}"[:300]))
                 page.on("console", lambda msg, errs=errors, ext=external: console_error(msg, errs, ext))
                 captures, done = Captures(transfer, last), []
+                show = CaptureOverlay(page, sum("overlay" not in step for step in shot["steps"]),
+                                      lambda view, url=shot["url"], ext=external: shoot_view(browser, browser_name, view, url, origin, maps or [], ext))
+                step = {"wait": 0}
 
                 def keep_still(png: bytes, what: str, shot=index) -> None:
                     if stills is None:
@@ -613,17 +798,25 @@ def record(out: Path, shots: list[dict], *, serve_dir: Path | None = None, width
                     page.wait_for_timeout(600)
                     generator = page_generator(page)
                     keep_still(captures.full(page, w, "", shot["hold"]), "page")
+                    show.started = time.monotonic()                    # 🎬 the overlay's clock starts with the loaded page
                     for group, step in enumerate(shot["steps"], 1):
                         clear_frame(page)                              # a 🔲 mark shows on its own frame only (unless keep)
                         if "record" in step or "zoom" in step:
                             done.append(capture_step(page, step, captures, w, shot["hold"], budget, group + 1000 * index))
+                            show.after(step)
+                        elif "overlay" in step:
+                            done.append(show.apply(step["overlay"]))
+                            captures.full(page, w, done[-1], shot["hold"])
                         else:
                             done.append(run_step(page, step))
+                            show.after(step)
                             png = captures.full(page, w, done[-1], shot["hold"])
-                            if "frame" in step:                        # 📸 a marked view is what a slide wants
-                                keep_still(png, frame_what(step["frame"]))
+                            if "frame" in step:                        # 📸 a marked view is what a slide wants, without the 🎬 overlay
+                                keep_still(show.clean(page) if show.shown else png, frame_what(step["frame"]))
                 except Exception as exc:  # noqa: BLE001 - the failure is the evidence; keep recording the other shots
                     errors.append(f"{type(exc).__name__}: {exc}".splitlines()[0][:300])
+                    with contextlib.suppress(Exception):
+                        show.after(step, ok=False)                     # 🎬 a step that did not find its element: missing
                     with contextlib.suppress(Exception):
                         captures.full(page, w, "⛔", shot["hold"])
                 finally:
@@ -641,7 +834,8 @@ def record(out: Path, shots: list[dict], *, serve_dir: Path | None = None, width
                     context.close()
                 results.append({"label": shot["label"], "url": shot["url"], "viewport": f"{w}x{h}", "steps": done,
                                 "status": "pass" if ok else "fail", "errors": errors, "allowed": allowed,
-                                "external": sorted(set(external)), "generator": generator})
+                                "external": sorted(set(external)), "generator": generator,
+                                "overlay": {**show.state(), "remounts": show.remounts} if show.frame is not None else None})   # 🎬 what it showed last
             captured = time.monotonic()
             encoded = None
             if kernel is not None:
