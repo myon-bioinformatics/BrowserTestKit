@@ -5,12 +5,16 @@ import hashlib
 import importlib.util
 import io
 import json
+import re
 import shlex
 import subprocess
 import sys
 import tarfile
+import urllib.request
 from copy import deepcopy
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 import yaml
@@ -295,20 +299,22 @@ def test_locked_baseline_runs_automatically_without_candidate_snapshot():
 
 
 # ═══ · node26 profile workflow ═══════════════════════════════════════════════════════════════════════════
-# The live Node browser lane deliberately selects the exact Node 26 profile.
+# The live Node browser lane selects only an exact pair from the pinned parent.
+
+def _node_preparation_step():
+    workflow = yaml.safe_load((ROOT / '.github/workflows/ci.yml').read_text())
+    return next(s for s in workflow['jobs']['node']['steps']
+                if s.get('name') == 'Prepare and install the fixed 30-package Node browser environment')
 
 def test_live_browser_workflow_keeps_pins_and_exact_node26_guards():
-    workflow = yaml.safe_load((ROOT / '.github/workflows/ci.yml').read_text())
-    step = next(s for s in workflow['jobs']['node']['steps']
-                if s.get('name') == 'Prepare and install the fixed 30-package Node browser environment')
-    assert step['env'] == {
-        'NANO_PARENT_REV': '8ce289a78754cf8ca0ae2ca3889b52281929fdc4',
-        'NANO_HELPER_SHA256': '349921219cfdcd8a5054df962c7132324ac7134784f73147d1e8867ab6aa01b0',
-    }
+    step = _node_preparation_step()
+    assert set(step['env']) == {'NANO_PARENT_REV', 'NANO_HELPER_SHA256'}
+    assert re.fullmatch('[0-9a-f]{40}', step['env']['NANO_PARENT_REV'])
+    assert re.fullmatch('[0-9a-f]{64}', step['env']['NANO_HELPER_SHA256'])
     script = step['run']
-    for suffix in ('FEATURE', 'SOURCE_BLOBS', 'SELECTED', 'EXPECTED_PATHS'):
-        assert 'nano.BTK_NODE26_PARSERS_' + suffix in script
-        assert 'nano.BTK_' + suffix not in script
+    assert script.count('nano.select_btk_node26_profile(checkout)') == 1
+    assert 'source_blobs, selected, expected_paths = nano.BTK_NODE26_PROFILES[feature]' in script
+    assert 'nano.BTK_NODE26_PARSERS_' not in script
     assert 'hashlib.sha256(data).hexdigest() != digest' in script
     assert 'dependencies_only=True' in script
     assert "receipt['candidate_locked_package_records'] != 30" in script
@@ -317,6 +323,106 @@ def test_live_browser_workflow_keeps_pins_and_exact_node26_guards():
     assert 'nano.read_snapshot(checkout' in script
     assert "'live_checkout_tests': True" in script
     assert '|| true' not in script
+
+
+@pytest.mark.parametrize('failure', ['helper-digest', 'unreviewed-inputs'])
+def test_live_node_setup_rejects_untrusted_inputs_before_npm(tmp_path, monkeypatch, failure):
+    """Execute the actual workflow body with local helper bytes and no network/npm."""
+    helper = b'''def select_btk_node26_profile(source):
+    raise ValueError("no reviewed Node 26 profile matches the source Git blobs")
+def prepare(*args, **kwargs):
+    raise AssertionError("unreviewed inputs must not reach preparation")
+'''
+    step = _node_preparation_step()
+    checkout = tmp_path / 'checkout'
+    checkout.mkdir()
+    for name in ('package.json', 'package-lock.json'):
+        (checkout / name).write_text('{}')
+    runner = tmp_path / 'runner'
+    runner.mkdir()
+    monkeypatch.setenv('GITHUB_WORKSPACE', str(checkout))
+    monkeypatch.setenv('RUNNER_TEMP', str(runner))
+    monkeypatch.setenv('NANO_PARENT_REV', step['env']['NANO_PARENT_REV'])
+    monkeypatch.setenv('NANO_HELPER_SHA256', hashlib.sha256(helper).hexdigest())
+    downloads = []
+
+    def local_download(url, *, timeout):
+        downloads.append(url)
+        assert timeout == 60
+        data = helper + b'\n' if failure == 'helper-digest' else helper
+        return io.BytesIO(data)
+
+    def unexpected_npm(*args, **kwargs):
+        pytest.fail('untrusted inputs must fail before any npm command')
+
+    monkeypatch.setattr(urllib.request, 'urlopen', local_download)
+    monkeypatch.setattr(subprocess, 'run', unexpected_npm)
+    script = step['run'].split("<<'PY'\n", 1)[1].rsplit('\nPY', 1)[0]
+    error = ('parent helper download differs from its fixed hash' if failure == 'helper-digest'
+             else 'no reviewed Node 26 profile matches the source Git blobs')
+    with pytest.raises(ValueError, match=error):
+        exec(compile(script, '.github/workflows/ci.yml:node-setup', 'exec'), {})
+    assert downloads == [
+        'https://raw.githubusercontent.com/myon-bioinformatics/myon-bioinformatics/'
+        + step['env']['NANO_PARENT_REV'] + '/tools/nano_node.py'
+    ]
+    assert not (checkout / 'node_modules').exists()
+
+
+@pytest.mark.parametrize('changed_field', [None, 'feature', 'source_commit', 'source_git_blobs'])
+def test_node_setup_checks_selected_receipt_before_installing(tmp_path, monkeypatch, changed_field):
+    """Run the actual workflow until its source check; wrong receipts must stop first."""
+    import urllib.request
+
+    feature, source_commit = 'reviewed-node26', 'a' * 40
+    blobs = {'package.json': 'b' * 40, 'package-lock.json': 'c' * 40}
+    receipt = {
+        'feature': feature, 'source_commit': source_commit, 'source_git_blobs': blobs,
+        'dependencies_only': True, 'application_source_staged': False,
+        'candidate_locked_package_records': 30,
+    }
+    if changed_field == 'source_git_blobs':
+        receipt[changed_field] = {**blobs, 'package-lock.json': 'd' * 40}
+    elif changed_field:
+        receipt[changed_field] = 'wrong-snapshot'
+
+    def prepare(checkout, output, **kwargs):
+        assert checkout == tmp_path
+        assert kwargs == {'feature': feature, 'dependencies_only': True}
+        project = output / 'browser-test-kit'
+        project.mkdir(parents=True)
+        for name in blobs:
+            (project / name).write_text('{}')
+        (output / 'receipt.json').write_text(json.dumps(receipt))
+        return output
+
+    helper = SimpleNamespace(
+        BTK_NODE26_PROFILES={feature: (source_commit, blobs, {'marked': '^18.3.0'}, frozenset())},
+        select_btk_node26_profile=Mock(return_value=feature), prepare=prepare,
+        read_snapshot=Mock(side_effect=RuntimeError('receipt accepted')),
+    )
+    monkeypatch.setattr(importlib.util, 'module_from_spec', lambda _: helper)
+    monkeypatch.setattr(importlib.util, 'spec_from_file_location',
+                        lambda *_: SimpleNamespace(loader=SimpleNamespace(exec_module=lambda _: None)))
+    monkeypatch.setattr(urllib.request, 'urlopen', lambda *_a, **_kw: io.BytesIO(b'helper'))
+    install = Mock(side_effect=AssertionError('npm must not run before receipt/source verification'))
+    monkeypatch.setattr(subprocess, 'run', install)
+    monkeypatch.setenv('GITHUB_WORKSPACE', str(tmp_path))
+    monkeypatch.setenv('RUNNER_TEMP', str(tmp_path))
+    monkeypatch.setenv('NANO_PARENT_REV', 'e' * 40)
+    monkeypatch.setenv('NANO_HELPER_SHA256', hashlib.sha256(b'helper').hexdigest())
+    script = '\n'.join(_node_preparation_step()['run'].splitlines()[1:-1])
+    error, message = ((ValueError, 'expected dependency-only preparation') if changed_field
+                      else (RuntimeError, 'receipt accepted'))
+    with pytest.raises(error, match=message):
+        exec(compile(script, str(WORKFLOW), 'exec'), {})
+    helper.select_btk_node26_profile.assert_called_once_with(tmp_path)
+    if changed_field:
+        helper.read_snapshot.assert_not_called()
+    else:
+        helper.read_snapshot.assert_called_once_with(tmp_path, blobs=blobs)
+    install.assert_not_called()
+    assert not (tmp_path / 'node_modules').is_symlink()
 
 
 # ═══ · btk fetch ═════════════════════════════════════════════════════════════════════════════════════════

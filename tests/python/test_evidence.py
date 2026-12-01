@@ -2766,3 +2766,189 @@ def test_layout_checkpoint_reports_and_marks_the_overlap(tmp_path):
     assert failed["unmatched"] == [{"selector": "#missing", "count": 0}, {"selector": "button", "count": 2}]
     assert passed["step"] == 3 and passed["ok"] and shot["status"] == "fail"
     assert len(gif_blocks(out.read_bytes())["frames"]) >= 3
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize("with_pswb", [False, True], ids=["stills-only", "gif-and-stills"])
+def test_layout_stills_keep_diagnostics_and_frame_step_order(tmp_path, monkeypatch, with_pswb):
+    if with_pswb:
+        pytest.importorskip("pysaiyanweboo")
+    else:
+        monkeypatch.setitem(sys.modules, "pysaiyanweboo", None)
+    (tmp_path / "index.html").write_text(
+        '<meta name="viewport" content="width=device-width,initial-scale=1">'
+        '<style>button{position:fixed;top:32px;width:96px;height:48px}#a{left:16px}#b{left:64px}</style>'
+        '<button id=a>A</button><button id=b>B</button>', encoding="utf-8")
+    steps = [{"layout": ["#a", "#b"]}, {"frame": "#b"},
+             {"eval": "() => { document.querySelector('#b').style.left = '200px'; }"},
+             {"layout": {"selectors": ["#a", "#b"], "duration_ms": 64}}]
+    plan = _plan(tmp_path, [{"label": "Layout", "url": "/index.html", "viewport": "392x320", "steps": steps}])
+    out, stills = tmp_path / "layout.gif", tmp_path / "stills"
+    assert eg.main([str(out), "--serve", str(tmp_path), "--plan", str(plan),
+                    "--stills", str(stills), "--sha", "e" * 40]) == 1
+    receipt = json.loads(out.with_suffix(".json").read_text(encoding="utf-8"))
+    assert (receipt["gif"] is not None) == with_pswb and out.is_file() == with_pswb
+    measured, recovered = receipt["shots"][0]["layout_checks"]
+    assert "occluded:#a" in measured["failed"] and recovered["ok"]
+    assert receipt["stills"]["stage"] == "failed"
+    saved = receipt["stills"]["files"]
+    assert [row["what"] for row in saved] == ["page", "layout", "#b", "layout"]
+    assert [row["file"] for row in saved] == [
+        "01-layout-392x320-00-page.png", "01-layout-392x320-01-layout.png",
+        "01-layout-392x320-02-b.png", "01-layout-392x320-03-layout.png"]
+    pngs = [(stills / row["file"]).read_bytes() for row in saved]
+    assert all(png.startswith(b"\x89PNG\r\n\x1a\n") for png in pngs)
+    assert pngs[0] != pngs[1]  # The stored checkpoint contains the diagnostic marks.
+    assert pngs[1] != pngs[2]  # A following frame step has its own image and name.
+
+
+@pytest.mark.browser
+def test_layout_evidence_clears_old_marks_and_retains_cleanup_failure(monkeypatch):
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        page = browser.new_page(viewport={"width": 392, "height": 320})
+        page.set_content(
+            '<svg id=target width=96 height=48 style="position:fixed;top:32px;left:16px">'
+            '<rect width=96 height=48 fill="#ddd"/></svg>'
+            '<div id=blocker style="position:fixed;top:32px;left:16px;width:20px;height:48px;background:#aaa"></div>')
+        eg.draw_frame(page, eg.check_step({"frame": {"selector": "#target", "keep": True}})["frame"])
+        selector = "svg:not([data-btk-frame=keep])"  # A stale one-shot mark would make this ambiguous.
+        failed, _ = eg.layout_evidence(page, [selector], duration_ms=64)
+        assert "occluded:" + selector in failed["failed"]
+        assert page.locator("[data-btk-frame=once]").count() == 1
+        assert page.locator("[data-btk-frame=keep]").count() == 1
+        page.evaluate("() => { document.querySelector('#blocker').style.left = '200px'; }")
+        recovered, _ = eg.layout_evidence(page, [selector], duration_ms=64)
+        assert recovered["ok"]
+        assert page.locator("[data-btk-frame=once]").count() == 0
+        assert page.locator("[data-btk-frame=keep]").count() == 1
+
+        def cleanup_failure(*args, **kwargs):
+            raise RuntimeError("diagnostic cleanup failed")
+
+        monkeypatch.setattr(eg, "clear_frame", cleanup_failure)
+        page.evaluate("() => { document.querySelector('#blocker').style.left = '16px'; }")
+        measured, caption = eg.layout_evidence(page, [selector], duration_ms=64)
+        assert measured["complete"] and measured["frames"] > 0
+        assert "occluded:" + selector in measured["failed"] and "annotation_failed" in measured["failed"]
+        assert measured["events"][0]["occlusions"] and not measured["ok"]
+        assert measured["annotation"] == "failed" and "cleanup failed" in measured["annotation_error"]
+        assert caption.startswith("layout: annotation_failed")
+        browser.close()
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize("failure_hook", ["draw_marks", "clear_frame"])
+def test_layout_keeps_measured_failures_when_annotations_fail_and_marks_unrun_steps(tmp_path, monkeypatch, failure_hook):
+    (tmp_path / "index.html").write_text(
+        '<button id=a>A</button><button id=b style="position:absolute;left:12px;top:8px">B</button>',
+        encoding="utf-8")
+
+    def detached(*args, **kwargs):
+        raise RuntimeError("annotation context detached")
+
+    monkeypatch.setattr(eg, failure_hook, detached)
+    out = tmp_path / "annotation-failure.gif"
+    plan = [{"url": "/index.html", "steps": [{"layout": ["#a", "#b"]}]},
+            {"url": "/index.html", "steps": [{"eval": "() => { throw Error('stop before layout'); }"},
+                                               {"layout": {"selectors": ["#a"], "duration_ms": 32}}]}]
+    assert eg.main([str(out), "--serve", str(tmp_path), "--plan", str(_plan(tmp_path, plan)),
+                    "--stills", str(tmp_path / "stills")]) == 1
+    receipt = json.loads(out.with_suffix(".json").read_text(encoding="utf-8"))
+    measured, unrun = [shot["layout_checks"][0] for shot in receipt["shots"]]
+    assert measured["complete"] and measured["frames"] > 0
+    assert "overlap:#a:#b" in measured["failed"] and "annotation_failed" in measured["failed"]
+    assert measured["overlaps"] and measured["events"] and "not_run" not in measured["failed"]
+    assert measured["annotation"] == "failed" and "context detached" in measured["annotation_error"]
+    assert unrun["failed"] == ["not_run"] and unrun["selectors"] == ["#a"]
+    assert unrun["frames"] == 0 and not unrun["complete"]
+    assert receipt["summary"] == {"pass": 0, "fail": 2} and out.is_file()
+    assert [row["what"] for row in receipt["stills"]["files"]] == ["page", "layout", "page"]
+
+
+@pytest.mark.browser
+def test_layout_records_recovered_100ms_overlap(tmp_path):
+    # A saved HTML + plan must reproduce the negative case without monkeypatching
+    # the runner. Keep it with the CI evidence so the receipt can be replayed.
+    demo = Path(os.environ.get("BTK_LAYOUT_DEMO_DIR", tmp_path)).resolve() / "pulse"
+    demo.mkdir(parents=True, exist_ok=True)
+    for name in ("layout-pulse.html", "layout-pulse-plan.json"):
+        (demo / name).write_bytes((ROOT / "fixtures" / name).read_bytes())
+    out = demo / "pulse.gif"
+    assert eg.main([str(out), "--serve", str(demo), "--plan", str(demo / "layout-pulse-plan.json"),
+                    "--width", "392", "--height", "848", "--max-frames", "1"]) == 1
+    receipt = json.loads(out.with_suffix(".json").read_text(encoding="utf-8"))
+    shot, = receipt["shots"]
+    pulse, recovered = shot["layout_checks"]
+    events = {event["reason"]: event for event in pulse["events"]}
+    assert set(events) == {"shift:#b", "occluded:#a", "overlap:#a:#b"}
+    blocked = events["occluded:#a"]["occlusions"][0]["blocked"]
+    assert len(blocked) == 2 and all(p["blocker"] == "#b" for p in blocked)
+    assert all(1 < e["frame"] <= e["last_frame"] < pulse["frames"] for e in events.values())
+    assert all(0 < e["elapsed_ms"] <= e["last_elapsed_ms"] < pulse["elapsed_ms"] for e in events.values())
+    assert all(0 < e["affected_frames"] <= e["last_frame"] - e["frame"] + 1 for e in events.values())
+    assert pulse["complete"] and pulse["sampled_ms"] >= 350 and pulse["max_frame_gap_ms"] < 100
+    assert recovered["ok"] and shot["status"] == "fail"
+    assert len(shot["errors"]) == 3 and all(error.startswith("layout step 2:") for error in shot["errors"])
+    assert shot["viewport"] == "390x844" and receipt["canvas"] == "392x880"
+    assert receipt["encoder"]["module"] == "PySaiyanWeBoo gif.js"
+    gif = gif_blocks(out.read_bytes())
+    assert gif["size"] == (392, 880) and all(n % 8 == 0 for n in gif["size"])
+    assert len(gif["frames"]) == receipt["frames"] == 5  # diagnostic checkpoints survive the burst-frame budget
+
+    # Read the actual encoded GIF with Chromium's native decoder. The historical
+    # red marks must be present at the recorded blocked points, absent initially.
+    # This tests the shared PSWB composition path without adding Pillow.
+    from playwright.sync_api import sync_playwright
+    with sync_playwright() as pw:
+        executable = receipt["executable"]["path"]
+        browser = pw.chromium.launch(**({"executable_path": executable} if executable else {}))
+        page = browser.new_page()
+        page.route("https://localhost/**", lambda route: route.fulfill(body="<!doctype html>"))
+        page.goto("https://localhost/")
+        red = page.evaluate("""async ({gif, blocked}) => {
+            const bytes = Uint8Array.from(atob(gif), c => c.charCodeAt(0));
+            const decoder = new ImageDecoder({data: bytes, type: 'image/gif'});
+            const counts = [];
+            const scale = Math.min(392 / 390, 848 / 844);
+            for (const frameIndex of [0, 2]) {
+                const {image} = await decoder.decode({frameIndex});
+                const canvas = document.createElement('canvas');
+                canvas.width = 392; canvas.height = 880;
+                const ctx = canvas.getContext('2d');
+                ctx.drawImage(image, 0, 0);
+                counts.push(blocked.map(point => {
+                    const x = (392 - Math.round(390 * scale)) / 2 + point.x * scale;
+                    const y = 32 + (848 - Math.round(844 * scale)) / 2 + point.y * scale;
+                    const data = ctx.getImageData(Math.floor(x) - 8, Math.floor(y) - 8, 16, 16).data;
+                    let found = 0;
+                    for (let n = 0; n < data.length; n += 4)
+                        if (data[n] > 150 && data[n + 1] < 120 && data[n + 2] < 120) found++;
+                    return found;
+                }));
+                image.close();
+            }
+            decoder.close();
+            return counts;
+        }""", {"gif": __import__("base64").b64encode(out.read_bytes()).decode(), "blocked": blocked})
+        browser.close()
+    assert red[0] == [0, 0] and all(count > 8 for count in red[1]), red
+
+
+@pytest.mark.parametrize("width,height", [(0, 480), (-8, 480), (390, 480), (65536, 480),
+                                         (720, 0), (720, -8), (720, 481), (720, 65504),
+                                         (True, 480), (720.0, 480)])
+def test_record_rejects_invalid_gif_dimensions_before_browser_use(tmp_path, width, height):
+    with pytest.raises(ValueError):
+        eg.record(tmp_path / "invalid.gif", [], width=width, height=height)
+    assert not (tmp_path / "invalid.gif").exists()
+
+
+@pytest.mark.parametrize("width,height", [(0, 480), (-8, 480), (390, 480), (65536, 480), (720, 65504)])
+def test_cli_rejects_invalid_gif_dimensions(tmp_path, width, height):
+    with pytest.raises(SystemExit, match="2"):
+        eg.main([str(tmp_path / "invalid.gif"), "--shot", "layout|/index.html|390x844",
+                 "--width", str(width), "--height", str(height)])
+    assert not (tmp_path / "invalid.gif").exists()
