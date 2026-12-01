@@ -1,0 +1,108 @@
+"""Genuine guide CLI capture: execute source, check stdout, render using PSWB."""
+from __future__ import annotations
+
+import hashlib
+import importlib.util
+import json
+from pathlib import Path
+
+import pytest
+
+pytest.importorskip("pysaiyanweboo")
+
+ROOT = Path(__file__).resolve().parents[2]
+spec = importlib.util.spec_from_file_location("guide_cli_capture", ROOT / "tools/guide_cli_capture.py")
+capture = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(capture)
+
+
+def prepare(tmp_path, *, script='print("REAL RESULT")\n', fragment="REAL RESULT"):
+    (tmp_path / "real.py").write_text(script, encoding="utf-8")
+    plan = tmp_path / "plan.json"
+    plan.write_text(json.dumps({
+        "schema": "btk-guide-cli-demo/1",
+        "steps": [{"label": "実行", "argv": ["python", "-S", "real.py"],
+                   "expect_stdout_contains": fragment}]
+    }), encoding="utf-8")
+    return plan, tmp_path / "evidence/demo.gif"
+
+
+def test_real_python_process_and_receipt(tmp_path):
+    plan, gif = prepare(tmp_path, script='import sys\nprint("REAL RESULT", sys.version_info.major)\n')
+    assert capture.capture(tmp_path, plan, gif, prepare_only=True)
+    receipt = json.loads((tmp_path / "evidence/demo-cli.json").read_text(encoding="utf-8"))
+    step = receipt["steps"][0]
+    assert step["passed"] and step["exit_code"] == 0
+    assert step["stdout"].startswith("REAL RESULT 3")
+    assert step["entry_sha256"] == hashlib.sha256((tmp_path / "real.py").read_bytes()).hexdigest()
+    assert step["argv"] == ["python", "-S", "real.py"]
+    assert not gif.exists()
+
+
+def test_render_reuses_pswb_terminal_document(tmp_path):
+    plan, gif = prepare(tmp_path)
+    record = capture.execute(tmp_path, capture.load_plan(plan)[0], njs_launch=None, timeout=5)
+    shots = capture.render([record], tmp_path)
+    document = (tmp_path / "step-01.html").read_text()
+    assert shots == [{"label": "実行", "url": "/step-01.html",
+                      "viewport": "1280x800", "hold": 1300, "steps": []}]
+    assert "REAL RESULT" in document and "real.py" in document
+    assert "<html" in document.lower()
+
+
+def test_wrong_stdout_is_not_reported_as_success(tmp_path):
+    plan, gif = prepare(tmp_path, script='print("ACTUAL")\n')
+    assert capture.capture(tmp_path, plan, gif, prepare_only=True) is False
+    receipt = json.loads((tmp_path / "evidence/demo-cli.json").read_text())
+    assert receipt["steps"][0]["stdout"].strip() == "ACTUAL"
+    assert not receipt["steps"][0]["passed"]
+
+
+@pytest.mark.parametrize("script", ["", "../outside.py", "/tmp/unsafe.py", "fixture.sh"])
+def test_invalid_source_is_rejected(tmp_path, script):
+    with pytest.raises(ValueError):
+        capture.source(tmp_path, script, (".py",))
+
+
+def test_symlink_source_is_rejected(tmp_path):
+    outside = tmp_path.parent / "outside.py"
+    outside.write_text('print("fake")\n')
+    (tmp_path / "entry.py").symlink_to(outside)
+    with pytest.raises(ValueError):
+        capture.source(tmp_path, "entry.py", (".py",))
+
+
+def test_refuses_arbitrary_shell_and_missing_assertion(tmp_path):
+    plan, _ = prepare(tmp_path)
+    data = json.loads(plan.read_text())
+    data["steps"][0]["argv"] = ["bash", "real.py"]
+    plan.write_text(json.dumps(data))
+    with pytest.raises(ValueError, match="python or node"):
+        capture.load_plan(plan)
+    data["steps"][0]["argv"] = ["python", "real.py"]
+    data["steps"][0].pop("expect_stdout_contains")
+    plan.write_text(json.dumps(data))
+    with pytest.raises(ValueError, match="assert"):
+        capture.load_plan(plan)
+
+
+def test_real_node_requires_shared_launcher_not_a_parallel_runner(tmp_path):
+    (tmp_path / "real.mjs").write_text('console.log("REAL JS")\n')
+    step = {"label": "JS", "argv": ["node", "real.mjs"],
+            "expect_stdout_contains": "REAL JS"}
+    with pytest.raises(ValueError, match="njs_launch"):
+        capture.execute(tmp_path, step, njs_launch=None, timeout=5)
+
+
+def test_python_failure_preserves_exit_and_stderr(tmp_path):
+    plan, _ = prepare(tmp_path, script='import sys\nprint("error", file=sys.stderr)\nsys.exit(7)\n',
+                      fragment="REAL RESULT")
+    step = capture.execute(tmp_path, capture.load_plan(plan)[0], njs_launch=None, timeout=5)
+    assert step["exit_code"] == 7 and step["stderr"].strip() == "error"
+    assert step["passed"] is False
+
+
+def test_timeout_rejects_stuck_program(tmp_path):
+    plan, _ = prepare(tmp_path, script='import time\ntime.sleep(4)\n')
+    with pytest.raises(__import__("subprocess").TimeoutExpired):
+        capture.execute(tmp_path, capture.load_plan(plan)[0], njs_launch=None, timeout=1)
