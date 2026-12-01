@@ -13,6 +13,8 @@ import tarfile
 import urllib.request
 from copy import deepcopy
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 import yaml
@@ -310,7 +312,7 @@ def test_live_browser_workflow_keeps_pins_and_exact_node26_guards():
     assert re.fullmatch('[0-9a-f]{40}', step['env']['NANO_PARENT_REV'])
     assert re.fullmatch('[0-9a-f]{64}', step['env']['NANO_HELPER_SHA256'])
     script = step['run']
-    assert 'feature = nano.select_btk_node26_profile(checkout)' in script
+    assert script.count('nano.select_btk_node26_profile(checkout)') == 1
     assert 'source_blobs, selected, expected_paths = nano.BTK_NODE26_PROFILES[feature]' in script
     assert 'nano.BTK_NODE26_PARSERS_' not in script
     assert 'hashlib.sha256(data).hexdigest() != digest' in script
@@ -365,6 +367,62 @@ def prepare(*args, **kwargs):
         + step['env']['NANO_PARENT_REV'] + '/tools/nano_node.py'
     ]
     assert not (checkout / 'node_modules').exists()
+
+
+@pytest.mark.parametrize('changed_field', [None, 'feature', 'source_commit', 'source_git_blobs'])
+def test_node_setup_checks_selected_receipt_before_installing(tmp_path, monkeypatch, changed_field):
+    """Run the actual workflow until its source check; wrong receipts must stop first."""
+    import urllib.request
+
+    feature, source_commit = 'reviewed-node26', 'a' * 40
+    blobs = {'package.json': 'b' * 40, 'package-lock.json': 'c' * 40}
+    receipt = {
+        'feature': feature, 'source_commit': source_commit, 'source_git_blobs': blobs,
+        'dependencies_only': True, 'application_source_staged': False,
+        'candidate_locked_package_records': 30,
+    }
+    if changed_field == 'source_git_blobs':
+        receipt[changed_field] = {**blobs, 'package-lock.json': 'd' * 40}
+    elif changed_field:
+        receipt[changed_field] = 'wrong-snapshot'
+
+    def prepare(checkout, output, **kwargs):
+        assert checkout == tmp_path
+        assert kwargs == {'feature': feature, 'dependencies_only': True}
+        project = output / 'browser-test-kit'
+        project.mkdir(parents=True)
+        for name in blobs:
+            (project / name).write_text('{}')
+        (output / 'receipt.json').write_text(json.dumps(receipt))
+        return output
+
+    helper = SimpleNamespace(
+        BTK_NODE26_PROFILES={feature: (source_commit, blobs, {'marked': '^18.3.0'}, frozenset())},
+        select_btk_node26_profile=Mock(return_value=feature), prepare=prepare,
+        read_snapshot=Mock(side_effect=RuntimeError('receipt accepted')),
+    )
+    monkeypatch.setattr(importlib.util, 'module_from_spec', lambda _: helper)
+    monkeypatch.setattr(importlib.util, 'spec_from_file_location',
+                        lambda *_: SimpleNamespace(loader=SimpleNamespace(exec_module=lambda _: None)))
+    monkeypatch.setattr(urllib.request, 'urlopen', lambda *_a, **_kw: io.BytesIO(b'helper'))
+    install = Mock(side_effect=AssertionError('npm must not run before receipt/source verification'))
+    monkeypatch.setattr(subprocess, 'run', install)
+    monkeypatch.setenv('GITHUB_WORKSPACE', str(tmp_path))
+    monkeypatch.setenv('RUNNER_TEMP', str(tmp_path))
+    monkeypatch.setenv('NANO_PARENT_REV', 'e' * 40)
+    monkeypatch.setenv('NANO_HELPER_SHA256', hashlib.sha256(b'helper').hexdigest())
+    script = '\n'.join(_node_preparation_step()['run'].splitlines()[1:-1])
+    error, message = ((ValueError, 'expected dependency-only preparation') if changed_field
+                      else (RuntimeError, 'receipt accepted'))
+    with pytest.raises(error, match=message):
+        exec(compile(script, str(WORKFLOW), 'exec'), {})
+    helper.select_btk_node26_profile.assert_called_once_with(tmp_path)
+    if changed_field:
+        helper.read_snapshot.assert_not_called()
+    else:
+        helper.read_snapshot.assert_called_once_with(tmp_path, blobs=blobs)
+    install.assert_not_called()
+    assert not (tmp_path / 'node_modules').is_symlink()
 
 
 # ═══ · btk fetch ═════════════════════════════════════════════════════════════════════════════════════════

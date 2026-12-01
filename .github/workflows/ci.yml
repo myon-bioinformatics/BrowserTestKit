@@ -113,12 +113,15 @@ jobs:
           nano = importlib.util.module_from_spec(spec)
           spec.loader.exec_module(nano)
           feature = nano.select_btk_node26_profile(checkout)
-          _, source_blobs, selected, expected_paths = nano.BTK_NODE26_PROFILES[feature]
+          source_commit, source_blobs, selected, expected_paths = nano.BTK_NODE26_PROFILES[feature]
           prepared = nano.prepare(checkout, work / 'prepared',
                                   feature=feature, dependencies_only=True)
           project = prepared / 'browser-test-kit'
           receipt = json.loads((prepared / 'receipt.json').read_bytes())
-          if (receipt.get('dependencies_only') is not True
+          if (receipt.get('feature') != feature
+                  or receipt.get('source_commit') != source_commit
+                  or receipt.get('source_git_blobs') != source_blobs
+                  or receipt.get('dependencies_only') is not True
                   or receipt.get('application_source_staged') is not False
                   or receipt['candidate_locked_package_records'] != 30
                   or set(receipt['source_git_blobs']) != {'package.json', 'package-lock.json'}
