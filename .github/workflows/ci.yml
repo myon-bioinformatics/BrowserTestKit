@@ -76,8 +76,8 @@ jobs:
           fi
       - name: Prepare and install the fixed 30-package Node browser environment
         env:
-          NANO_PARENT_REV: dd7eabb0e4a016d9cc0c6e8df9ea14353730c21d
-          NANO_HELPER_SHA256: 37d7140564a6a4e0837e0c2abd85ef7ff0b1112c5ee760d5c102cc158706a044
+          NANO_PARENT_REV: 2672da3945e819a5446cd6a53e5f12abe0b9638f
+          NANO_HELPER_SHA256: 2fb9bd1120e63582801cd6ec4619d87cc416c2663104decc4f8196604660f1ed
         run: |
           python3 -I -B -S - <<'PY'
           import hashlib
