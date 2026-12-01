@@ -108,7 +108,7 @@ def render(records: list[dict], site: Path) -> list[dict]:
             output += "\n[stderr]\n" + record["stderr"]
         output += "\n[exit " + str(record["exit_code"]) + "]"
         document = pswb.page_document({
-            "schema": "pswb-page/1", "title": record["label"], "theme": "terminal",
+            "schema": pswb.PAGE_SCHEMA, "title": record["label"], "theme": "terminal",
             "blocks": [{"type": "text", "text": "実際のCLI実行結果 · " + record["label"]},
                        {"type": "output", "text": output}],
         })
