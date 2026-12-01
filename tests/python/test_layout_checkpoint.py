@@ -39,7 +39,9 @@ def test_checkpoint_targets_must_be_distinct_declared_selectors(targets):
 
 
 @pytest.mark.parametrize("reference", [
+    [],
     {"#a": BOX},
+    [{**BOX, "selector": "#different"}],
     [{"selector": "#a", "x": 80, "y": 32, "height": 48}],
     [{**BOX, "x": float("nan")}],
     [{**BOX, "width": float("inf")}],
@@ -48,6 +50,11 @@ def test_checkpoint_targets_must_be_distinct_declared_selectors(targets):
 def test_checkpoint_rejects_unusable_reference_geometry(reference):
     with pytest.raises(ValueError):
         pa.layout_checkpoint(object(), ["#a"], reference=reference)
+
+
+def test_checkpoint_reference_must_cover_all_selected_elements():
+    with pytest.raises(ValueError, match="include every selected element"):
+        pa.layout_checkpoint(object(), ["#a", "#b"], reference=[BOX])
 
 
 @pytest.fixture(scope="module", params=("chromium", "firefox", "webkit"))
@@ -120,6 +127,9 @@ def test_six_points_find_side_blocker_while_legacy_center_stays_clear(checkpoint
     blocked = event["occlusions"][0]["blocked"]
     assert [(p["x"], p["y"]) for p in blocked] == [(94, 44), (94, 68)]
     assert all(p["blocker"] == "#cover" for p in blocked)
+    assert all(p["blocker_box"] == {"x": 80, "y": 32, "width": 20, "height": 48} for p in blocked)
+    page.locator("#cover").evaluate("e => e.remove()")
+    assert all(p["blocker_box"]["width"] == 20 for p in blocked)  # Historical geometry survives removal.
     assert event["affected_frames"] == result["frames"]
     assert event["frame"] == 1 and event["last_frame"] == result["frames"]
     assert 0 <= event["elapsed_ms"] <= event["last_elapsed_ms"] <= result["elapsed_ms"]
@@ -167,9 +177,65 @@ def test_geometry_only_checkpoint_still_checks_visibility_and_viewport(checkpoin
 
 
 @pytest.mark.browser
+@pytest.mark.parametrize("transparent", ["#a", "body"])
+def test_zero_opacity_on_target_or_ancestor_fails_except_flutter_semantics(checkpoint_page, transparent):
+    page = checkpoint_page
+    page.locator(transparent).evaluate("e => e.style.opacity = '0'")
+    assert page.evaluate("document.elementFromPoint(128,56).id") == "label"
+    config = {"elements": ["#a"], "click": {"target": "#a"}}
+    assert pa.layout(page, config)["failed"] == ["invisible:#a"]
+    result = pa.layout_checkpoint(page, ["#a"], targets=[], duration_ms=16)
+    assert not result["ok"] and result["failed"] == ["invisible:#a"]
+    assert pa.layout(page, {**config, "flutter_semantics": True})["ok"]
+    assert pa.layout_checkpoint(page, ["#a"], flutter_semantics=True, duration_ms=16)["ok"]
+
+
+@pytest.mark.browser
+def test_recovered_100ms_ancestor_transparency_remains_a_failure(checkpoint_page):
+    page = checkpoint_page
+    page.evaluate("""() => {
+      const request = window.requestAnimationFrame.bind(window);
+      let frame = 0;
+      window.fade = {started: null, ended: null};
+      window.requestAnimationFrame = callback => request(now => {
+        if (++frame === 3) {
+          document.body.style.opacity = '0';
+          window.fade.started = performance.now();
+          setTimeout(() => {
+            document.body.style.removeProperty('opacity');
+            window.fade.ended = performance.now();
+          }, 100);
+        }
+        callback(now);
+      });
+    }""")
+    result = pa.layout_checkpoint(page, ["#a"], duration_ms=300)
+    assert result["complete"] and not result["ok"] and result["failed"] == ["invisible:#a"]
+    assert result["boxes"] == result["final_boxes"] == [BOX]
+    event, = result["events"]
+    assert 1 < event["frame"] <= event["last_frame"] < result["frames"]
+    assert event["affected_frames"] >= 1 and event["boxes"] == [BOX]
+    assert 0 <= event["elapsed_ms"] <= event["last_elapsed_ms"] < result["elapsed_ms"]
+    fade = page.evaluate("window.fade")
+    assert fade["ended"] is not None and fade["ended"] - fade["started"] >= 90
+    assert pa.layout_checkpoint(page, ["#a"], duration_ms=16)["ok"]
+
+
+@pytest.mark.browser
+def test_offscreen_hits_record_absent_blocker_geometry(checkpoint_page):
+    checkpoint_page.locator("#a").evaluate("e => e.style.left = '-120px'")
+    result = pa.layout_checkpoint(checkpoint_page, ["#a"], duration_ms=16)
+    assert set(result["failed"]) == {"outside:#a", "occluded:#a"}
+    occlusion, = result["occlusions"]
+    assert len(occlusion["blocked"]) == 6
+    assert all(point["blocker"] is None and point["blocker_box"] is None for point in occlusion["blocked"])
+
+
+@pytest.mark.browser
 def test_reference_geometry_retains_one_pixel_tolerance(checkpoint_page):
     page = checkpoint_page
-    baseline = pa.layout_checkpoint(page, ["#a"], duration_ms=16)["boxes"]
+    # A full checkpoint can be reused when inspecting only a subset of its selectors.
+    baseline = pa.layout_checkpoint(page, ["#a", "#b"], duration_ms=16)["boxes"]
     page.locator("#a").evaluate("e => e.style.left = '81px'")
     assert pa.layout_checkpoint(page, ["#a"], reference=baseline, duration_ms=16)["ok"]
     page.locator("#a").evaluate("e => e.style.left = '82px'")

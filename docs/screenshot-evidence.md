@@ -325,16 +325,23 @@ Use the object form to choose the observation window and hit-test targets:
 element. `targets` defaults to all selectors and must be a distinct subset; `[]`
 requests geometry checks only. `duration_ms` is an integer from 1 to 60000.
 Optional `reference` is a list of boxes with `selector`, `x`, `y`, `width`, and
-`height`, from a previous checkpoint at the same viewport. Otherwise the first
+`height`, from a previous checkpoint at the same viewport. It must contain valid,
+unique boxes for every selected element; an empty or incomplete reference is an
+input error. Valid extra boxes allow a larger checkpoint to be reused for a subset.
+Without `reference`, the first
 sample supplies the reference for movement within this window. Optional boolean
 `flutter_semantics` skips painted hit checks for Flutter accessibility geometry.
 
 Geometry checks cover overflow, visibility, clipping, viewport bounds, overlapping
 boxes, missing or ambiguous selectors, and movement relative to the reference.
+Ordinary DOM visibility includes fully transparent controls and ancestors through
+the browser's `checkVisibility()` API. Flutter's intentionally unpainted semantics
+remain exempt from that painted-visibility check.
 The JSON receipt's `shots[].layout_checks[]` preserves each distinct failure even
 if the page recovers. Each event retains its first geometry, `frame`, `elapsed_ms`,
 `last_frame`, `last_elapsed_ms`, and `affected_frames`; occlusions identify blocked
-points and blockers. Checkpoint `complete`, `sampled_ms`, `elapsed_ms`, and
+points, blockers and their `blocker_box` rectangles (`null` when no element was hit).
+Checkpoint `complete`, `sampled_ms`, `elapsed_ms`, and
 `max_frame_gap_ms` describe observation coverage. A watchdog ends stalled frame
 collection with an incomplete failure instead of reporting a pass. A failed
 checkpoint fails the shot and command; later recovery does not erase it.
@@ -347,6 +354,11 @@ image, not video of the failing frame. The full reasons and timing remain in JSO
 even when a GIF caption is shortened. Composition continues through PSWB's
 `gif_recorder_document()` → `UiGif.Recorder.add()` → `encodeBase64()`; diagnostic
 checkpoint frames use `group: 0` so burst thinning cannot discard them.
+With `--stills`, each layout checkpoint also has a planned PNG path and a saved
+image, alongside the initial page and explicit `frame` steps. This preserves
+diagnostic pixels in the stills-only mode when PSWB is unavailable. Direct
+`layout_evidence()` calls clear earlier one-shot marks before measuring the next
+checkpoint; cleanup or drawing failures retain the measurement and an annotation error.
 
 Output canvas width and content height must be positive multiples of 8; width
 and total height, including the 32 px caption, must not exceed 65535. For example,

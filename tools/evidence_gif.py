@@ -291,9 +291,16 @@ def draw_marks(page, marks, *, keep=False):
 
 def layout_evidence(page, selectors, *, duration_ms=250, reference=None, targets=None, flutter_semantics=False):
     """Measure a layout checkpoint and mark its historical geometry for the next screenshot."""
+    cleanup_error = None
+    try:
+        clear_frame(page)
+    except Exception as exc:  # A cleanup failure must not discard an obtainable measurement.
+        cleanup_error = exc
     check = _sibling("platform_adapter").layout_checkpoint(
         page, selectors, duration_ms=duration_ms, reference=reference, targets=targets, flutter_semantics=flutter_semantics)
     try:
+        if cleanup_error is not None:
+            raise cleanup_error
         marks = []
         for event in check["events"]:
             boxes = list(event["overlaps"])
@@ -785,7 +792,8 @@ def output_names(out: Path, shots: list[dict], *, stills: Path | None = None, st
     are refused."""
     stems = {}
     for index, shot in enumerate(shots, 1):
-        frames = [frame_what(step["frame"]) for step in shot["steps"] if "frame" in step]
+        frames = [frame_what(step["frame"]) if "frame" in step else "layout"
+                  for step in shot["steps"] if "frame" in step or "layout" in step]
         for number, what in enumerate(["page", *frames]):
             stems[(index, number)] = still_stem(index, shot["label"], shot["viewport"], number, what)
     try:
@@ -855,8 +863,8 @@ def record(out: Path, shots: list[dict], *, serve_dir: Path | None = None, width
            executable: str = "auto", still_paths: dict | None = None) -> dict:
     """Run every shot in ``browser_name``, write ``out`` (GIF) and ``out.with_suffix('.json')`` (receipt); returns the receipt.
 
-    📸 ``stills``: also write the page as loaded and every 🔲 frame of each shot as a PNG there (``still_paths`` from output_names; computed
-    here when not given), sealed as a
+    📸 ``stills``: also write the page as loaded, every 🔲 frame and each layout checkpoint as a PNG there (``still_paths`` from
+    output_names; computed here when not given), sealed as a
     capture bundle (seal_stills) that ``btk.py check-capture-evidence`` validates.
     🪶 Without PySaiyanWeBoo (a nano environment) only the stills and the receipt are written, and ``stills`` is required.
     🧭 ``executable``: ``auto`` launches Playwright's build, or one already on disk when that revision is missing (btk.find_browser);
@@ -945,7 +953,8 @@ def record(out: Path, shots: list[dict], *, serve_dir: Path | None = None, width
                     keep_still(captures.full(page, w, "", shot["hold"]), "page")
                     show.started = time.monotonic()                    # 🎬 the overlay's clock starts with the loaded page
                     for group, step in enumerate(shot["steps"], 1):
-                        clear_frame(page)                              # a 🔲 mark shows on its own frame only (unless keep)
+                        if "layout" not in step:                       # layout_evidence preserves its measurement if cleanup fails
+                            clear_frame(page)                          # a 🔲 mark shows on its own frame only (unless keep)
                         if "record" in step or "zoom" in step:
                             done.append(capture_step(page, step, captures, w, shot["hold"], budget, group + 1000 * index))
                             show.after(step)
@@ -957,7 +966,9 @@ def record(out: Path, shots: list[dict], *, serve_dir: Path | None = None, width
                             done.append(note)
                             show.after(step)
                             show.place(page)
-                            captures.full(page, w, note, shot["hold"], layout=True)
+                            png = captures.full(page, w, note, shot["hold"], layout=True)
+                            if stills is not None:
+                                keep_still(show.clean(page) if show.shown else png, "layout")
                         elif "overlay" in step:
                             done.append(show.apply(step["overlay"]))
                             show.place(page)
@@ -1097,7 +1108,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--max-bytes", help="GIF size budget such as 800K or 2M: fewer colours, then fewer ⏺ frames")
     parser.add_argument("--max-frames", type=int, default=300, help="frame cap; ⏺ record steps get what the other frames leave (default 300)")
     parser.add_argument("--hold", type=int, default=1200, help="ms each frame stays (default 1200; a shot's \"hold\" wins)")
-    parser.add_argument("--stills", type=Path, metavar="DIR", help="📸 also write the page as loaded and every 🔲 frame as PNG here "
+    parser.add_argument("--stills", type=Path, metavar="DIR", help="📸 also write the page, every 🔲 frame and layout checkpoint as PNG here "
                         "(the only output when PySaiyanWeBoo is not installed)")
     parser.add_argument("--stills-prefix", default="", help="📸 text before every still's name, e.g. a run or a repository")
     parser.add_argument("--stills-suffix", default="", help="📸 text after every still's name, before .png, e.g. -dark")

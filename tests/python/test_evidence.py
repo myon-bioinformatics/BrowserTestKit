@@ -2769,7 +2769,79 @@ def test_layout_checkpoint_reports_and_marks_the_overlap(tmp_path):
 
 
 @pytest.mark.browser
-def test_layout_keeps_measured_failures_when_annotations_fail_and_marks_unrun_steps(tmp_path, monkeypatch):
+@pytest.mark.parametrize("with_pswb", [False, True], ids=["stills-only", "gif-and-stills"])
+def test_layout_stills_keep_diagnostics_and_frame_step_order(tmp_path, monkeypatch, with_pswb):
+    if with_pswb:
+        pytest.importorskip("pysaiyanweboo")
+    else:
+        monkeypatch.setitem(sys.modules, "pysaiyanweboo", None)
+    (tmp_path / "index.html").write_text(
+        '<meta name="viewport" content="width=device-width,initial-scale=1">'
+        '<style>button{position:fixed;top:32px;width:96px;height:48px}#a{left:16px}#b{left:64px}</style>'
+        '<button id=a>A</button><button id=b>B</button>', encoding="utf-8")
+    steps = [{"layout": ["#a", "#b"]}, {"frame": "#b"},
+             {"eval": "() => { document.querySelector('#b').style.left = '200px'; }"},
+             {"layout": {"selectors": ["#a", "#b"], "duration_ms": 64}}]
+    plan = _plan(tmp_path, [{"label": "Layout", "url": "/index.html", "viewport": "392x320", "steps": steps}])
+    out, stills = tmp_path / "layout.gif", tmp_path / "stills"
+    assert eg.main([str(out), "--serve", str(tmp_path), "--plan", str(plan),
+                    "--stills", str(stills), "--sha", "e" * 40]) == 1
+    receipt = json.loads(out.with_suffix(".json").read_text(encoding="utf-8"))
+    assert (receipt["gif"] is not None) == with_pswb and out.is_file() == with_pswb
+    measured, recovered = receipt["shots"][0]["layout_checks"]
+    assert "occluded:#a" in measured["failed"] and recovered["ok"]
+    assert receipt["stills"]["stage"] == "failed"
+    saved = receipt["stills"]["files"]
+    assert [row["what"] for row in saved] == ["page", "layout", "#b", "layout"]
+    assert [row["file"] for row in saved] == [
+        "01-layout-392x320-00-page.png", "01-layout-392x320-01-layout.png",
+        "01-layout-392x320-02-b.png", "01-layout-392x320-03-layout.png"]
+    pngs = [(stills / row["file"]).read_bytes() for row in saved]
+    assert all(png.startswith(b"\x89PNG\r\n\x1a\n") for png in pngs)
+    assert pngs[0] != pngs[1]  # The stored checkpoint contains the diagnostic marks.
+    assert pngs[1] != pngs[2]  # A following frame step has its own image and name.
+
+
+@pytest.mark.browser
+def test_layout_evidence_clears_old_marks_and_retains_cleanup_failure(monkeypatch):
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        page = browser.new_page(viewport={"width": 392, "height": 320})
+        page.set_content(
+            '<svg id=target width=96 height=48 style="position:fixed;top:32px;left:16px">'
+            '<rect width=96 height=48 fill="#ddd"/></svg>'
+            '<div id=blocker style="position:fixed;top:32px;left:16px;width:20px;height:48px;background:#aaa"></div>')
+        eg.draw_frame(page, eg.check_step({"frame": {"selector": "#target", "keep": True}})["frame"])
+        selector = "svg:not([data-btk-frame=keep])"  # A stale one-shot mark would make this ambiguous.
+        failed, _ = eg.layout_evidence(page, [selector], duration_ms=64)
+        assert "occluded:" + selector in failed["failed"]
+        assert page.locator("[data-btk-frame=once]").count() == 1
+        assert page.locator("[data-btk-frame=keep]").count() == 1
+        page.evaluate("() => { document.querySelector('#blocker').style.left = '200px'; }")
+        recovered, _ = eg.layout_evidence(page, [selector], duration_ms=64)
+        assert recovered["ok"]
+        assert page.locator("[data-btk-frame=once]").count() == 0
+        assert page.locator("[data-btk-frame=keep]").count() == 1
+
+        def cleanup_failure(*args, **kwargs):
+            raise RuntimeError("diagnostic cleanup failed")
+
+        monkeypatch.setattr(eg, "clear_frame", cleanup_failure)
+        page.evaluate("() => { document.querySelector('#blocker').style.left = '16px'; }")
+        measured, caption = eg.layout_evidence(page, [selector], duration_ms=64)
+        assert measured["complete"] and measured["frames"] > 0
+        assert "occluded:" + selector in measured["failed"] and "annotation_failed" in measured["failed"]
+        assert measured["events"][0]["occlusions"] and not measured["ok"]
+        assert measured["annotation"] == "failed" and "cleanup failed" in measured["annotation_error"]
+        assert caption.startswith("layout: annotation_failed")
+        browser.close()
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize("failure_hook", ["draw_marks", "clear_frame"])
+def test_layout_keeps_measured_failures_when_annotations_fail_and_marks_unrun_steps(tmp_path, monkeypatch, failure_hook):
     (tmp_path / "index.html").write_text(
         '<button id=a>A</button><button id=b style="position:absolute;left:12px;top:8px">B</button>',
         encoding="utf-8")
@@ -2777,12 +2849,13 @@ def test_layout_keeps_measured_failures_when_annotations_fail_and_marks_unrun_st
     def detached(*args, **kwargs):
         raise RuntimeError("annotation context detached")
 
-    monkeypatch.setattr(eg, "draw_marks", detached)
+    monkeypatch.setattr(eg, failure_hook, detached)
     out = tmp_path / "annotation-failure.gif"
     plan = [{"url": "/index.html", "steps": [{"layout": ["#a", "#b"]}]},
             {"url": "/index.html", "steps": [{"eval": "() => { throw Error('stop before layout'); }"},
                                                {"layout": {"selectors": ["#a"], "duration_ms": 32}}]}]
-    assert eg.main([str(out), "--serve", str(tmp_path), "--plan", str(_plan(tmp_path, plan))]) == 1
+    assert eg.main([str(out), "--serve", str(tmp_path), "--plan", str(_plan(tmp_path, plan)),
+                    "--stills", str(tmp_path / "stills")]) == 1
     receipt = json.loads(out.with_suffix(".json").read_text(encoding="utf-8"))
     measured, unrun = [shot["layout_checks"][0] for shot in receipt["shots"]]
     assert measured["complete"] and measured["frames"] > 0
@@ -2792,6 +2865,7 @@ def test_layout_keeps_measured_failures_when_annotations_fail_and_marks_unrun_st
     assert unrun["failed"] == ["not_run"] and unrun["selectors"] == ["#a"]
     assert unrun["frames"] == 0 and not unrun["complete"]
     assert receipt["summary"] == {"pass": 0, "fail": 2} and out.is_file()
+    assert [row["what"] for row in receipt["stills"]["files"]] == ["page", "layout", "page"]
 
 
 @pytest.mark.browser

@@ -10,6 +10,7 @@ from pathlib import Path; from urllib.parse import urljoin, urlsplit
 
 LAYOUT_JS = r"""cfg => {
   const failed = [], boxes = [], overlaps = [], unmatched = [], occlusions = [];
+  const rectBox = r => ({x:r.x, y:r.y, width:r.width, height:r.height});
   const elements = new Map();
   const de = document.documentElement;
   if (de.scrollWidth > de.clientWidth + .5) failed.push('horizontal_overflow');
@@ -28,7 +29,10 @@ LAYOUT_JS = r"""cfg => {
     }
     const e = found[0], r = e.getBoundingClientRect(), style = getComputedStyle(e);
     elements.set(selector, e);
-    if (r.width <= 0 || r.height <= 0 || style.visibility === 'hidden' || style.display === 'none')
+    // CSSOM View checkVisibility includes opacity:0 on flat-tree ancestors.
+    // Flutter accessibility labels intentionally need not be painted.
+    if (r.width <= 0 || r.height <= 0 || style.visibility === 'hidden' || style.display === 'none' ||
+        (!cfg.flutter_semantics && !e.checkVisibility({opacityProperty:true, visibilityProperty:true})))
       failed.push('invisible:' + selector);
     if (r.left < -.5 || r.right > innerWidth + .5 || r.top < -.5 || r.bottom > innerHeight + .5)
       failed.push('outside:' + selector);
@@ -59,11 +63,12 @@ LAYOUT_JS = r"""cfg => {
       // Probe the same integer CSS pixels in every engine (FRACTIONAL_HIT_COORDINATES).
       const x = Math.floor(r.x + r.width * fx), y = Math.floor(r.y + r.height * fy);
       const hit = document.elementFromPoint(x, y);
-      if (!e.contains(hit)) blocked.push({x, y, blocker: hit && (hit.id ? '#' + hit.id : hit.localName)});
+      if (!e.contains(hit)) blocked.push({x, y, blocker: hit && (hit.id ? '#' + hit.id : hit.localName),
+        blocker_box: hit ? rectBox(hit.getBoundingClientRect()) : null});
     }
     if (blocked.length) {
       failed.push('occluded:' + selector);
-      occlusions.push({selector, box: {x:r.x, y:r.y, width:r.width, height:r.height}, blocked});
+      occlusions.push({selector, box: rectBox(r), blocked});
     }
   }
   return {ok:failed.length===0, failed, boxes, overlaps, unmatched, occlusions};
@@ -160,11 +165,13 @@ def layout_options(value) -> dict:
         seen = set()
         for box in reference:
             if (not isinstance(box, dict) or not isinstance(box.get("selector"), str)
-                    or box["selector"] not in selectors or box["selector"] in seen
+                    or not box["selector"].strip() or box["selector"] in seen
                     or any(type(box.get(k)) not in (int, float) or not math.isfinite(box[k]) for k in ("x", "y", "width", "height"))
                     or box["width"] <= 0 or box["height"] <= 0):
                 raise ValueError("layout reference needs unique selector boxes with finite coordinates and positive dimensions")
             seen.add(box["selector"])
+        if not set(selectors) <= seen:
+            raise ValueError("layout reference must include every selected element")
     flutter_semantics = value.get("flutter_semantics", False)
     if type(flutter_semantics) is not bool:
         raise ValueError("flutter_semantics must be true or false")
@@ -176,7 +183,8 @@ def layout_checkpoint(page, selectors, *, duration_ms=250, reference=None, targe
     """Sample animation frames for a bounded window; keep the first witness of every failure.
 
     Targets default to all selectors; an explicit empty list requests geometry checks only.
-    Reference boxes are optional, at the same viewport. This grid does not cover every pixel.
+    Reference boxes are optional, at the same viewport, and must cover every selector;
+    extra boxes allow reuse of a larger earlier checkpoint. This grid does not cover every pixel.
     """
     options = layout_options({"selectors": selectors, "duration_ms": duration_ms, "reference": reference,
                               "targets": selectors if targets is None else targets, "flutter_semantics": flutter_semantics})
