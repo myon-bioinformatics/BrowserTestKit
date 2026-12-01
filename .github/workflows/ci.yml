@@ -409,6 +409,12 @@ jobs:
         run: |
           uv run --locked --no-dev --group browser-test --group pages python -m playwright screenshot --browser=chromium --device="Desktop Chrome" --full-page "file://$GITHUB_WORKSPACE/fixtures/index.html" test-results/python-cli-chromium.png
           python tools/btk.py check-png test-results/python-cli-chromium.png
+      - name: Record actual CLI output as PSWB guide GIF
+        run: |
+          uv run --locked --no-dev --group browser-test --group pages python tools/guide_cli_capture.py \
+            --root . --plan docs/guide-cli-demo.json --out test-results/guide-cli.gif
+          test -s test-results/guide-cli.gif
+          test -s test-results/guide-cli-cli.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
