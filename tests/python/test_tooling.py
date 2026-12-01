@@ -5,10 +5,12 @@ import hashlib
 import importlib.util
 import io
 import json
+import re
 import shlex
 import subprocess
 import sys
 import tarfile
+import urllib.request
 from copy import deepcopy
 from pathlib import Path
 
@@ -295,20 +297,22 @@ def test_locked_baseline_runs_automatically_without_candidate_snapshot():
 
 
 # ═══ · node26 profile workflow ═══════════════════════════════════════════════════════════════════════════
-# The live Node browser lane deliberately selects the exact Node 26 profile.
+# The live Node browser lane selects only an exact pair from the pinned parent.
+
+def _node_preparation_step():
+    workflow = yaml.safe_load((ROOT / '.github/workflows/ci.yml').read_text())
+    return next(s for s in workflow['jobs']['node']['steps']
+                if s.get('name') == 'Prepare and install the fixed 30-package Node browser environment')
 
 def test_live_browser_workflow_keeps_pins_and_exact_node26_guards():
-    workflow = yaml.safe_load((ROOT / '.github/workflows/ci.yml').read_text())
-    step = next(s for s in workflow['jobs']['node']['steps']
-                if s.get('name') == 'Prepare and install the fixed 30-package Node browser environment')
-    assert step['env'] == {
-        'NANO_PARENT_REV': '8ce289a78754cf8ca0ae2ca3889b52281929fdc4',
-        'NANO_HELPER_SHA256': '349921219cfdcd8a5054df962c7132324ac7134784f73147d1e8867ab6aa01b0',
-    }
+    step = _node_preparation_step()
+    assert set(step['env']) == {'NANO_PARENT_REV', 'NANO_HELPER_SHA256'}
+    assert re.fullmatch('[0-9a-f]{40}', step['env']['NANO_PARENT_REV'])
+    assert re.fullmatch('[0-9a-f]{64}', step['env']['NANO_HELPER_SHA256'])
     script = step['run']
-    for suffix in ('FEATURE', 'SOURCE_BLOBS', 'SELECTED', 'EXPECTED_PATHS'):
-        assert 'nano.BTK_NODE26_PARSERS_' + suffix in script
-        assert 'nano.BTK_' + suffix not in script
+    assert 'feature = nano.select_btk_node26_profile(checkout)' in script
+    assert 'source_blobs, selected, expected_paths = nano.BTK_NODE26_PROFILES[feature]' in script
+    assert 'nano.BTK_NODE26_PARSERS_' not in script
     assert 'hashlib.sha256(data).hexdigest() != digest' in script
     assert 'dependencies_only=True' in script
     assert "receipt['candidate_locked_package_records'] != 30" in script
@@ -317,6 +321,50 @@ def test_live_browser_workflow_keeps_pins_and_exact_node26_guards():
     assert 'nano.read_snapshot(checkout' in script
     assert "'live_checkout_tests': True" in script
     assert '|| true' not in script
+
+
+@pytest.mark.parametrize('failure', ['helper-digest', 'unreviewed-inputs'])
+def test_live_node_setup_rejects_untrusted_inputs_before_npm(tmp_path, monkeypatch, failure):
+    """Execute the actual workflow body with local helper bytes and no network/npm."""
+    helper = b'''def select_btk_node26_profile(source):
+    raise ValueError("no reviewed Node 26 profile matches the source Git blobs")
+def prepare(*args, **kwargs):
+    raise AssertionError("unreviewed inputs must not reach preparation")
+'''
+    step = _node_preparation_step()
+    checkout = tmp_path / 'checkout'
+    checkout.mkdir()
+    for name in ('package.json', 'package-lock.json'):
+        (checkout / name).write_text('{}')
+    runner = tmp_path / 'runner'
+    runner.mkdir()
+    monkeypatch.setenv('GITHUB_WORKSPACE', str(checkout))
+    monkeypatch.setenv('RUNNER_TEMP', str(runner))
+    monkeypatch.setenv('NANO_PARENT_REV', step['env']['NANO_PARENT_REV'])
+    monkeypatch.setenv('NANO_HELPER_SHA256', hashlib.sha256(helper).hexdigest())
+    downloads = []
+
+    def local_download(url, *, timeout):
+        downloads.append(url)
+        assert timeout == 60
+        data = helper + b'\n' if failure == 'helper-digest' else helper
+        return io.BytesIO(data)
+
+    def unexpected_npm(*args, **kwargs):
+        pytest.fail('untrusted inputs must fail before any npm command')
+
+    monkeypatch.setattr(urllib.request, 'urlopen', local_download)
+    monkeypatch.setattr(subprocess, 'run', unexpected_npm)
+    script = step['run'].split("<<'PY'\n", 1)[1].rsplit('\nPY', 1)[0]
+    error = ('parent helper download differs from its fixed hash' if failure == 'helper-digest'
+             else 'no reviewed Node 26 profile matches the source Git blobs')
+    with pytest.raises(ValueError, match=error):
+        exec(compile(script, '.github/workflows/ci.yml:node-setup', 'exec'), {})
+    assert downloads == [
+        'https://raw.githubusercontent.com/myon-bioinformatics/myon-bioinformatics/'
+        + step['env']['NANO_PARENT_REV'] + '/tools/nano_node.py'
+    ]
+    assert not (checkout / 'node_modules').exists()
 
 
 # ═══ · btk fetch ═════════════════════════════════════════════════════════════════════════════════════════
