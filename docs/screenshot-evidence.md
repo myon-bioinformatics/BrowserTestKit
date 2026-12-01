@@ -176,7 +176,7 @@ A mixed-engine bundle must be named honestly; it is not an individual engine pro
 
 A README wants one picture a reviewer can watch, not a bundle to download. `tools/evidence_gif.py`
 records a plan of shots (page × viewport × steps: `click`, `fill`, `select`, `press`, `scroll`, `wait`,
-`eval`, ⏺ `record`, 🔍 `zoom`, 🔲 `frame`, 🎬 `overlay`) in Chromium, Firefox or WebKit (`--browser`) and writes
+`eval`, `layout`, ⏺ `record`, 🔍 `zoom`, 🔲 `frame`, 🎬 `overlay`, 👆 `pointer`) in Chromium, Firefox or WebKit (`--browser`) and writes
 `docs/evidence/browser.gif` plus `docs/evidence/browser.json`.
 
 ```
@@ -291,6 +291,82 @@ GIF encoded in 0.1–0.3 s inside the browser. `tests/python/test_evidence.py` r
 the GIF back with a stdlib block parser, the engine itself and Pillow where installed; PySaiyanWeBoo checks
 `gif.js` against an independently written decoder (`tests/gif.node.js`) and in every engine (`GifBrowserTests`).
 It is review evidence, not a pixel baseline: GIF bytes depend on the browser build and fonts.
+
+### Continuous layout checkpoints
+
+The existing `layout` step uses `platform_adapter.layout_checkpoint()` to inspect
+each animation frame. Its six hit-test points are the Cartesian product of
+horizontal fractions `0.15, 0.5, 0.85` and vertical fractions `0.25, 0.75` within
+each target's box. A hit on the target or a descendant passes. This extends the
+[original layout checkpoint](https://github.com/myon-bioinformatics/BrowserTestKit/pull/237)
+with the continuous inspection used in
+[Portfolio #321](https://github.com/myon-bioinformatics/myon-bioinformatics.github.io/pull/321).
+
+Existing plans keep their list form: all selectors receive geometry and hit
+checks for 250 ms.
+
+```json
+{"layout": ["#menu", "#door"]}
+```
+
+Use the object form to choose the observation window and hit-test targets:
+
+```json
+{"layout": {
+  "selectors": ["#menu", "#door"],
+  "targets": ["#menu"],
+  "duration_ms": 350
+}}
+```
+
+`selectors` must be distinct, nonempty CSS selectors; each must match exactly one
+element. `targets` defaults to all selectors and must be a distinct subset; `[]`
+requests geometry checks only. `duration_ms` is an integer from 1 to 60000.
+Optional `reference` is a list of boxes with `selector`, `x`, `y`, `width`, and
+`height`, from a previous checkpoint at the same viewport. Otherwise the first
+sample supplies the reference for movement within this window. Optional boolean
+`flutter_semantics` skips painted hit checks for Flutter accessibility geometry.
+
+Geometry checks cover overflow, visibility, clipping, viewport bounds, overlapping
+boxes, missing or ambiguous selectors, and movement relative to the reference.
+The JSON receipt's `shots[].layout_checks[]` preserves each distinct failure even
+if the page recovers. Each event retains its first geometry, `frame`, `elapsed_ms`,
+`last_frame`, `last_elapsed_ms`, and `affected_frames`; occlusions identify blocked
+points and blockers. Checkpoint `complete`, `sampled_ms`, `elapsed_ms`, and
+`max_frame_gap_ms` describe observation coverage. A watchdog ends stalled frame
+collection with an incomplete failure instead of reporting a pass. A failed
+checkpoint fails the shot and command; later recovery does not erase it.
+If drawing the annotation fails after measurement, the measured events remain
+in JSON alongside `annotation_error`; a checkpoint never reached is `not_run`.
+
+The GIF shows the screenshot taken **after** the observation window, with explicitly
+labeled historical markers for the recorded failure geometry. It is a diagnostic
+image, not video of the failing frame. The full reasons and timing remain in JSON
+even when a GIF caption is shortened. Composition continues through PSWB's
+`gif_recorder_document()` → `UiGif.Recorder.add()` → `encodeBase64()`; diagnostic
+checkpoint frames use `group: 0` so burst thinning cannot discard them.
+
+Output canvas width and content height must be positive multiples of 8; width
+and total height, including the 32 px caption, must not exceed 65535. For example,
+`--width 720 --height 480` produces 720×512, and `--width 392 --height 848` produces
+392×880. The tested viewport is unchanged: a 390×844 viewport remains valid and
+source screenshots retain those dimensions. rAF sample counts and encoded GIF
+frame counts are separate because the encoder can merge identical images.
+
+The regression fixture covers a 100 ms partial occlusion that leaves the target
+centre clickable, then recovers before the checkpoint screenshot. Detection
+depends on a sampled frame overlapping the fault: there is no guarantee outside
+the observation window or across frame gaps of 100 ms or more. Six points sample
+the control; an obstruction between them can remain undetected. Use the recorded
+timing and coverage fields when interpreting a passing checkpoint.
+
+Replay that fixture from a checkout (exit code 1 is expected for the injected fault):
+
+```bash
+uv run --locked --no-dev --group browser-test --group pages python tools/evidence_gif.py \
+  test-results/layout-pulse.gif --serve fixtures --plan fixtures/layout-pulse-plan.json \
+  --width 392 --height 848
+```
 
 ### Portable execution from a consumer checkout
 

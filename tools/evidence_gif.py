@@ -29,6 +29,10 @@ A shot is ``label|url|WIDTHxHEIGHT`` or, in ``--plan`` JSON, ``{"label", "url", 
 * ``{"layout": ["#menu", "#door"]}`` checks each target at six points on every animation frame for 250 ms.
   The JSON records the first geometry, frame number and elapsed time for each distinct failure. The GIF
   marks those recorded points or rectangles on the checkpoint screenshot, including failures that have cleared.
+  ``{"layout": {"selectors": ["#menu", "#door"], "targets": ["#menu"], "duration_ms": 350}}`` chooses
+  the observation window and hit-test targets (defaults to all selectors; [] checks geometry only).
+  A paused animation-frame stream times out as an incomplete check. GIF marks show historical positions,
+  not a screenshot of the failed frame; the receipt records the observed frame gaps.
 
 * 👆 ``{"pointer": sel}`` or ``{"pointer": {"selector": sel, "preset": "callout", "label": "保存する"}}`` points at
   the visible centre of the element for one GIF frame. PySaiyanWeBoo draws the ``arrow`` (default), ``finger`` or
@@ -174,9 +178,7 @@ def check_step(step) -> dict:
         raise ValueError(f"step must be one of {', '.join(STEP_KEYS)}: {step!r}")
     kind, value = next(iter(step.items()))
     if kind == "layout":
-        if (not isinstance(value, list) or not value or not all(isinstance(s, str) and s.strip() for s in value)
-                or len(set(value)) != len(value)):
-            raise ValueError("layout needs distinct, nonempty CSS selectors")
+        _sibling("platform_adapter").layout_options(value)
         return step
     if kind == "record":
         value = {} if value is None else value
@@ -287,21 +289,39 @@ def draw_marks(page, marks, *, keep=False):
 
 
 
-def layout_evidence(page, selectors, *, duration_ms=250, reference=None):
+def layout_evidence(page, selectors, *, duration_ms=250, reference=None, targets=None, flutter_semantics=False):
     """Measure a layout checkpoint and mark its historical geometry for the next screenshot."""
-    check = _sibling("platform_adapter").layout_checkpoint(page, selectors, duration_ms=duration_ms, reference=reference)
-    marks = []
-    for event in check["events"]:
-        boxes = list(event["overlaps"])
-        for shift in event["shifts"]:
-            boxes.extend([shift["expected"], shift["actual"]])
-        for occlusion in event["occlusions"]:
-            boxes.extend({"x": p["x"] - 4, "y": p["y"] - 4, "width": 8, "height": 8} for p in occlusion["blocked"])
-        marks.extend({**overlay.check_mark({"pad": 0}), "box": box} for box in boxes)
-    if marks:
-        draw_marks(page, marks)
-    note = ", ".join(f"{e['reason']} @ {e['elapsed_ms']:.0f}ms" for e in check["events"])
-    return check, "layout: " + (note or "pass")
+    check = _sibling("platform_adapter").layout_checkpoint(
+        page, selectors, duration_ms=duration_ms, reference=reference, targets=targets, flutter_semantics=flutter_semantics)
+    try:
+        marks = []
+        for event in check["events"]:
+            boxes = list(event["overlaps"])
+            for shift in event["shifts"]:
+                boxes.extend([shift["expected"], shift["actual"]])
+            for occlusion in event["occlusions"]:
+                boxes.extend({"x": p["x"] - 4, "y": p["y"] - 4, "width": 8, "height": 8} for p in occlusion["blocked"])
+            if event["reason"].startswith(("outside:", "invisible:", "clipped:")):
+                boxes.extend(box for box in event["boxes"] if event["reason"].partition(":")[2] == box["selector"])
+            marks.extend({**overlay.check_mark({"pad": 0}), "box": box} for box in boxes)
+        if marks:
+            draw_marks(page, marks)
+        check["annotation"] = "historical_geometry_on_checkpoint_image"
+    except Exception as exc:  # the measurement must survive a detached page or failed annotation
+        check["annotation"] = "failed"
+        check["annotation_error"] = f"{type(exc).__name__}: {exc}".splitlines()[0][:300]
+        check["ok"] = False
+        check["failed"].append("annotation_failed")
+    if check["events"]:
+        first = check["events"][0]
+        note = f"layout history: {first['reason']} @{first['elapsed_ms']:.0f}ms"
+        if len(check["events"]) > 1:
+            note += f" +{len(check['events']) - 1}"
+    else:
+        note = f"layout: pass ({check['frames']} frames)"
+    if check["annotation"] == "failed":
+        note = "layout: annotation_failed · " + note
+    return check, note
 
 
 class CaptureOverlay:
@@ -821,6 +841,13 @@ def static_frames(shots: list[dict]) -> int:
     return sum(1 + sum(next(iter(s.values()))["steps"] if "zoom" in s else 1 for s in shot["steps"]) for shot in shots)
 
 
+def check_canvas(width: int, height: int) -> None:
+    """Validate the GIF canvas (including its caption) without changing the test viewport."""
+    if (type(width) is not int or type(height) is not int or width <= 0 or height <= 0
+            or width % 8 or height % 8 or width > 65535 or height + CAPTION > 65535):
+        raise ValueError("--width/--height must be positive multiples of 8; GIF dimensions including the caption must be <= 65535")
+
+
 def record(out: Path, shots: list[dict], *, serve_dir: Path | None = None, width: int = 720, height: int = 480,
            sha: str | None = None, plan: list | None = None, maps: list[tuple[str, Path]] | None = None,
            browser_name: str = "chromium", colors: int = 255, max_bytes: int | None = None, max_frames: int = 300,
@@ -834,6 +861,7 @@ def record(out: Path, shots: list[dict], *, serve_dir: Path | None = None, width
     🪶 Without PySaiyanWeBoo (a nano environment) only the stills and the receipt are written, and ``stills`` is required.
     🧭 ``executable``: ``auto`` launches Playwright's build, or one already on disk when that revision is missing (btk.find_browser);
     ``bundled`` only Playwright's; a path that browser."""
+    check_canvas(width, height)
     needs_pointer = any("pointer" in step for shot in shots for step in shot["steps"])
     try:
         import pysaiyanweboo as pswb
@@ -923,12 +951,13 @@ def record(out: Path, shots: list[dict], *, serve_dir: Path | None = None, width
                             show.after(step)
                             show.place(page)
                         elif "layout" in step:
-                            check, note = layout_evidence(page, step["layout"])
+                            options = _sibling("platform_adapter").layout_options(step["layout"])
+                            check, note = layout_evidence(page, **options)
                             layouts.append({"step": group, **check})
                             done.append(note)
                             show.after(step)
                             show.place(page)
-                            captures.full(page, w, note, shot["hold"])
+                            captures.full(page, w, note, shot["hold"], layout=True)
                         elif "overlay" in step:
                             done.append(show.apply(step["overlay"]))
                             show.place(page)
@@ -958,12 +987,18 @@ def record(out: Path, shots: list[dict], *, serve_dir: Path | None = None, width
                     completed = {row["step"] for row in layouts}
                     for number, planned in enumerate(shot["steps"], 1):
                         if "layout" in planned and number not in completed:
-                            layouts.append({"step": number, "ok": False, "failed": ["not_run"], "selectors": planned["layout"]})
+                            options = _sibling("platform_adapter").layout_options(planned["layout"])
+                            layouts.append({"step": number, "ok": False, "complete": False, "frames": 0,
+                                            "failed": ["not_run"], **options})
                             errors.append(f"layout step {number}: not_run")
                     ok = not errors
                     for item in captures.items:
                         note = item.pop("note")
-                        item["caption"] = f"{'✅' if ok else '⛔'} {index}/{total} {shot['label']} · {w}×{h}" + (f" · {note}" if note else "")
+                        if item.pop("layout", False):
+                            # Lead with the diagnosis so a long shot label cannot truncate it.
+                            item["caption"] = f"{'✅' if ok else '⛔'} {note} · {index}/{total} {shot['label']} · {w}×{h}"
+                        else:
+                            item["caption"] = f"{'✅' if ok else '⛔'} {index}/{total} {shot['label']} · {w}×{h}" + (f" · {note}" if note else "")
                         item["ok"] = ok
                     if index == total and captures.items:
                         captures.items[-1]["delay"] = max(captures.items[-1]["delay"], last_hold)
@@ -1104,10 +1139,11 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace, stack: conte
         raw = raw or tour
         maps = [parse_map(m) for m in args.map]
         max_bytes = parse_bytes(args.max_bytes)
+        check_canvas(args.width, args.height)
         if args.serve is not None and not args.serve.is_dir():
             raise ValueError(f"--serve is not a directory: {args.serve}")
-        if not 2 <= args.colors <= 255 or args.max_frames < len(shots) or args.width % 8 or args.height % 8:
-            raise ValueError("--colors 2-255, --max-frames at least one per shot, --width/--height multiples of 8")
+        if not 2 <= args.colors <= 255 or args.max_frames < len(shots):
+            raise ValueError("--colors 2-255, --max-frames at least one per shot")
         out, still_paths = output_names(args.out, shots, stills=args.stills, stills_prefix=args.stills_prefix, stills_suffix=args.stills_suffix,
                                         run_details=tuple(dict.fromkeys(args.run_details)), force=args.force)
     except (ValueError, OSError, RuntimeError, argparse.ArgumentTypeError) as exc:

@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>100 ms partial occlusion</title>
+<style>
+  body { margin: 24px; color: #17212b; background: white; font: 16px/1.5 sans-serif; }
+  button { position: fixed; top: 32px; width: 96px; height: 48px; }
+  #a { left: 80px; }
+  #b { left: 200px; }
+  main { margin-top: 104px; max-width: 320px; }
+</style>
+<button id="a">Target A</button>
+<button id="b">Blocker B</button>
+<main>
+  <h1>100 ms cover</h1>
+  <p>B briefly covers A's left edge. A's centre stays reachable.</p>
+  <p>The checkpoint GIF marks the saved coordinates after the cover has cleared.</p>
+  <output id="status">Ready</output>
+</main>
+<script>
+  // The replay plan arms the next animation-frame request. Scheduling relative
+  // to that request keeps the pulse inside the checkpoint, even when taking the
+  // preceding screenshot is slow. No runner-specific injection is required.
+  const nativeFrame = window.requestAnimationFrame.bind(window);
+  let armed = false;
+  let pulse;
+  window.armPulse = () => {
+    pulse = null;
+    armed = true;
+    document.querySelector('#status').textContent = 'Armed';
+  };
+  window.requestAnimationFrame = callback => {
+    const id = nativeFrame(callback);
+    if (armed) {
+      armed = false;
+      setTimeout(() => {
+        const a = document.querySelector('#a'), b = document.querySelector('#b');
+        b.style.left = '4px';
+        const r = a.getBoundingClientRect();
+        pulse = {
+          started: performance.now(),
+          centre_reachable: a.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)),
+        };
+        setTimeout(() => {
+          b.style.removeProperty('left');
+          pulse.finished = performance.now();
+          document.querySelector('#status').textContent = 'Recovered; centre remained reachable';
+        }, 100);
+      }, 64);
+    }
+    return id;
+  };
+  window.verifyPulse = () => {
+    if (!pulse?.centre_reachable || !pulse.finished || pulse.finished - pulse.started < 90)
+      throw Error('The 100 ms partial cover was not exercised');
+    if (document.querySelector('#b').getBoundingClientRect().x !== 200)
+      throw Error('The blocker did not recover');
+    if (document.querySelector('[data-btk-frame="once"]'))
+      throw Error('Historical checkpoint marks leaked into the next step');
+  };
+</script>
+</html>
