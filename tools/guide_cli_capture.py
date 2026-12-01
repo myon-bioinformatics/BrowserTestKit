@@ -81,8 +81,11 @@ def execute(root: Path, step: dict, *, njs_launch: Path | None, timeout: int) ->
             raise ValueError("cannot load parent njs_launch.py")
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
-        result = module.run(str(target), *argv[flags + 1:], timeout=timeout, check=False,
-                            response_max_bytes=LIMIT)
+        # Delegate Node 26+ discovery/validation to the canonical parent launcher.
+        # Execute in the caller checkout so relative file access matches Python CLI runs.
+        command = module.node_command(str(target), *argv[flags + 1:])
+        result = subprocess.run(command, cwd=root, input=b"", stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, timeout=timeout, check=False, shell=False)
     stdout, stderr = result.stdout, result.stderr
     if len(stdout) + len(stderr) > LIMIT:
         raise ValueError("CLI output exceeds 128 KiB; use a smaller demonstration")
