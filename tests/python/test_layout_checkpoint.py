@@ -101,6 +101,13 @@ def test_descendants_are_valid_hits_and_completed_window_is_recorded(checkpoint_
 def test_six_points_find_side_blocker_while_legacy_center_stays_clear(checkpoint_page):
     page = checkpoint_page
     page.evaluate("""() => {
+      Object.assign(document.querySelector('#a').style,
+        {left: '80.25px', top: '32.5px', width: '95.5px', height: '47.5px'});
+      const hit = document.elementFromPoint.bind(document);
+      document.elementFromPoint = (x, y) => {
+        if (!Number.isInteger(x) || !Number.isInteger(y)) throw Error('fractional hit coordinates');
+        return hit(x, y);
+      };
       const cover = Object.assign(document.createElement('div'), {id: 'cover'});
       cover.style.cssText = 'position:fixed;left:80px;top:32px;width:20px;height:48px;background:red';
       document.body.append(cover);
@@ -111,7 +118,7 @@ def test_six_points_find_side_blocker_while_legacy_center_stays_clear(checkpoint
     assert result["complete"] and result["failed"] == ["occluded:#a"]
     event, = result["events"]
     blocked = event["occlusions"][0]["blocked"]
-    assert [(p["x"], p["y"]) for p in blocked] == [(94.4, 44), (94.4, 68)]
+    assert [(p["x"], p["y"]) for p in blocked] == [(94, 44), (94, 68)]
     assert all(p["blocker"] == "#cover" for p in blocked)
     assert event["affected_frames"] == result["frames"]
     assert event["frame"] == 1 and event["last_frame"] == result["frames"]

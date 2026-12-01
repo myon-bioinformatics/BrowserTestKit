@@ -56,7 +56,8 @@ LAYOUT_JS = r"""cfg => {
     const points = cfg.six_points
       ? [.15, .5, .85].flatMap(x => [.25, .75].map(y => [x, y])) : [[.5, .5]];
     for (const [fx, fy] of points) {
-      const x = r.x + r.width * fx, y = r.y + r.height * fy;
+      // Probe the same integer CSS pixels in every engine (FRACTIONAL_HIT_COORDINATES).
+      const x = Math.floor(r.x + r.width * fx), y = Math.floor(r.y + r.height * fy);
       const hit = document.elementFromPoint(x, y);
       if (!e.contains(hit)) blocked.push({x, y, blocker: hit && (hit.id ? '#' + hit.id : hit.localName)});
     }

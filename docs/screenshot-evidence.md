@@ -303,7 +303,9 @@ with the continuous inspection used in
 [Portfolio #321](https://github.com/myon-bioinformatics/myon-bioinformatics.github.io/pull/321).
 
 Existing plans keep their list form: all selectors receive geometry and hit
-checks for 250 ms.
+checks for 250 ms. The six sample coordinates are floored to integer CSS pixels
+before hit-testing, following `FRACTIONAL_HIT_COORDINATES` in the antipattern
+catalogue; JSON records these actual probed coordinates.
 
 ```json
 {"layout": ["#menu", "#door"]}
