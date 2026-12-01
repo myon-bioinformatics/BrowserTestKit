@@ -1,0 +1,25 @@
+{
+  "schema": "btk-guide-cli-demo/1",
+  "steps": [
+    {
+      "label": "🧪 BrowserTestKit help",
+      "argv": [
+        "python",
+        "-S",
+        "tools/btk.py",
+        "--help"
+      ],
+      "expect_stdout_contains": "usage:"
+    },
+    {
+      "label": "🧾 JSONL digest help",
+      "argv": [
+        "python",
+        "-S",
+        "tools/jsonl_digest.py",
+        "--help"
+      ],
+      "expect_stdout_contains": "usage:"
+    }
+  ]
+}
