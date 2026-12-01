@@ -1,0 +1,13 @@
+[
+  {
+    "label": "100 ms partial cover",
+    "url": "/layout-pulse.html",
+    "viewport": "390x844",
+    "steps": [
+      {"eval": "() => window.armPulse()"},
+      {"layout": {"selectors": ["#a", "#b"], "duration_ms": 350}},
+      {"eval": "() => window.verifyPulse()"},
+      {"layout": ["#a", "#b"]}
+    ]
+  }
+]

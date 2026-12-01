@@ -4,23 +4,35 @@ JSON adapters are trusted test configuration, not code supplied by the target pa
 """
 from __future__ import annotations
 
-import hashlib, json
+import hashlib, json, math
 from pathlib import Path; from urllib.parse import urljoin, urlsplit
 
 
 LAYOUT_JS = r"""cfg => {
-  const failed = [], boxes = [], overlaps = [], unmatched = [];
+  const failed = [], boxes = [], overlaps = [], unmatched = [], occlusions = [];
+  const rectBox = r => ({x:r.x, y:r.y, width:r.width, height:r.height});
+  const elements = new Map();
   const de = document.documentElement;
   if (de.scrollWidth > de.clientWidth + .5) failed.push('horizontal_overflow');
   for (const selector of cfg.elements) {
-    const found = document.querySelectorAll(selector);
+    let found;
+    try { found = document.querySelectorAll(selector); }
+    catch (error) {
+      failed.push('invalid_selector:' + selector);
+      unmatched.push({selector, count: null, error: String(error)});
+      continue;
+    }
     if (found.length !== 1) {
       failed.push('missing_or_ambiguous:' + selector);
       unmatched.push({selector, count: found.length});
       continue;
     }
     const e = found[0], r = e.getBoundingClientRect(), style = getComputedStyle(e);
-    if (r.width <= 0 || r.height <= 0 || style.visibility === 'hidden' || style.display === 'none')
+    elements.set(selector, e);
+    // CSSOM View checkVisibility includes opacity:0 on flat-tree ancestors.
+    // Flutter accessibility labels intentionally need not be painted.
+    if (r.width <= 0 || r.height <= 0 || style.visibility === 'hidden' || style.display === 'none' ||
+        (!cfg.flutter_semantics && !e.checkVisibility({opacityProperty:true, visibilityProperty:true})))
       failed.push('invisible:' + selector);
     if (r.left < -.5 || r.right > innerWidth + .5 || r.top < -.5 || r.bottom > innerHeight + .5)
       failed.push('outside:' + selector);
@@ -39,16 +51,144 @@ LAYOUT_JS = r"""cfg => {
     }
   }
   for (const selector of cfg.targets) {
-    const e=document.querySelector(selector);
+    const e=elements.get(selector);
     if (!e) continue;
-    const r=e.getBoundingClientRect(), top=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);
-    // Flutter semantics have pointer-events:none and forward events to the canvas below.
-    // Real coordinate input plus an app postcondition remains the deciding check there.
-    if (!cfg.flutter_semantics && (!top || !(e===top || e.contains(top))))
+    if (cfg.flutter_semantics) continue;
+    const r = e.getBoundingClientRect(), blocked = [];
+    // Keep the original platform adapter's centre check. The frame checkpoint uses
+    // Portfolio #321's six-point grid; it deliberately samples, not scans, the control.
+    const points = cfg.six_points
+      ? [.15, .5, .85].flatMap(x => [.25, .75].map(y => [x, y])) : [[.5, .5]];
+    for (const [fx, fy] of points) {
+      // Probe the same integer CSS pixels in every engine (FRACTIONAL_HIT_COORDINATES).
+      const x = Math.floor(r.x + r.width * fx), y = Math.floor(r.y + r.height * fy);
+      const hit = document.elementFromPoint(x, y);
+      if (!e.contains(hit)) blocked.push({x, y, blocker: hit && (hit.id ? '#' + hit.id : hit.localName),
+        blocker_box: hit ? rectBox(hit.getBoundingClientRect()) : null});
+    }
+    if (blocked.length) {
       failed.push('occluded:' + selector);
+      occlusions.push({selector, box: rectBox(r), blocked});
+    }
   }
-  return {ok:failed.length===0, failed, boxes, overlaps, unmatched};
+  return {ok:failed.length===0, failed, boxes, overlaps, unmatched, occlusions};
 }"""
+
+
+# Keep the first geometry for each failure, even when the page recovers before the screenshot.
+# A separate wall-clock timer bounds a paused/throttled rAF stream; an incomplete window fails.
+FRAME_LAYOUT_JS = """cfg => new Promise((resolve, reject) => {
+  const inspect = (""" + LAYOUT_JS + """);
+  const witnesses = new Map(), start = performance.now();
+  let first, last, frame = 0, firstAt, lastAt, maxGap = 0, pending = 0, finished = false;
+  const stop = () => { clearTimeout(timer); cancelAnimationFrame(pending); };
+  const finish = complete => {
+    if (finished) return;
+    finished = true;
+    stop();
+    const ended = performance.now(), elapsed_ms = ended - start;
+    maxGap = Math.max(maxGap, ended - (lastAt ?? start));
+    if (!complete) witnesses.set('sampling_timeout', {
+      reason: 'sampling_timeout', frame, last_frame: frame, elapsed_ms, last_elapsed_ms: elapsed_ms,
+      affected_frames: 0, boxes: [], overlaps: [], occlusions: [], shifts: [], unmatched: []});
+    const events = [...witnesses.values()];
+    resolve({ok: complete && !events.length, complete, failed: [...witnesses.keys()],
+      selectors: cfg.elements, targets: cfg.targets, duration_ms: cfg.duration_ms,
+      frames: frame, elapsed_ms, sampled_ms: frame ? lastAt - firstAt : 0,
+      first_frame_ms: frame ? firstAt - start : null, max_frame_gap_ms: maxGap,
+      events, boxes: first?.boxes ?? [], final_boxes: last?.boxes ?? [],
+      overlaps: events.flatMap(e => e.overlaps), unmatched: events.flatMap(e => e.unmatched),
+      occlusions: events.flatMap(e => e.occlusions), shifts: events.flatMap(e => e.shifts)});
+  };
+  const timer = setTimeout(() => finish(false), cfg.duration_ms + 1000);
+  const sampleFrame = () => {
+    if (finished) return;
+    try {
+      const now = performance.now(), elapsed_ms = now - start;
+      maxGap = Math.max(maxGap, now - (lastAt ?? start));
+      firstAt ??= now;
+      lastAt = now;
+      frame++;
+      const sample = inspect(cfg);
+      first ??= sample;
+      last = sample;
+      const baseline = cfg.reference ?? first.boxes;
+      const shifts = [];
+      for (const box of sample.boxes) {
+        const expected = baseline.find(b => b.selector === box.selector);
+        if (expected && ['x', 'y', 'width', 'height'].some(k => Math.abs(box[k] - expected[k]) > 1)) {
+          sample.failed.push('shift:' + box.selector);
+          shifts.push({expected, actual: box});
+        }
+      }
+      for (const reason of sample.failed) {
+        if (!witnesses.has(reason)) witnesses.set(reason, {reason, frame, elapsed_ms, affected_frames: 0,
+          boxes: sample.boxes,
+          overlaps: sample.overlaps.filter(o => reason === 'overlap:' + o.selectors.join(':')),
+          occlusions: sample.occlusions.filter(o => reason === 'occluded:' + o.selector),
+          shifts: shifts.filter(s => reason === 'shift:' + s.actual.selector),
+          unmatched: sample.unmatched.filter(u => reason === 'missing_or_ambiguous:' + u.selector ||
+                                                 reason === 'invalid_selector:' + u.selector)});
+        const event = witnesses.get(reason);
+        event.last_frame = frame;
+        event.last_elapsed_ms = elapsed_ms;
+        event.affected_frames++;
+      }
+      if (now - firstAt >= cfg.duration_ms) finish(true);
+      else pending = requestAnimationFrame(sampleFrame);
+    } catch (error) { finished = true; stop(); reject(error); }
+  };
+  pending = requestAnimationFrame(sampleFrame);
+})"""
+
+
+def layout_options(value) -> dict:
+    """Validate the short selector list or an explicit evidence-plan checkpoint."""
+    value = {"selectors": value} if isinstance(value, (list, tuple)) else value
+    if not isinstance(value, dict) or set(value) - {"selectors", "targets", "duration_ms", "reference", "flutter_semantics"}:
+        raise ValueError("layout takes selectors, targets, duration_ms, reference and flutter_semantics")
+    selectors = value.get("selectors")
+    if (not isinstance(selectors, (list, tuple)) or not selectors
+            or not all(isinstance(s, str) and s.strip() for s in selectors) or len(set(selectors)) != len(selectors)):
+        raise ValueError("layout needs distinct, nonempty CSS selectors")
+    targets = value.get("targets", selectors)
+    if (not isinstance(targets, (list, tuple)) or not all(isinstance(s, str) and s in selectors for s in targets)
+            or len(set(targets)) != len(targets)):
+        raise ValueError("layout targets must be distinct selectors from selectors")
+    duration_ms = value.get("duration_ms", 250)
+    if type(duration_ms) is not int or not 0 < duration_ms <= 60000:
+        raise ValueError("duration_ms must be an integer from 1 to 60000")
+    reference = value.get("reference")
+    if reference is not None:
+        if not isinstance(reference, list):
+            raise ValueError("layout reference must be a list of selector boxes")
+        seen = set()
+        for box in reference:
+            if (not isinstance(box, dict) or not isinstance(box.get("selector"), str)
+                    or not box["selector"].strip() or box["selector"] in seen
+                    or any(type(box.get(k)) not in (int, float) or not math.isfinite(box[k]) for k in ("x", "y", "width", "height"))
+                    or box["width"] <= 0 or box["height"] <= 0):
+                raise ValueError("layout reference needs unique selector boxes with finite coordinates and positive dimensions")
+            seen.add(box["selector"])
+        if not set(selectors) <= seen:
+            raise ValueError("layout reference must include every selected element")
+    flutter_semantics = value.get("flutter_semantics", False)
+    if type(flutter_semantics) is not bool:
+        raise ValueError("flutter_semantics must be true or false")
+    return {"selectors": list(selectors), "targets": list(targets), "duration_ms": duration_ms,
+            "reference": reference, "flutter_semantics": flutter_semantics}
+
+
+def layout_checkpoint(page, selectors, *, duration_ms=250, reference=None, targets=None, flutter_semantics=False):
+    """Sample animation frames for a bounded window; keep the first witness of every failure.
+
+    Targets default to all selectors; an explicit empty list requests geometry checks only.
+    Reference boxes are optional, at the same viewport, and must cover every selector;
+    extra boxes allow reuse of a larger earlier checkpoint. This grid does not cover every pixel.
+    """
+    options = layout_options({"selectors": selectors, "duration_ms": duration_ms, "reference": reference,
+                              "targets": selectors if targets is None else targets, "flutter_semantics": flutter_semantics})
+    return page.evaluate(FRAME_LAYOUT_JS, {**options, "elements": options["selectors"], "six_points": True})
 
 
 def load_adapters(path: str | Path) -> dict[str, dict]:
