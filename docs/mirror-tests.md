@@ -91,7 +91,7 @@ python -m playwright install --with-deps chromium firefox webkit
 | HTML → Markdown | BlueProbe, portfolio `pixiv_markup` | Turndown, @mozilla/readability |
 | PPTX / XLSX | Ironmate `pptx_xml`, openpyxl | JSZip + XML, ExcelJS, SheetJS, python-pptx |
 | PNG difference | flutter `tool/python/image_diff.py` | pixelmatch (what Playwright's screenshot assertion uses) |
-| SVG → PNG | Ironmate `svg_raster` | resvg-js |
+| SVG → PNG | PySaiyanWeBoo `svg_rasterize` | resvg-js |
 | East Asian width | markdown, ascii_artist | string-width |
 | Edit distance | flutter `search_patterns` | fastest-levenshtein |
 
