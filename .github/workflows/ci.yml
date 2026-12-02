@@ -628,12 +628,13 @@ jobs:
 
 
   failure-identity:
-    needs: [changes, python, node-browserless, python-browser, python-browser-optional]
-    if: ${{ !cancelled() && needs.changes.outputs.product_changed == 'true' }}
+    needs: [changes, python, node-browserless, node, vendor-locked, python-browser, python-browser-optional]
+    if: ${{ !cancelled() && (needs.changes.outputs.product_changed == 'true' || contains(needs.*.result, 'failure')) }}
     permissions:
       contents: read
       actions: read
     uses: myon-bioinformatics/myon-bioinformatics/.github/workflows/reusable-junit-identity.yml@main
     with:
       commit-sha: ${{ github.event.pull_request.head.sha || github.sha }}
+      producer-failed: ${{ contains(needs.*.result, 'failure') }}
       expected-reports: '["junit-python-3.15/python-3.15.xml", "junit-controlled-python-3.15/junit.xml", "junit-node-browserless/browserless-node.xml", "junit-python-browser-3.15/python-browser-3.15.xml", "junit-python-browser-optional-3.15/python-browser-optional-3.15.xml"]'
