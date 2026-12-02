@@ -138,10 +138,16 @@ def _assert_contract(workflow):
         assert upload["with"]["if-no-files-found"] == "error"
         assert upload["with"]["retention-days"] == 14
     collector = workflow["jobs"]["failure-identity"]
-    assert collector["needs"] == ["changes", "python", "node-browserless", "python-browser", "python-browser-optional"]
+    assert collector["needs"] == [
+        "changes", "python", "node-browserless", "node", "vendor-locked",
+        "python-browser", "python-browser-optional",
+    ]
     assert collector["if"] == (
-        "${{ !cancelled() && needs.changes.outputs.product_changed == 'true' }}"
+        "${{ !cancelled() && (needs.changes.outputs.product_changed == 'true' "
+        "|| contains(needs.*.result, 'failure')) }}"
     )
+    assert collector["with"]["producer-failed"] == "${{ contains(needs.*.result, 'failure') }}"
+    assert collector["permissions"] == {"contents": "read", "actions": "read"}
     assert collector.get("continue-on-error", False) is False
     assert collector["uses"] == COLLECTOR
     reports = json.loads(collector["with"]["expected-reports"])
@@ -179,6 +185,18 @@ def test_failure_evidence_contract_rejects_unsafe_mutations():
         ("shell disables fail-fast", run_path + ("run",), "set +e\n" + COMMAND),
         ("collector skips failed producer", collector_path + ("if",), "success()"),
         ("collector loses dependency", collector_path + ("needs",), []),
+        ("collector loses node setup failure", collector_path + ("needs",),
+         ["changes", "python", "node-browserless", "vendor-locked",
+          "python-browser", "python-browser-optional"]),
+        ("collector loses vendor failure", collector_path + ("needs",),
+         ["changes", "python", "node-browserless", "node",
+          "python-browser", "python-browser-optional"]),
+        ("collector ignores changedetection failure", collector_path + ("if",),
+         "${{ !cancelled() && needs.changes.outputs.product_changed == 'true' }}"),
+        ("collector hides upstream failures", collector_path + ("with", "producer-failed"), False),
+        ("collector loses upstream failure input", collector_path + ("with", "producer-failed"), None),
+        ("collector adds write permission", collector_path + ("permissions",),
+         {"contents": "write", "actions": "read"}),
         ("collector missing report", collector_path + ("with", "expected-reports"), "[]"),
         ("collector unexpected report", collector_path + ("with", "expected-reports"),
          json.dumps(["junit-python-3.15/python-3.15.xml",
