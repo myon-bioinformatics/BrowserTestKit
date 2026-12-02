@@ -627,6 +627,7 @@ jobs:
     timeout-minutes: 20
 
 
+  # Forward setup-only job failures even when no producer JUnit could be uploaded.
   failure-identity:
     needs: [changes, python, node-browserless, node, vendor-locked, python-browser, python-browser-optional]
     if: ${{ !cancelled() && (needs.changes.outputs.product_changed == 'true' || contains(needs.*.result, 'failure')) }}
