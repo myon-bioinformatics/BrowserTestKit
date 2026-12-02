@@ -21,18 +21,14 @@ from pathlib import Path
 import pytest
 
 import cli_args
+import btk_events
+import evidence_board
 
 ROOT = Path(__file__).resolve().parents[2]
 
 
 # ═══ · btk events ════════════════════════════════════════════════════════════════════════════════════════
 
-MODULE_PATH = ROOT / "tools" / "btk_events.py"
-
-_spec = importlib.util.spec_from_file_location("btk_events", MODULE_PATH)
-btk_events = importlib.util.module_from_spec(_spec)
-assert _spec.loader is not None
-_spec.loader.exec_module(btk_events)
 
 
 def test_emit_writes_one_json_line_with_defaults(capsys):
@@ -497,16 +493,9 @@ def test_absent_images_never_cover_required_success_and_old_receipt_is_replaced(
 
 SCRIPTS = ROOT / "tools"
 
-_be_spec = importlib.util.spec_from_file_location("btk_events", SCRIPTS / "btk_events.py")
-btk_events_evidence_board = importlib.util.module_from_spec(_be_spec)
-assert _be_spec.loader is not None
-_be_spec.loader.exec_module(btk_events_evidence_board)
-
-sys.modules.setdefault("btk_events", btk_events_evidence_board)  # so `import btk_events` inside evidence_board.py resolves
-_spec_evidence_board = importlib.util.spec_from_file_location("evidence_board", SCRIPTS / "evidence_board.py")
-evidence_board = importlib.util.module_from_spec(_spec_evidence_board)
-assert _spec_evidence_board.loader is not None
-_spec_evidence_board.loader.exec_module(evidence_board)
+def test_board_uses_the_canonical_events_module():
+    assert evidence_board.btk_events is btk_events
+    assert btk_events.__name__ == "btk_events"
 
 
 def _write_jsonl(path: Path, records):
