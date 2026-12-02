@@ -80,7 +80,7 @@ def test_narrow_width_failure_gates_verdict_even_if_initial_passes(layout, click
 
 def test_fixture_workflow_remains_42_and_published_lane_is_retired():
     fixture = (ROOT / '.github/workflows/platform-matrix.yml').read_text()
-    assert 'os: [ubuntu-24.04, windows-latest, macos-latest]' in fixture
+    assert 'os: [ubuntu-26.04, windows-latest, macos-latest]' in fixture
     assert 'for profile in desktop iphone pixel' in fixture
     assert '--adapter' not in fixture
     assert not (ROOT / '.github/workflows/platform-apps.yml').exists() and not (ROOT / 'adapters/flutter.json').exists()

@@ -142,7 +142,7 @@ platform facts and per-width layout/click details. Capture job failures remain f
 
 ```sh
 python -S tools/app_comparison.py app-results \
-  --runners-json '["ubuntu-24.04","macos-latest","windows-latest"]' \
+  --runners-json '["ubuntu-26.04","macos-latest","windows-latest"]' \
   --out app-matrix/screenshots
 ```
 
@@ -166,8 +166,8 @@ layout/click failure before attributing a difference to an application defect.
 ## Select a comparison or digest plan
 
 ```sh
-python -S tools/app_comparison.py app-results --runners-json '["ubuntu-24.04"]' --page 'portal-*' --env '*-chromium-*' --list
-uv run --group pages python tools/app_digest.py app-results --runners-json '["ubuntu-24.04"]' --page 'flutter-home' --env 'Linux-*' --out digest
+python -S tools/app_comparison.py app-results --runners-json '["ubuntu-26.04"]' --page 'portal-*' --env '*-chromium-*' --list
+uv run --group pages python tools/app_digest.py app-results --runners-json '["ubuntu-26.04"]' --page 'flutter-home' --env 'Linux-*' --out digest
 ```
 
 Both commands accept repeatable case-sensitive `--page` adapter filename-stem
