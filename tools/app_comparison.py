@@ -1,7 +1,8 @@
 """Join published-app screenshots, planned coverage and measured observations.
 
-Requires an explicit, trusted Ironmate checkout; does not download dependencies.
-Pixel differences are diagnostic only and never override platform-probe verdicts.
+Uses BrowserTestKit's bundled ``tools/browser_matrix.py`` by default (an explicit
+``--ironmate`` checkout remains supported as an optional override); does not download
+dependencies. Pixel differences are diagnostic only and never override platform-probe verdicts.
 """
 from __future__ import annotations
 

@@ -7,9 +7,10 @@ failure reasons. Thumbnails start at 64x128 px and are halved in each direction 
 of the pixels) until the page fits ``--max-bytes``; the chosen size is printed on the page.
 It also writes a short Markdown summary for a pull-request comment.
 
-Uses the same trusted, pinned Ironmate checkout as app_comparison.py for PNG work.
+Uses BrowserTestKit's bundled ``tools/browser_matrix.py`` by default for PNG work
+(``--ironmate`` remains an optional override).
 
-    python -S tools/app_digest.py app-results --ironmate .ironmate --runners-json '["ubuntu-26.04"]' \
+    python -S tools/app_digest.py app-results --runners-json '["ubuntu-26.04"]' \
         --out app-digest [--run-url URL] [--max-bytes 1000000]
 """
 from __future__ import annotations
