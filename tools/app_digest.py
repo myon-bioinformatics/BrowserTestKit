@@ -10,7 +10,7 @@ It also writes a short Markdown summary for a pull-request comment.
 Uses BrowserTestKit's bundled ``tools/browser_matrix.py`` by default for PNG work
 (``--ironmate`` remains an optional override).
 
-    python -S tools/app_digest.py app-results --runners-json '["ubuntu-24.04"]' \
+    python -S tools/app_digest.py app-results --runners-json '["ubuntu-26.04"]' \
         --out app-digest [--run-url URL] [--max-bytes 1000000]
 """
 from __future__ import annotations

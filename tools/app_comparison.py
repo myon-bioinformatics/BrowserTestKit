@@ -13,7 +13,7 @@ import platform_probe as probe
 
 LANES = [('chromium', 'desktop'), ('chromium', 'pixel'), ('firefox', 'desktop'),
          ('webkit', 'desktop'), ('webkit', 'iphone')]
-OS_NAMES = {'ubuntu-24.04': 'Linux', 'macos-latest': 'macOS', 'windows-latest': 'Windows'}
+OS_NAMES = {'ubuntu-26.04': 'Linux', 'macos-latest': 'macOS', 'windows-latest': 'Windows'}
 GUIDANCE = ('MAE/RMSE describe raster differences, not UI defects. OS fonts, browser rendering, DPR, '
             'viewport height, animations and capture time can differ. Cropped content is not evaluated. '
             'Use the independent layout/click observations and inspect original screenshots. '

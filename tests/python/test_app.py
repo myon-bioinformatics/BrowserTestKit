@@ -127,10 +127,10 @@ def run(tmp_path):
 
 def test_digest_fits_one_page_and_quarters_thumbnails_until_it_fits(run, tmp_path):
     results, ironmate, adapters = run
-    big = digest_app_digest.generate(results, tmp_path / 'big', ironmate=ironmate, runners=['ubuntu-24.04'], adapter_dir=adapters,
+    big = digest_app_digest.generate(results, tmp_path / 'big', ironmate=ironmate, runners=['ubuntu-26.04'], adapter_dir=adapters,
                           max_bytes=1_000_000, run_url='https://example.test/run')
     assert big['tile'] == [64, 128] and big['fits'] and big['pages'] == 2 and big['envs'] == 5 and big['passed'] == 1
-    small = digest_app_digest.generate(results, tmp_path / 'small', ironmate=ironmate, runners=['ubuntu-24.04'],
+    small = digest_app_digest.generate(results, tmp_path / 'small', ironmate=ironmate, runners=['ubuntu-26.04'],
                             adapter_dir=adapters, max_bytes=50_000)
     assert small['tile'] == [32, 64] and small['fits'] and small['bytes'] <= 50_000  # a quarter of the pixels
     page = (tmp_path / 'big' / 'digest.html').read_text(encoding='utf-8')
@@ -140,16 +140,16 @@ def test_digest_fits_one_page_and_quarters_thumbnails_until_it_fits(run, tmp_pat
     assert md.startswith('<!-- platform-apps-digest -->') and '1/10 page x environment checks passed' in md
     assert '| flutter-hub | 0/5 | Linux-chromium-desktop (overlap:#a:#b);' in md
     with pytest.raises(ValueError, match='new or empty'):
-        digest_app_digest.generate(results, tmp_path / 'big', ironmate=ironmate, runners=['ubuntu-24.04'], adapter_dir=adapters)
+        digest_app_digest.generate(results, tmp_path / 'big', ironmate=ironmate, runners=['ubuntu-26.04'], adapter_dir=adapters)
     with pytest.raises(ValueError, match='max_bytes'):
-        digest_app_digest.generate(results, tmp_path / 'z', ironmate=ironmate, runners=['ubuntu-24.04'], adapter_dir=adapters,
+        digest_app_digest.generate(results, tmp_path / 'z', ironmate=ironmate, runners=['ubuntu-26.04'], adapter_dir=adapters,
                         max_bytes=10)
 
 
 def test_digest_counts_only_planned_cells_and_reports_each_build(run, tmp_path):
     results, ironmate, adapters = run
     (results / 'x' / 'outside.json').write_text(json.dumps(record_app_digest('unplanned-page', 'OtherOS')), encoding='utf-8')
-    info = digest_app_digest.generate(results, tmp_path / 'out', ironmate=ironmate, runners=['ubuntu-24.04'], adapter_dir=adapters)
+    info = digest_app_digest.generate(results, tmp_path / 'out', ironmate=ironmate, runners=['ubuntu-26.04'], adapter_dir=adapters)
     assert info['passed'] == 1
     page = (tmp_path / 'out' / 'digest.html').read_text(encoding='utf-8')
     assert 'build cccccccccccc' in page
@@ -172,11 +172,11 @@ def test_selection_reads_ids_from_an_adapter_set_file(tmp_path):
     directory.mkdir()
     (directory / 'set.json').write_text(json.dumps({'schema': 'btk-platform-adapters/1', 'shared': shared, 'adapters': entries}),
                                         encoding='utf-8')
-    pages, _ = comparison.select_targets(directory, ['ubuntu-24.04'])
+    pages, _ = comparison.select_targets(directory, ['ubuntu-26.04'])
     assert pages == ['flutter-home', 'flutter-http-request-draft', 'flutter-hub']
-    assert comparison.select_targets(directory, ['ubuntu-24.04'], pages=['flutter-ht*'])[0] == ['flutter-http-request-draft']
+    assert comparison.select_targets(directory, ['ubuntu-26.04'], pages=['flutter-ht*'])[0] == ['flutter-http-request-draft']
     with pytest.raises(ValueError, match='no selected adapters'):
-        comparison.select_targets(directory, ['ubuntu-24.04'], pages=['set'])      # the file name is not a page
+        comparison.select_targets(directory, ['ubuntu-26.04'], pages=['set'])      # the file name is not a page
 
 
 def adapters(root):
@@ -188,7 +188,7 @@ def adapters(root):
 
 def test_selected_plan_ors_deduplicates_and_keeps_default_flutter_scope(tmp_path):
     directory = adapters(tmp_path / 'adapters')
-    runners = ['ubuntu-24.04', 'ubuntu-24.04', 'windows-latest']
+    runners = ['ubuntu-26.04', 'ubuntu-26.04', 'windows-latest']
     pages, envs = comparison.select_targets(directory, runners)
     assert pages == ['flutter-home'] and len(envs) == 10
     pages, envs = comparison.select_targets(directory, runners, pages=('portal-*', '*-home'),
@@ -202,10 +202,10 @@ def test_selected_plan_ors_deduplicates_and_keeps_default_flutter_scope(tmp_path
 def test_excluded_adapter_is_not_loaded_and_selected_duplicate_id_is_rejected(tmp_path):
     directory = adapters(tmp_path / 'adapters')
     (directory / 'broken.json').write_text('invalid json')
-    assert comparison.select_targets(directory, ['ubuntu-24.04'])[0] == ['flutter-home']
+    assert comparison.select_targets(directory, ['ubuntu-26.04'])[0] == ['flutter-home']
     (directory / 'flutter-duplicate.json').write_bytes((directory / 'flutter-home.json').read_bytes())
     with pytest.raises(ValueError, match='duplicate selected'):
-        comparison.select_targets(directory, ['ubuntu-24.04'])
+        comparison.select_targets(directory, ['ubuntu-26.04'])
 
 
 def test_records_are_selected_before_duplicate_detection():
@@ -222,7 +222,7 @@ def test_list_needs_no_ironmate_records_or_images(tmp_path, monkeypatch, capsys,
     def forbidden(*args, **kwargs):
         raise AssertionError('list must not generate anything')
     monkeypatch.setattr(module, 'generate', forbidden)
-    args = [str(tmp_path), '--adapters', str(directory), '--runners-json', '["ubuntu-24.04"]',
+    args = [str(tmp_path), '--adapters', str(directory), '--runners-json', '["ubuntu-26.04"]',
             '--page', 'portal-*', '--env', '*-firefox-*', '--list']
     assert module.main(args) == 0
     assert json.loads(capsys.readouterr().out) == {'pages': ['portal-home'], 'envs': ['Linux-firefox-desktop']}
@@ -235,7 +235,7 @@ def test_list_needs_no_ironmate_records_or_images(tmp_path, monkeypatch, capsys,
 def test_list_runs_without_site_packages(tmp_path, script):
     directory = adapters(tmp_path / 'adapters')
     result = cli_args.run_cli(ROOT / 'tools' / script, tmp_path, '--adapters', directory,
-                              '--runners-json', '["ubuntu-24.04"]', '--list', python_options=('-S',))
+                              '--runners-json', '["ubuntu-26.04"]', '--list', python_options=('-S',))
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout)['pages'] == ['flutter-home']
 
@@ -244,7 +244,7 @@ def test_list_runs_without_site_packages(tmp_path, script):
 def test_bad_or_empty_plans_are_errors(tmp_path, options):
     directory = adapters(tmp_path / 'adapters')
     with pytest.raises(ValueError):
-        comparison.select_targets(directory, ['ubuntu-24.04'], **options)
+        comparison.select_targets(directory, ['ubuntu-26.04'], **options)
 
 
 # ═══ · blueprobe replay ══════════════════════════════════════════════════════════════════════════════════
