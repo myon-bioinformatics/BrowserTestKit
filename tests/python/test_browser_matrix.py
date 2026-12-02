@@ -148,7 +148,7 @@ def test_app_comparison_and_app_digest_work_without_ironmate_checkout(tmp_path):
 
     comp_out = tmp_path / 'comparison'
     comp_report = app_comparison.generate(
-        results, comp_out, runners=['ubuntu-24.04'], adapter_dir=adapters,
+        results, comp_out, runners=['ubuntu-26.04'], adapter_dir=adapters,
     )
     assert comp_report['coverage']['captured'] == 1
     assert (comp_out / 'sheet.png').is_file()
@@ -156,7 +156,7 @@ def test_app_comparison_and_app_digest_work_without_ironmate_checkout(tmp_path):
 
     digest_out = tmp_path / 'digest'
     digest_info = app_digest.generate(
-        results, digest_out, runners=['ubuntu-24.04'], adapter_dir=adapters,
+        results, digest_out, runners=['ubuntu-26.04'], adapter_dir=adapters,
     )
     assert digest_info['passed'] == 1 and digest_info['fits']
     assert 'data:image/png;base64,' in (digest_out / 'digest.html').read_text(encoding='utf-8')
