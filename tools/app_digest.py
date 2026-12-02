@@ -100,11 +100,10 @@ def summary_markdown(pages, envs, cells, run_url=None):
     return '\n'.join(lines) + '\n'
 
 
-def generate(root, out, *, ironmate, runners, adapter_dir, shot='width-384', max_bytes=1_000_000, run_url=None, pages=None, environments=('*',)):
+def generate(root, out, *, ironmate=None, runners, adapter_dir, shot='width-384', max_bytes=1_000_000, run_url=None, pages=None, environments=('*',)):
     if type(max_bytes) is not int or not 50_000 <= max_bytes <= 20_000_000:
         raise ValueError('max_bytes must be 50000..20000000')
-    sys.path.insert(0, str(Path(ironmate).resolve()))
-    matrix = importlib.import_module('browser_matrix')
+    matrix = comparison.load_browser_matrix(ironmate)
     pages, envs = comparison.select_targets(adapter_dir, runners, pages=pages, environments=environments)
     records = comparison.select_records(probe.load_records([str(root)]), pages, envs)
     cells = _cells(records)

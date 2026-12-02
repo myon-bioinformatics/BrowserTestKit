@@ -1,0 +1,162 @@
+"""Tests for tools/browser_matrix.py transferred from Ironmate and built-in app_comparison/app_digest integration."""
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / 'tools'))
+
+import app_comparison
+import app_digest
+import browser_matrix as bm
+
+
+def _solid_png(width: int, height: int, rgba: tuple[int, int, int, int]) -> bytes:
+    return bm.encode_png(width, height, bytes(rgba) * (width * height))
+
+
+def _write_shot(root: Path, page: str, env: str, png: bytes, shot: str = 'width-384') -> Path:
+    path = root / page / env / f'{shot}.png'
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(png)
+    return path
+
+
+def test_encode_decode_png_and_metrics_roundtrip():
+    red = (4, 4, bytes((255, 0, 0, 255)) * 16)
+    blue = (4, 4, bytes((0, 0, 255, 255)) * 16)
+    raw = bm.encode_png(*red)
+    w, h, rows = bm.decode_png(raw)
+    assert (w, h) == (4, 4)
+    assert b''.join(rows) == red[2]
+    same = bm.metrics(red, red)
+    assert same['rgb_mae'] == 0.0 and same['rgb_rmse'] == 0.0 and same['exact_rgba_pixels'] == 16
+    diff = bm.metrics(red, blue)
+    assert diff['rgb_mae'] == pytest.approx(170.0)
+    assert diff['exact_rgba_pixels'] == 0
+    with pytest.raises(ValueError, match='unrecognized'):
+        bm.decode_png(b'not a png')
+    with pytest.raises(ValueError, match='pixel limit'):
+        bm.decode_png(raw, max_pixels=4)
+
+
+def test_find_shots_filters_excludes_and_rejects_duplicates(tmp_path):
+    p = _solid_png(32, 32, (10, 20, 30, 255))
+    _write_shot(tmp_path / 'a', 'flutter-home', 'Linux-chromium-desktop', p)
+    _write_shot(tmp_path / 'a', 'flutter-home', 'macOS-webkit-desktop', p)
+    _write_shot(tmp_path / 'a', 'portal-home', 'Linux-chromium-desktop', p)
+    shots = bm.find_shots(tmp_path, 'width-384', pages=('flutter-*',), exclude_environments=('macOS-*',))
+    assert list(shots.keys()) == [('flutter-home', 'Linux-chromium-desktop')]
+
+    _write_shot(tmp_path / 'b', 'flutter-home', 'Linux-chromium-desktop', p)
+    with pytest.raises(ValueError, match='two screenshots'):
+        bm.find_shots(tmp_path, 'width-384', pages=('flutter-*',))
+    # Excluded duplicates do not trigger an error.
+    assert list(bm.find_shots(tmp_path, 'width-384', exclude_pages=('flutter-*',)).keys()) == [
+        ('portal-home', 'Linux-chromium-desktop')
+    ]
+
+
+def test_build_and_write_creates_sheet_tiles_report_and_html(tmp_path):
+    root = tmp_path / 'results'
+    _write_shot(root, 'home', 'Linux-chromium-desktop', _solid_png(32, 64, (255, 0, 0, 255)))
+    _write_shot(root, 'home', 'macOS-webkit-desktop', _solid_png(32, 32, (0, 0, 255, 255)))
+    shots = bm.find_shots(root)
+    report, sheet, tiles = bm.build(
+        shots,
+        tile_w=16,
+        tile_h=32,
+        expected_pages=('home', 'missing-page'),
+        expected_envs=('Linux-chromium-desktop', 'macOS-webkit-desktop'),
+    )
+    assert report['schema'] == 'btk-browser-matrix/1'
+    assert report['reference'] == 'Linux-chromium-desktop'
+    assert len(report['cells']) == 2
+    assert len(report['missing']) == 2
+    assert sheet[0] == 2 * 16 + 3 * bm.GAP
+    assert sheet[1] == 2 * 32 + 3 * bm.GAP
+
+    out = tmp_path / 'matrix'
+    bm.write(out, report, sheet, tiles)
+    assert (out / 'sheet.png').is_file()
+    assert (out / 'tiles' / 'home' / 'Linux-chromium-desktop.png').is_file()
+    saved_report = json.loads((out / 'report.json').read_text(encoding='utf-8'))
+    assert saved_report['reference'] == 'Linux-chromium-desktop'
+    html_text = (out / 'index.html').read_text(encoding='utf-8')
+    assert 'tiles/home/Linux-chromium-desktop.png' in html_text
+    assert 'no screenshot' in html_text
+
+    with pytest.raises(ValueError, match='new or empty'):
+        bm.write(out, report, sheet, tiles)
+
+
+def test_cli_runs_under_stdlib_only_minus_s(tmp_path):
+    root = tmp_path / 'results'
+    _write_shot(root, 'home', 'Linux-chromium-desktop', _solid_png(32, 32, (12, 34, 56, 255)))
+    listed = subprocess.run(
+        [sys.executable, '-S', str(ROOT / 'tools' / 'browser_matrix.py'), str(root), '--list'],
+        capture_output=True, text=True, check=False,
+    )
+    assert listed.returncode == 0, listed.stderr
+    assert len(json.loads(listed.stdout)['shots']) == 1
+
+    out = tmp_path / 'out'
+    built = subprocess.run(
+        [sys.executable, '-S', str(ROOT / 'tools' / 'browser_matrix.py'), str(root), '--out', str(out), '--tile', '16x16'],
+        capture_output=True, text=True, check=False,
+    )
+    assert built.returncode == 0, built.stderr
+    summary = json.loads(built.stdout)
+    assert summary['cells'] == 1 and summary['missing'] == 0
+    assert (out / 'index.html').is_file() and (out / 'sheet.png').is_file()
+
+
+def test_app_comparison_and_app_digest_work_without_ironmate_checkout(tmp_path):
+    adapters = tmp_path / 'adapters'
+    adapters.mkdir()
+    adapter = {
+        'schema': 'btk-platform-adapter/1',
+        'id': 'flutter-home',
+        'url': 'https://example.test/#/',
+        'elements': ['#a'],
+        'click': {'target': '#a', 'observe': '#a', 'attribute': 'textContent', 'before': 'Off', 'after': 'On'},
+    }
+    (adapters / 'flutter-home.json').write_text(json.dumps(adapter), encoding='utf-8')
+
+    results = tmp_path / 'app-results'
+    record = {
+        'schema': 'btk-platform-facts/1',
+        'verdict': 'pass',
+        'observed_at': '2026-12-01T00:00:00Z',
+        'env': {'id': 'Linux-chromium-desktop-headless', 'os': 'Linux', 'browser': 'chromium',
+                'profile': 'desktop', 'browser_version': '135'},
+        'target': {'adapter': 'flutter-home', 'key': 'flutter-home-Linux', 'url': 'https://example.test/#/',
+                   'provenance': {'value': 'a' * 40}},
+        'facts': {'viewport': {'width': 384, 'height': 800, 'device_pixel_ratio': 1}},
+        'layout': {'ok': True, 'failed': []},
+        'click': {'ok': True},
+        'samples': [{'width': 384, 'layout': {'ok': True, 'failed': []}, 'click': {'ok': True}}],
+    }
+    (results / 'r').mkdir(parents=True)
+    (results / 'r' / 'record.json').write_text(json.dumps(record), encoding='utf-8')
+    _write_shot(results / 'r', 'flutter-home', 'Linux-chromium-desktop', _solid_png(32, 64, (40, 120, 200, 255)))
+
+    comp_out = tmp_path / 'comparison'
+    comp_report = app_comparison.generate(
+        results, comp_out, runners=['ubuntu-24.04'], adapter_dir=adapters,
+    )
+    assert comp_report['coverage']['captured'] == 1
+    assert (comp_out / 'sheet.png').is_file()
+    assert 'Capture evidence' in (comp_out / 'index.html').read_text(encoding='utf-8')
+
+    digest_out = tmp_path / 'digest'
+    digest_info = app_digest.generate(
+        results, digest_out, runners=['ubuntu-24.04'], adapter_dir=adapters,
+    )
+    assert digest_info['passed'] == 1 and digest_info['fits']
+    assert 'data:image/png;base64,' in (digest_out / 'digest.html').read_text(encoding='utf-8')

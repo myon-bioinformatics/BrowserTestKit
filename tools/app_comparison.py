@@ -77,8 +77,8 @@ def selection_arguments(parser):
 def selected_plan(args, parser):
     if args.list and (args.out is not None or args.ironmate is not None):
         parser.error('--list cannot be combined with --out or --ironmate')
-    if not args.list and (args.out is None or args.ironmate is None):
-        parser.error('--out and --ironmate are required unless --list is used')
+    if not args.list and args.out is None:
+        parser.error('--out is required unless --list is used')
     if args.list:
         if not args.root.is_dir():
             raise ValueError('results root must be a directory')
@@ -144,10 +144,24 @@ def evidence_html(report):
             + '</tr>' + ''.join(rows) + '</table>\n')
 
 
-def generate(root, out, *, ironmate, runners, adapter_dir, shot='width-384', pages=None, environments=('*',)):
-    # Explicit checkout is trusted executable code, like the workflow's pinned tools.
-    sys.path.insert(0, str(Path(ironmate).resolve()))
-    matrix = importlib.import_module('browser_matrix')
+def load_browser_matrix(ironmate=None):
+    """Load BrowserTestKit's built-in ``browser_matrix`` or an explicit override checkout."""
+    if ironmate is not None:
+        sys.path.insert(0, str(Path(ironmate).resolve()))
+        return importlib.import_module('browser_matrix')
+    local_path = Path(__file__).resolve().parent / 'browser_matrix.py'
+    if local_path.is_file():
+        from importlib import util as importlib_util
+        spec = importlib_util.spec_from_file_location('btk_builtin_browser_matrix', local_path)
+        if spec is not None and spec.loader is not None:
+            module = importlib_util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            return module
+    return importlib.import_module('browser_matrix')
+
+
+def generate(root, out, *, ironmate=None, runners, adapter_dir, shot='width-384', pages=None, environments=('*',)):
+    matrix = load_browser_matrix(ironmate)
     pages, envs = select_targets(adapter_dir, runners, pages=pages, environments=environments)
     records = select_records(probe.load_records([str(root)]), pages, envs)
     shots = matrix.find_shots(root, shot, pages=pages, environments=envs)
