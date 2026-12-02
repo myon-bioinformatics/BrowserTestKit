@@ -134,24 +134,24 @@ occlusion and missing elements. They use a loopback server and no public network
 
 ## Screenshot comparison artifact
 
-A report step can check out a full-commit-pinned Ironmate and call
-`tools/app_comparison.py`. `platform-app-matrix/screenshots/` contains `sheet.png`,
+A report step can call `tools/app_comparison.py` from a pinned BrowserTestKit
+checkout; a separate Ironmate checkout is not needed. `platform-app-matrix/screenshots/` contains `sheet.png`,
 a labeled `index.html`, `tiles/` and `report.json`. Open `screenshots/index.html` for
 the grid and independent capture evidence, or the parent `index.html` for all
 platform facts and per-width layout/click details. Capture job failures remain failures.
 
 ```sh
-python -S tools/app_comparison.py app-results --ironmate ../Ironmate \
+python -S tools/app_comparison.py app-results \
   --runners-json '["ubuntu-24.04","macos-latest","windows-latest"]' \
   --out app-matrix/screenshots
 ```
 
-Use a trusted Ironmate checkout containing the planned-axis `browser_matrix.build`
-API. The report reuses Ironmate's PNG decoding, DPR-normalized tiles and existing
-`image_compare.metrics` MAE/RMSE. The OS plan and the adapter files define expected
+The bundled browser matrix decodes PNGs, normalizes tiles for DPR, and reports
+MAE/RMSE. An explicit `--ironmate` still selects a trusted external checkout with
+the planned-axis `browser_matrix.build` API. The OS plan and the adapter files define expected
 coverage, so even a completely absent page or environment appears as missing. No
 PNG at all is an error. Output must be new/empty and must not be a symlink; a report
-rerun uses a fresh output directory. Parent directories are trusted, matching Ironmate.
+rerun uses a fresh output directory. Parent directories are trusted.
 
 The JSON retains original screenshot hashes/sizes, tile crop/pad rows, independent
 observation verdicts, per-shot layout/click evidence, DPR, browser version, capture
@@ -167,7 +167,7 @@ layout/click failure before attributing a difference to an application defect.
 
 ```sh
 python -S tools/app_comparison.py app-results --runners-json '["ubuntu-24.04"]' --page 'portal-*' --env '*-chromium-*' --list
-uv run --group pages python tools/app_digest.py app-results --runners-json '["ubuntu-24.04"]' --page 'flutter-home' --env 'Linux-*' --ironmate .ironmate --out digest
+uv run --group pages python tools/app_digest.py app-results --runners-json '["ubuntu-24.04"]' --page 'flutter-home' --env 'Linux-*' --out digest
 ```
 
 Both commands accept repeatable case-sensitive `--page` adapter filename-stem
@@ -177,7 +177,7 @@ any other adapter ids. Repeated matches do not duplicate targets, while duplicat
 selected adapter ids are errors. Missing planned cells remain missing, and the
 coverage denominator is the selected plan. Empty selections are input errors.
 
-`--list` lists the selected pages/environments without importing Ironmate,
+`--list` lists the selected pages/environments without importing the browser matrix module,
 loading result JSON or decoding PNGs. It needs a results directory, adapters and
 runner plan, but neither `--ironmate` nor `--out`; either output argument with
 `--list` is rejected. Generation keeps the existing strict JSON result loader,
@@ -185,13 +185,6 @@ selects observation records before joining them, and filters screenshots before
 duplicate detection or decoding. Unrelated malformed JSON still causes the
 existing input error; page filtering is not permission to hide invalid receipts.
 
-Generation requires Ironmate's page/environment-aware `find_shots` API. The
-explicit workflow checkout now uses merged commit
-`e77d2a3f7b66f37c899832b261450b2bcd29f3dc`; use that revision for a local `.ironmate`
-checkout too. Vendor locks, workflow permissions and the web-ui source pin are
-unchanged. The selected comparison retains platform verdicts and provenance.
-
-Validation: 64 focused tests and actionlint passed. A real stdlib-only integration
-with that Ironmate implementation selected a non-Flutter adapter and one Linux
-lane, produced comparison and digest coverage of 1/1, and ignored corrupt PNGs
-and duplicate screenshot keys outside the selected plan.
+Generation uses BrowserTestKit's bundled page/environment-aware screenshot
+selection by default. The digest still uses the PySaiyanWeBoo renderer from the
+`pages` dependency group. Both reports retain platform verdicts and provenance.
