@@ -140,12 +140,15 @@ def _assert_contract(workflow):
     collector = workflow["jobs"]["failure-identity"]
     assert collector["needs"] == [
         "changes", "python", "node-browserless", "node", "vendor-locked",
-        "python-browser", "python-browser-optional",
+        "python-browser", "python-browser-optional", "python-result-parity", "actionlint",
     ]
     assert collector["if"] == (
         "${{ !cancelled() && (needs.changes.outputs.product_changed == 'true' "
         "|| contains(needs.*.result, 'failure')) }}"
     )
+    assert workflow["jobs"]["python-result-parity"]["steps"][-1]["with"]["case"] == '{"script":"tools/btk.py","args":["check-png","fixtures/icons/favicon-32.png"]}'
+    assert workflow["jobs"]["actionlint"]["uses"].endswith("/reusable-actionlint.yml@main")
+    assert "workflow_changed" in workflow["jobs"]["actionlint"]["if"]
     assert collector["with"]["producer-failed"] == "${{ contains(needs.*.result, 'failure') }}"
     assert collector["permissions"] == {"contents": "read", "actions": "read"}
     assert collector.get("continue-on-error", False) is False
