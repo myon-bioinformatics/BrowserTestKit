@@ -28,7 +28,8 @@ import fleet_check
 
 
 def test_python_compatibility_lanes_keep_their_executable_support_checks():
-    jobs = yaml.safe_load((ROOT / '.github/workflows/runtime-compatibility.yml').read_text())['jobs']
+    assert not (ROOT / '.github/workflows/runtime-compatibility.yml').exists()
+    jobs = yaml.safe_load((ROOT / '.github/workflows/ci.yml').read_text())['jobs']
     assert jobs['stdlib']['strategy']['matrix']['python'] == ['3.11']
     commands = '\n'.join(step.get('run', '') for step in jobs['stdlib']['steps'])
     assert 'python -S -m unittest discover -s tests/stdlib' in commands
@@ -257,7 +258,19 @@ def test_vendor_lock_lists_all_checked_in_sources():
 def test_public_vendor_ci_verifies_lock_without_repository_writes():
     ci = _workflow()
     assert {"push", "pull_request"} <= set(ci["on"])
-    assert "schedule" not in ci["on"]
+    assert ci["on"]["schedule"] == [{"cron": "15 21 * * *"}]
+    assert ci["jobs"]["changes"]["if"] == "github.event_name != 'schedule'"
+    assert ci["jobs"]["python-result-parity"]["if"] == "github.event_name != 'schedule'"
+    assert "github.event_name != 'schedule'" in ci["jobs"]["actionlint"]["if"]
+    assert ci["jobs"]["follow-main"]["if"] == "github.event_name == 'schedule'"
+    assert ci["jobs"]["follow-main"]["permissions"] == {"contents": "write"}
+    for name in ("stdlib", "development-floor"):
+        assert ci["jobs"][name]["permissions"] == {"contents": "read"}
+    handoff = ci["jobs"]["runtime-log-handoff"]
+    assert handoff["needs"] == ["stdlib", "development-floor"]
+    assert handoff["with"]["log-only"] in (True, "true")
+    assert handoff["with"]["producer-failed"] == "${{ contains(needs.*.result, 'failure') }}"
+    assert handoff["permissions"] == {"contents": "read", "actions": "read"}
     assert "resolve-vendor" not in ci["jobs"]
     jobs = ci["jobs"]
     for job in (jobs[TEST_JOB], jobs["vendor-locked"]):

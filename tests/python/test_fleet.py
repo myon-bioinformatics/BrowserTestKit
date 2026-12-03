@@ -46,7 +46,7 @@ def test_all_remote_workflow_actions_and_reusable_jobs_pin_full_sha(path):
 # Every job that sets up Node carries the fleet's Node 26 floor guard (setup of 26 plus the executed bash guard).
 @pytest.mark.parametrize("workflow, job", [
     ("ci.yml", "node-browserless"), ("ci.yml", "node"), ("ci.yml", "python"), ("ci.yml", "python-browser"),
-    ("ci.yml", "vendor-locked"), ("runtime-compatibility.yml", "development-floor")])
+    ("ci.yml", "vendor-locked"), ("ci.yml", "development-floor")])
 def test_node_jobs_keep_the_node_26_floor(workflow, job):
     fleet.workflow_job(ROOT, job, workflow, node_floor=26)
 
