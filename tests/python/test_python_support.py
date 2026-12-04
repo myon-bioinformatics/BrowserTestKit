@@ -150,7 +150,7 @@ def test_python_api_including_private_helpers():
                             {'shadowRootType': 'user-agent'}]}
     assert module.count_shadow_roots(tree) == {
         'open': 1, 'closed': 1, 'user_agent': 1, 'count': 2, 'truncated': False}
-    assert module._parse_step('goto - http://127.0.0.1:8765/a?q=secret', 1)['text'].endswith('?q=secret')
+    assert module.parse_step('goto:http://127.0.0.1:8765/a?q=secret')['url'].endswith('?q=secret')
 
 
 def test_installed_legacy_modules_outside_checkout(tmp_path):
