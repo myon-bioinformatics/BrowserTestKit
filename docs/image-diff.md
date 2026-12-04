@@ -2,15 +2,15 @@
 
 Compare two screenshots (`PATH` or `ZIP::member`) and print one line: size, changed pixels, bbox, max channel delta.
 
-Canonical implementation lives in this repository (`tools/image_diff.py`). Python 3.11+ is required. PNG decoding and pixel comparison use the vendored `pillow_min.py` from the parent repository's [tools/stdlib_min/](https://github.com/myon-bioinformatics/myon-bioinformatics/tree/main/tools/stdlib_min) (moved there from Ironmate; recorded in `vendor.lock.json`); no third-party Python packages are needed.
+Canonical implementation lives in this repository (`btklib/image_diff.py`). Python 3.11+ is required. PNG decoding and pixel comparison use the vendored `pillow_min.py` from the parent repository's [tools/stdlib_min/](https://github.com/myon-bioinformatics/myon-bioinformatics/tree/main/tools/stdlib_min) (moved there from Ironmate; recorded in `vendor.lock.json`); no third-party Python packages are needed.
 
 ```bash
-python tools/image_diff.py a.png b.png [--clip X,Y,W,H] [--viewport-width CSS_PX] [--tolerance N]
+python -m btklib.image_diff a.png b.png [--clip X,Y,W,H] [--viewport-width CSS_PX] [--tolerance N]
 ```
 
 The installed distribution includes the same pinned backend and its Ironmate
 license as wheel data. After `uv pip install .` (inside an active virtual environment, e.g. after `uv venv`), run
-`python -m image_diff a.png b.png` from any directory. No Pillow install is needed.
+`python -m btklib.image_diff a.png b.png` from any directory. No Pillow install is needed.
 Built-wheel tests install into isolated `--target` and `--prefix` directories and
 compare real PNGs with site packages disabled, checking the golden stdout and
 exit codes as well as the packaged backend and license bytes.
@@ -27,8 +27,8 @@ See also [screenshot-evidence.md](screenshot-evidence.md) for how this fits next
 これはピクセル差分の数値（changed / bbox / max delta）とは別の機能です。比較の `--clip` / `--viewport-width` / `--tolerance` とは同時に使いません。app_comparison の多環境シート（ページ×環境の格子）や、PSWB のキャプチャ用オーバーレイがページ内に出す最大4枚の 2×2 とも違います。ここはちょうど2枚の証跡を横に並べ、各パネルに同じ位置の短いラベルを付けるだけです。
 
 ```bash
-python -S tools/image_diff.py --compose before-after.svg before.png after.png
-python -S tools/image_diff.py --compose on-off.svg a.png b.png --left-label on --right-label off --label-at bottom-right
+python -S -m btklib.image_diff --compose before-after.svg before.png after.png
+python -S -m btklib.image_diff --compose on-off.svg a.png b.png --left-label on --right-label off --label-at bottom-right
 ```
 
 出力は SVG です。各パネルは PNG の data URI として埋め、ラベルは Meiryo の不透明なピルです。vendored の `pillow_min` には文字を画像へ焼き込むフォントの仕組みが無いため、合成結果は SVG にします。 ラベルに制御文字が含まれるとき、XML 1.0 の Char の範囲外の文字（U+FFFE やサロゲートなど）が含まれるとき、またはピルがパネルに収まらないとき（隣の画像にはみ出すとき）は ValueError にします。文字幅の見積もりは、実測より短くならないように、字の種類ごとの安全側の上限で取ります。幅 0 の文字（Mn / Me / Cf、ZWJ、異体字セレクタ）は 0、半角カナ（East Asian Width H）は 0.6em、絵文字・記号は 1.3em、その他の全角は 1.1em です。英字は、I / i / l / j と狭い記号（. , ' : ;）と空白が 0.4em、- と / が 0.42em、括弧や ! が 0.46em、f / t / r が 0.5em、J と引用符・*・?・_・バックスラッシュ・| が 0.62em、バッククォートが 0.63em、そのほかの小文字が 0.72em、そのほかの大文字が 0.85em、数字が 0.70em、m / w / M / W が 1.13em、そのほかの記号が 1.1em です。CI が測るのは Noto Sans CJK JP だけです。DejaVu Sans Bold と Noto Sans Bold は手元での測定です。絵文字の並び（肌の色、国旗、キーキャップ、ZWJ）は、一番広くなる場合で見積もります（幅が 0 でない絵文字は 1 つ分として数え、キーキャップは 1 つの絵文字幅にします）。`textLength` は使わず、文字は本来の形のまま、`text-anchor="middle"` でピルの中央に置きます。ピルがパネルに収まらないときは、これまでどおり ValueError です。
@@ -43,4 +43,4 @@ uv run --locked pytest tests/python/test_evidence.py
 
 Golden stdout lines and PNG inputs live under `tests/fixtures/image_diff/` so regressions do not depend on Pillow. The missing-backend exit-2 diagnostic is tested by pointing `image_diff` at a non-existent vendored copy.
 
-Downstream consumers (for example Flutter) may vendor a fixed copy of `tools/image_diff.py` with provenance metadata. That adoption path does not enroll the script in `vendor.lock.json`; update vendored copies from reviewed merges of this repository.
+Downstream consumers (for example Flutter) may vendor a fixed copy of `btklib/image_diff.py` with provenance metadata. That adoption path does not enroll the script in `vendor.lock.json`; update vendored copies from reviewed merges of this repository.

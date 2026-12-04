@@ -1,6 +1,6 @@
 # Running the scripts with `python -m`
 
-The base tools are stdlib-only at runtime; browser recording and page rendering use their optional dependency groups. `pyproject.toml` installs each one as a top-level module, so after installation it runs from any directory, like `python -m zipfile`, with no clone or file path, or from a checkout as `python -S tools/NAME.py`. The former `scripts/` directory was merged into `tools/`; the installed module names are unchanged (`image_diff` and the rest), except that `page_inspect` and `pw_install_plan` are now `btk` (`python -m btk observe ...`, `python -m btk plan`) and the evidence validators are `btk` commands too (`python -m btk check-png ...`); the image-diff backend remains vendored and packaged.
+The root `btk.py` is the independently copyable stdlib tool. Specialist Python modules and browser assets live in `btklib/`. The wheel installs `btk` and `btklib`, not separate top-level specialist aliases. Use `python -m btk` or `python -m btklib.route_trail` after installation; the root file also works with `python -I -S /path/to/btk.py`. Optional browser or rendering dependencies are unchanged. The locked image backend remains packaged.
 
 ```sh
 # one-off: nothing cloned, uv caches the build
@@ -14,7 +14,7 @@ python -m btk --help
 PYTHONPATH=. python -S -m btk --help
 ```
 
-Module names are the file names (`btk`, `route_trail`, ...), so install into an environment without other modules of the same names, such as a uv run or a virtualenv. `tests/python/test_tooling.py` runs `python -S -m NAME --help` for every script, and CI installs the repository and runs one module from outside the checkout.
+The test suite exercises every public module with its canonical name, verifies the installed wheel outside the checkout, and copies only `btk.py` to an isolated directory for its standalone contract.
 
 ## Standard-library one-liners
 

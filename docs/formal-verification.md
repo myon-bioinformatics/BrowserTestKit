@@ -1,7 +1,7 @@
 # Formal checks for evidence reduction
 
 [`formal/EvidenceReduction.lean`](../formal/EvidenceReduction.lean) models the
-status reduction in [`tools/evidence_board.py`](../tools/evidence_board.py).
+status reduction in [`btklib/evidence_board.py`](../btklib/evidence_board.py).
 It checks how one execution's pytest phases contribute to the board's status
 counts. It does not prove that a browser ran correctly, that screenshot pixels
 match expectations, or that the producer's observations are true.

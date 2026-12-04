@@ -1,9 +1,9 @@
 """Measure how one OS x browser x device sees the same page, and compare them in tabs (platform-matrix).
 
-    python tools/platform_probe.py collect --browser chromium --profile desktop --out DIR [--headed] [--channel chrome]
-    python -S tools/platform_probe.py merge DIR... --out dataset.json      # one dataset from many runs
-    python -S tools/platform_probe.py summary dataset.json                 # one line per environment; exit 1 if any fail
-    python -S tools/platform_probe.py render dataset.json --out matrix.html  # tabs: OS / browser / device / mode
+    python -m btklib.platform_probe collect --browser chromium --profile desktop --out DIR [--headed] [--channel chrome]
+    python -S -m btklib.platform_probe merge DIR... --out dataset.json      # one dataset from many runs
+    python -S -m btklib.platform_probe summary dataset.json                 # one line per environment; exit 1 if any fail
+    python -S -m btklib.platform_probe render dataset.json --out matrix.html  # tabs: OS / browser / device / mode
 
 collect defaults to fixtures/platform_probe.html; --adapter JSON selects an app. It records `btk-platform-facts/1`:
 screen, window outer/inner (frame = outer - inner; real only when headed), scrollbar

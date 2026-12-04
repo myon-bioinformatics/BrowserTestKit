@@ -6,8 +6,8 @@ Nothing is downloaded or vendored, and the file is not imported until the snapsh
 import argparse, hashlib, importlib.util, json, sys
 from pathlib import Path; from types import SimpleNamespace
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
-from page_text import find_elements
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from btklib.page_text import find_elements
 
 
 def read_snapshot(path):
