@@ -16,7 +16,6 @@ on:
       - "tools/btk_events.py"
       - "tests/stdlib/test_formal_evidence_reduction.py"
       - ".github/workflows/lean-verification.yml"
-  workflow_dispatch:
 
 permissions:
   contents: read

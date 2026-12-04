@@ -1717,7 +1717,8 @@ def test_click_then_second_snapshot_in_its_own_file(tmp_path):
     after = json.loads((tmp_path / "after.json").read_text(encoding="utf-8"))
     assert before["url"].endswith("/first.html") and "step" not in before
     assert after["url"].endswith("/second.html")
-    assert after["step"]["index"] == 1 and after["step"]["action"] == "click"
+    # The initial snapshot is number 1; its successor is number 2.
+    assert after["step"]["index"] == 2 and after["step"]["action"] == "click"
     assert after["step"]["url_before"].endswith("/first.html") and after["step"]["url_after"].endswith("/second.html")
     assert after["limits"]["click_runs_page_scripts"] is True
     assert json.loads(done.stdout)["url"] == before["url"]
