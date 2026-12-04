@@ -113,7 +113,8 @@ def annotate(report, records, shot):
     report['guidance'] = GUIDANCE
     report['shot'] = shot
     report['observed_builds'] = sorted({o['build'] for o in observations.values() if o['build']})
-    for cell in report['cells']:
+    # Observation and screenshot coverage are independent, including missing PNGs.
+    for cell in report['cells'] + report['missing']:
         obs = observations.get((cell['page'], cell['env']))
         base = observations.get((cell['page'], report['reference']))
         cell['observation'] = obs
@@ -127,11 +128,12 @@ def annotate(report, records, shot):
 def evidence_html(report):
     esc = lambda x: html.escape(str(x))
     rows = []
-    for cell in report['cells']:
+    for cell in report['cells'] + report['missing']:
         obs = cell['observation'] or {}
         layout, click = obs.get('shot_layout'), obs.get('shot_click')
         values = [cell['page'], cell['env'], obs.get('device_pixel_ratio'),
-                  f"{cell['width']}x{cell['height']}", cell['fit'], obs.get('verdict', 'unobserved'),
+                  f"{cell['width']}x{cell['height']}" if 'width' in cell else 'no screenshot',
+                  cell.get('fit'), obs.get('verdict', 'unobserved'),
                   None if layout is None else layout['ok'], None if click is None else click['ok'],
                   obs.get('build'), cell['build_comparison']]
         rows.append('<tr>' + ''.join(f'<td>{esc(v)}</td>' for v in values) + '</tr>')
