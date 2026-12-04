@@ -3572,8 +3572,7 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="SPEC",
         help="one step, then a second snapshot: click:LOCATOR, hover:LOCATOR, scroll:DX,DY, or scroll-into:LOCATOR",
     )
-    observe.add_argument("--after-click", metavar="LOCATOR", help="alias for --after-action click:LOCATOR")
-    observe.add_argument("--after-out", help="write the second snapshot here; requires --after-action (or --after-click) and --out")
+    observe.add_argument("--after-out", help="write the second snapshot here; requires --after-action and --out")
     act = sub.add_parser("act", parents=[common], help="one declared action that re-queries a locator", allow_abbrev=False)
     act.add_argument("target", help="loopback URL; a snapshot ordinal is not accepted")
     act.add_argument("--action", required=True, choices=tuple(sorted(ACT_ACTIONS)))
@@ -3674,21 +3673,8 @@ def after_action_to_step(parsed: dict) -> dict:
     return parse_step(f"{kind}:{parsed['locator']}")
 
 
-def resolve_observe_after_action(args: argparse.Namespace) -> dict | None:
-    if args.after_action and args.after_click:
-        raise InspectError(
-            "pass only one of --after-action and --after-click",
-            "--after-click is an alias for --after-action click:LOCATOR",
-        )
-    if args.after_action:
-        return parse_after_action(args.after_action)
-    if args.after_click:
-        return parse_after_action(f"click:{args.after_click.strip()}")
-    return None
-
-
 def _check_action_locator(locator: str | None) -> None:
-    """Shared by act and observe --after-click: an address from observe, never a snapshot ordinal."""
+    """Shared by act and observe --after-action: an address from observe, never a snapshot ordinal."""
     text = _frame_prefix((locator or "").strip())[1]
     if not text or text.startswith("h:"):
         raise InspectError(
@@ -3894,8 +3880,8 @@ def _parse_step(raw: str, index: int, origin: str | None = None, routes: dict | 
 
 
 def _check_step_args(args: argparse.Namespace) -> None:
-    if args.after_click is not None or args.after_out is not None:
-        raise InspectError("--step and --after-click cannot be combined", "use --step for every action")
+    if args.after_action is not None or args.after_out is not None:
+        raise InspectError("--step and --after-action cannot be combined", "use --step for every action")
     if args.out or not args.out_dir:
         raise InspectError("--step writes one file per snapshot, so it needs --out-dir and not --out", "pass --out-dir")
     if not Path(args.out_dir).is_dir():
@@ -3924,7 +3910,7 @@ def dispatch(args: argparse.Namespace) -> tuple[dict, str, int]:
         start_url = args.target
         legacy_steps = []
         if args.trail is not None:
-            if args.step or args.after_click is not None or args.after_action is not None:
+            if args.step or args.after_action is not None or args.after_out is not None:
                 raise InspectError("--trail cannot be combined with other steps", "use one sequence mode")
             if not args.routes:
                 raise InspectError("--trail needs --routes", "pass the routes JSON")
@@ -3942,7 +3928,7 @@ def dispatch(args: argparse.Namespace) -> tuple[dict, str, int]:
             legacy_steps = [_parse_step(item, index, origin_of(args.target), routes) for index, item in enumerate(args.step, 1)]
         steps: list = []
         want_run = False
-        after_action = resolve_observe_after_action(args)
+        after_action = parse_after_action(args.after_action) if args.after_action is not None else None
         if args.step and (after_action is not None or args.after_out is not None):
             raise InspectError(
                 "--step and --after-action cannot be combined",
@@ -3996,8 +3982,6 @@ def dispatch(args: argparse.Namespace) -> tuple[dict, str, int]:
                 )
             return payload, run_text(payload), 0 if payload.get("ok") else 2
         observations = session["observations"]
-        if args.after_click is not None and len(observations) == 2:
-            observations[1]["step"]["index"] = 2
         payload = observations[0]
         text_out = observe_text(payload)
         if len(observations) == 2:
