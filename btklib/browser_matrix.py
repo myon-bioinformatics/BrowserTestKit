@@ -28,20 +28,16 @@ import argparse
 import fnmatch
 import hashlib
 import html
-import io
 import json
 import math
 import re
-import struct
 import sys
-import zlib
 from pathlib import Path
 
 SCHEMA = 'btk-browser-matrix/1'
 MAX_INPUT_BYTES = 32 * 1024 * 1024
 _NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,80}')
 GAP, BACKGROUND, EMPTY = 8, (255, 255, 255, 255), (224, 224, 224, 255)
-_PNG_SIG = b'\x89PNG\r\n\x1a\n'
 
 # Direct script invocations are also supported by the existing CLI.
 if not __package__:
@@ -50,23 +46,12 @@ from btklib.image_backend import load_backend
 
 
 def decode_png(data: bytes, *, max_pixels: int = 4096 * 4096) -> tuple[int, int, list[bytes]]:
-    """Decode a PNG byte payload into ``(width, height, rows)`` of RGBA scanlines."""
-    if not isinstance(data, (bytes, bytearray)) or len(data) < 24 or data[:8] != _PNG_SIG:
-        raise ValueError('unrecognized image format (expected PNG)')
-    if data[12:16] != b'IHDR':
-        raise ValueError('invalid PNG header (missing IHDR)')
-    width, height = struct.unpack('>II', data[16:24])
-    if width < 1 or height < 1 or width * height > max_pixels:
-        raise ValueError(f'PNG dimensions {width}x{height} exceed allowed pixel limit ({max_pixels})')
-    backend = load_backend()
-    try:
-        image = backend.Image.open(io.BytesIO(data)).convert('RGBA')
-    except Exception as exc:
-        raise ValueError(f'failed to decode PNG: {exc}') from exc
-    rgba = image.tobytes()
-    stride = width * 4
-    rows = [rgba[y * stride:(y + 1) * stride] for y in range(height)]
-    return width, height, rows
+    """Use the locked PNG codec with the matrix-specific pixel budget."""
+    if not isinstance(data, (bytes, bytearray)):
+        raise ValueError("expected PNG bytes")
+    if type(max_pixels) is not int or max_pixels < 1:
+        raise ValueError("max_pixels must be a positive integer")
+    return load_backend().decode_png_rgba(data, max_pixels=max_pixels)
 
 
 def metrics(reference, candidate, background=(255, 255, 255)):
@@ -192,13 +177,10 @@ def tile(width, height, rows, tile_w, tile_h):
 
 
 def encode_png(width, height, rgba):
-    """8-bit RGBA PNG (filter 0); deterministic for the same pixels."""
-    def chunk(kind, body):
-        return struct.pack('>I', len(body)) + kind + body + struct.pack('>I', zlib.crc32(kind + body) & 0xFFFFFFFF)
-    stride = width * 4
-    raw = b''.join(b'\x00' + rgba[y * stride:(y + 1) * stride] for y in range(height))
-    return (_PNG_SIG + chunk(b'IHDR', struct.pack('>IIBBBBB', width, height, 8, 6, 0, 0, 0))
-            + chunk(b'IDAT', zlib.compress(raw, 9)) + chunk(b'IEND', b''))
+    """Encode the matrix's RGBA tuple using the canonical PNG codec."""
+    backend = load_backend()
+    return backend.encode_png(backend.Image.frombytes("RGBA", (width, height), rgba),
+                              compress_level=9)
 
 
 def _blank(width, height, color):

@@ -44,6 +44,45 @@ def test_image_consumers_use_one_locked_backend(tmp_path, monkeypatch):
         image_diff.load(str(image_path))
 
 
+def test_matrix_png_codec_delegates_without_changing_pixels_or_wire_format(monkeypatch):
+    from unittest.mock import patch
+
+    backend = bm.load_backend()
+    rgba = bytes([255, 0, 127, 0, 0, 128, 255, 64, 1, 2, 3, 255, 7, 8, 9, 128])
+    expected = backend.encode_png(backend.Image.frombytes("RGBA", (2, 2), rgba),
+                                  compress_level=9)
+    # Independently inspect the format rather than relying on two calls to the same encoder.
+    import struct
+    import zlib
+    assert expected[:8] == b"\x89PNG\r\n\x1a\n"
+    chunks = []
+    offset = 8
+    while offset < len(expected):
+        length = struct.unpack_from(">I", expected, offset)[0]
+        kind = expected[offset + 4:offset + 8]
+        body = expected[offset + 8:offset + 8 + length]
+        crc = struct.unpack_from(">I", expected, offset + 8 + length)[0]
+        assert crc == zlib.crc32(kind + body)
+        chunks.append((kind, body))
+        offset += 12 + length
+    assert [kind for kind, _ in chunks] == [b"IHDR", b"IDAT", b"IEND"]
+    assert chunks[0][1] == struct.pack(">IIBBBBB", 2, 2, 8, 6, 0, 0, 0)
+    assert zlib.decompress(chunks[1][1]) == b"\x00" + rgba[:8] + b"\x00" + rgba[8:]
+    with patch.object(backend, "encode_png", wraps=backend.encode_png) as encode:
+        assert bm.encode_png(2, 2, rgba) == expected
+        assert encode.call_args.kwargs == {"compress_level": 9}
+    with patch.object(backend, "decode_png_rgba", wraps=backend.decode_png_rgba) as decode:
+        assert bm.decode_png(expected, max_pixels=4) == (2, 2, [rgba[:8], rgba[8:]])
+        decode.assert_called_once_with(expected, max_pixels=4)
+    for limit in (0, -1, True, None):
+        with pytest.raises(ValueError, match="max_pixels"):
+            bm.decode_png(expected, max_pixels=limit)
+    with pytest.raises(ValueError):
+        bm.decode_png(expected[:-5])
+    with pytest.raises(ValueError):
+        bm.encode_png(2, 2, rgba[:-1])
+
+
 def test_encode_decode_png_and_metrics_roundtrip():
     red = (4, 4, bytes((255, 0, 0, 255)) * 16)
     blue = (4, 4, bytes((0, 0, 255, 255)) * 16)
@@ -56,9 +95,9 @@ def test_encode_decode_png_and_metrics_roundtrip():
     diff = bm.metrics(red, blue)
     assert diff['rgb_mae'] == pytest.approx(170.0)
     assert diff['exact_rgba_pixels'] == 0
-    with pytest.raises(ValueError, match='unrecognized'):
+    with pytest.raises(ValueError, match='PNG'):
         bm.decode_png(b'not a png')
-    with pytest.raises(ValueError, match='pixel limit'):
+    with pytest.raises(ValueError, match='limit'):
         bm.decode_png(raw, max_pixels=4)
 
 
