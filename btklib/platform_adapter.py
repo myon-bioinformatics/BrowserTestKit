@@ -36,8 +36,27 @@ LAYOUT_JS = r"""cfg => {
       failed.push('invisible:' + selector);
     if (r.left < -.5 || r.right > innerWidth + .5 || r.top < -.5 || r.bottom > innerHeight + .5)
       failed.push('outside:' + selector);
-    // Invisible Flutter accessibility labels do not share the painted glyph geometry.
-    if (!cfg.flutter_semantics && e.scrollWidth > e.clientWidth + .5) failed.push('clipped:' + selector);
+    // Invisible Flutter accessibility labels do not share painted glyph geometry.
+    // SVG graphics have no CSS layout/scroll box of their own: their CSSOM
+    // scrollWidth and clientWidth can use incompatible measurements when scaled.
+    // Check the actual screen rectangle against clipping SVG viewports instead.
+    if (!cfg.flutter_semantics) {
+      let clipped = false;
+      if (e instanceof SVGGraphicsElement && e.ownerSVGElement && !(e instanceof SVGSVGElement)) {
+        for (let viewport = e.ownerSVGElement; viewport; viewport = viewport.ownerSVGElement) {
+          if (getComputedStyle(viewport).overflow === 'visible') continue;
+          const v = viewport.getBoundingClientRect();
+          if (r.left < v.left - .5 || r.right > v.right + .5 ||
+              r.top < v.top - .5 || r.bottom > v.bottom + .5) {
+            clipped = true;
+            break;
+          }
+        }
+      } else {
+        clipped = e.scrollWidth > e.clientWidth + .5;
+      }
+      if (clipped) failed.push('clipped:' + selector);
+    }
     boxes.push({selector, x:r.x, y:r.y, width:r.width, height:r.height});
   }
   for (let i=0;i<boxes.length;i++) for(let j=i+1;j<boxes.length;j++) {
