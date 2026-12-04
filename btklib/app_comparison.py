@@ -113,7 +113,8 @@ def annotate(report, records, shot):
     report['guidance'] = GUIDANCE
     report['shot'] = shot
     report['observed_builds'] = sorted({o['build'] for o in observations.values() if o['build']})
-    for cell in report['cells']:
+    # Missing screenshots may still have measured verdicts; keep those facts in the same report.
+    for cell in (*report['cells'], *report['missing']):
         obs = observations.get((cell['page'], cell['env']))
         base = observations.get((cell['page'], report['reference']))
         cell['observation'] = obs

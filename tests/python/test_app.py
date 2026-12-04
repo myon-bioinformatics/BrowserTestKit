@@ -68,6 +68,23 @@ def test_unknown_build_unmeasured_shot_and_duplicate_records_are_not_assumed_suc
         app.annotate(report(), [record(), record()], 'width-384')
 
 
+def test_missing_screenshot_keeps_only_measured_observations():
+    data = report()
+    data['cells'] = data['cells'][:1]
+    data['missing'] = [
+        {'page': 'p', 'env': 'macOS-chromium-desktop'},
+        {'page': 'p', 'env': 'Windows-chromium-desktop'},
+    ]
+    data['envs'].append('Windows-chromium-desktop')
+    r = app.annotate(data, [record(), record('macOS', 'b', 'fail')], 'width-384')
+    assert r['missing'][0]['observation']['verdict'] == 'fail'
+    assert r['missing'][0]['observation']['build'] == 'b'
+    assert r['missing'][0]['build_comparison'] == 'different'
+    assert r['missing'][1]['observation'] is None
+    assert r['missing'][1]['build_comparison'] == 'unknown'
+    assert r['coverage'] == {'expected': 3, 'captured': 1, 'missing': 2}
+
+
 def test_evidence_html_escapes_observed_values():
     r = app.annotate(report(), [record(build='<script>alert(1)</script>')], 'initial')
     rendered = app.evidence_html(r)
