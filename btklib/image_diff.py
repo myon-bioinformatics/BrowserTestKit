@@ -11,35 +11,15 @@ Source forms: PATH or ZIP::member. Exit 0 = identical (within --tolerance), 1 = 
 """
 from __future__ import annotations
 
-import argparse, html, importlib.util, io, math, os, sys, unicodedata, zipfile
+import argparse, html, io, math, os, sys, unicodedata, zipfile
 from pathlib import Path
 
 
 MAX_INPUT_BYTES = 64 * 1024 * 1024
-_PILLOW_MIN = Path(__file__).resolve().parent.parent / "vendor" / "pillow_min" / "pillow_min.py"
-_IMAGE_BACKEND = None
-
-
-def _installed_backend_path():
-    """Locate wheel data via RECORD, including virtualenv and --prefix installs."""
-    from importlib.metadata import PackageNotFoundError, distribution
-
-    try:
-        installed = distribution("browser-test-kit-tools")
-    except PackageNotFoundError:
-        return _PILLOW_MIN
-    for entry in installed.files or ():
-        if entry.as_posix().endswith("share/browser-test-kit/pillow_min/pillow_min.py"):
-            candidate = Path(installed.locate_file(entry))
-            if candidate.is_file():
-                return candidate
-    # pip --target relocates the data directory alongside the top-level modules.
-    target = Path(__file__).resolve().parent.parent / "share/browser-test-kit/pillow_min/pillow_min.py"
-    return target if target.is_file() else _PILLOW_MIN
-
-
-if not _PILLOW_MIN.is_file():
-    _PILLOW_MIN = _installed_backend_path()
+# Direct script invocations are also supported by the existing CLI.
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from btklib.image_backend import load_backend
 
 
 def finite_positive(value: str) -> float:
@@ -50,29 +30,6 @@ def finite_positive(value: str) -> float:
     if not math.isfinite(number) or number <= 0:
         raise argparse.ArgumentTypeError('value must be finite and positive')
     return number
-
-
-def _require_image_backend():
-    global _IMAGE_BACKEND
-    if sys.version_info < (3, 11):
-        print("image_diff: Python >=3.11 is required for image features", file=sys.stderr)
-        raise SystemExit(2)
-    if _IMAGE_BACKEND is not None:
-        return _IMAGE_BACKEND
-    if not _PILLOW_MIN.is_file():
-        print(
-            "image_diff: vendored pillow_min.py is missing (see vendor.lock.json)",
-            file=sys.stderr,
-        )
-        raise SystemExit(2)
-    spec = importlib.util.spec_from_file_location("pillow_min", _PILLOW_MIN)
-    if spec is None or spec.loader is None:
-        print("image_diff: failed to load vendored pillow_min.py", file=sys.stderr)
-        raise SystemExit(2)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    _IMAGE_BACKEND = module
-    return module
 
 
 def parse_clip(value: str) -> tuple[float, float, float, float]:
@@ -91,7 +48,7 @@ def parse_clip(value: str) -> tuple[float, float, float, float]:
 
 
 def load(spec: str):
-    backend = _require_image_backend()
+    backend = load_backend()
     Image = backend.Image
 
     if "::" in spec:
@@ -139,7 +96,7 @@ def scaled_clip_box(
 
 
 def compare(image_a, image_b, clip=None, viewport_width=None, tolerance=0):
-    backend = _require_image_backend()
+    backend = load_backend()
     ImageChops = backend.ImageChops
 
     if image_a.size != image_b.size:

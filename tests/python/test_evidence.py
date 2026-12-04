@@ -2162,16 +2162,8 @@ def test_keyboard_interrupt_is_reported_as_interrupted_at_session_finish(tmp_pat
 FIXTURES = ROOT / "tests" / "fixtures" / "image_diff"
 GOLDEN = json.loads((FIXTURES / "golden.json").read_text(encoding="utf-8"))
 BROWSER_TEST_KIT_IMAGE_DIFF_SCRIPT = ROOT / "btklib" / "image_diff.py"
-PILLOW_MIN = ROOT / "vendor" / "pillow_min" / "pillow_min.py"
-spec_browser_test_kit_image_diff = importlib.util.spec_from_file_location("image_diff", BROWSER_TEST_KIT_IMAGE_DIFF_SCRIPT)
-image_diff = importlib.util.module_from_spec(spec_browser_test_kit_image_diff)
-assert spec_browser_test_kit_image_diff.loader
-spec_browser_test_kit_image_diff.loader.exec_module(image_diff)
-
-pm_spec = importlib.util.spec_from_file_location("pillow_min", PILLOW_MIN)
-pillow_min = importlib.util.module_from_spec(pm_spec)
-assert pm_spec.loader
-pm_spec.loader.exec_module(pillow_min)
+from btklib import image_backend, image_diff
+pillow_min = image_backend.load_backend()
 
 
 def run_image_diff(*argv: str) -> cli_args.CliResult:
@@ -2298,14 +2290,12 @@ def test_tolerance_out_of_range_exit_two() -> None:
     assert run_image_diff(str(left), str(left), "--tolerance", "-1").returncode == 2
 
 
-def test_missing_pillow_min_exit_two(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_missing_pillow_min_fails_closed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     left = FIXTURES / "square_4.png"
     missing = tmp_path / "missing_pillow_min.py"
-    monkeypatch.setattr(image_diff, "_PILLOW_MIN", missing)
-    monkeypatch.setattr(image_diff, "_IMAGE_BACKEND", None)
-    with pytest.raises(SystemExit) as error:
+    monkeypatch.setattr(image_backend, "_backend_path", lambda: missing)
+    with pytest.raises(ValueError, match="vendored pillow_min.py is missing"):
         image_diff.load(str(left))
-    assert error.value.code == 2
 
 
 def test_missing_pillow_min_cli_exit_two() -> None:
@@ -2319,8 +2309,8 @@ def test_missing_pillow_min_cli_exit_two() -> None:
         mod = importlib.util.module_from_spec(spec)
         assert spec.loader
         spec.loader.exec_module(mod)
-        mod._PILLOW_MIN = Path({repr(str(ROOT / "missing-pillow-min.py"))})
-        mod._IMAGE_BACKEND = None
+        from btklib import image_backend
+        image_backend._backend_path = lambda: Path({repr(str(ROOT / "missing-pillow-min.py"))})
         raise SystemExit(mod.main([{repr(str(left))}, {repr(str(left))}]))
         """
     )
@@ -2419,7 +2409,7 @@ def test_vendored_pillow_min_matches_lock() -> None:
         e for e in lock["files"]
         if e["destination"] == "vendor/pillow_min/pillow_min.py"
     )
-    data = PILLOW_MIN.read_bytes()
+    data = (ROOT / "vendor/pillow_min/pillow_min.py").read_bytes()
     import hashlib
     assert entry["sha256"] == hashlib.sha256(data).hexdigest()
     assert entry["ref"] == "main"  # 🔁 own sources follow main

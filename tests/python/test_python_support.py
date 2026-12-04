@@ -87,6 +87,18 @@ def test_built_wheel_image_diff_outside_checkout(tmp_path, layout):
             assert result.returncode == golden[name]['returncode'], result.stderr
             assert result.stdout.strip() == golden[name]['stdout']
             assert result.stderr == ''
+        program = (
+            'from btklib import image_backend, image_diff, browser_matrix; '
+            'from pathlib import Path; import sys; '
+            'backend = image_backend.load_backend(); '
+            'assert backend is image_diff.load_backend() is browser_matrix.load_backend(); '
+            'image = image_diff.load(sys.argv[1]); '
+            'w, h, rows = browser_matrix.decode_png(Path(sys.argv[1]).read_bytes()); '
+            'assert image.size == (w, h) and image.tobytes() == b"".join(rows)'
+        )
+        result = cli_args.run_cli('-c', program, fixtures / 'identical_a.png',
+                                  python_options=('-S',), cwd=tmp_path, env=env, timeout=30)
+        assert result.returncode == 0, result.stderr
 
 
 def test_removed_shared_tools_are_not_reintroduced_by_layout_migration():
@@ -107,7 +119,7 @@ def test_removed_shared_tools_are_not_reintroduced_by_layout_migration():
 # Only the root single-file module and btklib package are distributed.
 # check_png, check_evidence, check_capture_evidence, write_capture_evidence, probe_capture_rejections, page_inspect
 # and pw_install_plan are btk.py now (check-png, ..., observe, plan): their files were removed on purpose.
-SPECIALISTS = ('app_comparison app_digest btk_events evidence_board html_builder image_diff jsonl_digest '
+SPECIALISTS = ('app_comparison app_digest btk_events evidence_board html_builder image_backend image_diff jsonl_digest '
           'mirror_check page_text platform_adapter platform_probe pytest_btk_events terminal_browser').split()
 
 

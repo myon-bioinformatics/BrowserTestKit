@@ -1,15 +1,13 @@
 """Guard source-preserving branding and relative fixture icon references."""
-import importlib.util, json, re, sys, unittest
+import json, re, sys, unittest
 from hashlib import sha256; from html.parser import HTMLParser; from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 BRAND = ROOT / "docs/assets/brand"
 MANIFEST = json.loads((BRAND / "manifest.json").read_text(encoding="utf-8"))
-PILLOW_MIN = ROOT / "vendor/pillow_min/pillow_min.py"
-spec = importlib.util.spec_from_file_location("brand_pillow_min", PILLOW_MIN)
-assert spec is not None and spec.loader is not None
-pillow_min = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(pillow_min)
+sys.path.insert(0, str(ROOT))
+from btklib.image_backend import load_backend
+pillow_min = load_backend()
 Image = pillow_min.Image
 
 # Frozen decoded RGB baselines for the reviewed artwork in PR #111. These are

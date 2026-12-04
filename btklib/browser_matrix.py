@@ -28,7 +28,6 @@ import argparse
 import fnmatch
 import hashlib
 import html
-import importlib.util
 import io
 import json
 import math
@@ -44,40 +43,10 @@ _NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,80}')
 GAP, BACKGROUND, EMPTY = 8, (255, 255, 255, 255), (224, 224, 224, 255)
 _PNG_SIG = b'\x89PNG\r\n\x1a\n'
 
-_PILLOW_MIN = Path(__file__).resolve().parent.parent / 'vendor' / 'pillow_min' / 'pillow_min.py'
-_IMAGE_BACKEND = None
-
-
-def _installed_backend_path() -> Path:
-    from importlib.metadata import PackageNotFoundError, distribution
-
-    try:
-        installed = distribution('browser-test-kit-tools')
-    except PackageNotFoundError:
-        return _PILLOW_MIN
-    for entry in installed.files or ():
-        if entry.as_posix().endswith('share/browser-test-kit/pillow_min/pillow_min.py'):
-            candidate = Path(installed.locate_file(entry))
-            if candidate.is_file():
-                return candidate
-    target = Path(__file__).resolve().parent.parent / 'share/browser-test-kit/pillow_min/pillow_min.py'
-    return target if target.is_file() else _PILLOW_MIN
-
-
-def _load_pillow_min():
-    global _IMAGE_BACKEND
-    if _IMAGE_BACKEND is not None:
-        return _IMAGE_BACKEND
-    path = _PILLOW_MIN if _PILLOW_MIN.is_file() else _installed_backend_path()
-    if not path.is_file():
-        raise ValueError('vendored pillow_min.py is missing (see vendor.lock.json)')
-    spec = importlib.util.spec_from_file_location('btk_browser_matrix_pillow_min', path)
-    if spec is None or spec.loader is None:
-        raise ValueError(f'cannot load pillow_min from {path}')
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    _IMAGE_BACKEND = module
-    return module
+# Direct script invocations are also supported by the existing CLI.
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from btklib.image_backend import load_backend
 
 
 def decode_png(data: bytes, *, max_pixels: int = 4096 * 4096) -> tuple[int, int, list[bytes]]:
@@ -89,7 +58,7 @@ def decode_png(data: bytes, *, max_pixels: int = 4096 * 4096) -> tuple[int, int,
     width, height = struct.unpack('>II', data[16:24])
     if width < 1 or height < 1 or width * height > max_pixels:
         raise ValueError(f'PNG dimensions {width}x{height} exceed allowed pixel limit ({max_pixels})')
-    backend = _load_pillow_min()
+    backend = load_backend()
     try:
         image = backend.Image.open(io.BytesIO(data)).convert('RGBA')
     except Exception as exc:

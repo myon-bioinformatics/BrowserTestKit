@@ -27,6 +27,23 @@ def _write_shot(root: Path, page: str, env: str, png: bytes, shot: str = 'width-
     return path
 
 
+def test_image_consumers_use_one_locked_backend(tmp_path, monkeypatch):
+    from btklib import image_backend, image_diff
+
+    backend = image_backend.load_backend()
+    assert bm.load_backend() is image_diff.load_backend() is backend
+    assert Path(backend.__file__).resolve() == ROOT / "vendor/pillow_min/pillow_min.py"
+    raw = _solid_png(2, 2, (1, 2, 3, 255))
+    image_path = tmp_path / "input.png"
+    image_path.write_bytes(raw)
+    assert b"".join(bm.decode_png(raw)[2]) == image_diff.load(str(image_path)).tobytes()
+    monkeypatch.setattr(image_backend, "_backend_path", lambda: tmp_path / "missing.py")
+    with pytest.raises(ValueError, match="vendored pillow_min.py is missing"):
+        bm.decode_png(raw)
+    with pytest.raises(ValueError, match="vendored pillow_min.py is missing"):
+        image_diff.load(str(image_path))
+
+
 def test_encode_decode_png_and_metrics_roundtrip():
     red = (4, 4, bytes((255, 0, 0, 255)) * 16)
     blue = (4, 4, bytes((0, 0, 255, 255)) * 16)
