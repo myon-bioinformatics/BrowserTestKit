@@ -19,8 +19,8 @@ cannot send the gesture gives status "unsupported" with btk's reason, never a sk
 
 CLI (offline, assert-late): check saved `ui-contract/1` records.
 
-    python -S tools/ui_contracts.py check records.json               # one record, a list, or JSON lines
-    python -S tools/ui_contracts.py check --viewports records.json   # also require 390x844 and 1440x900 per contract
+    python -S -m btklib.ui_contracts check records.json               # one record, a list, or JSON lines
+    python -S -m btklib.ui_contracts check --viewports records.json   # also require 390x844 and 1440x900 per contract
 
 Exit codes: 0 every record passed or is unsupported, 1 a record failed (or a viewport is
 missing with --viewports), 2 input error (unreadable, not ui-contract/1, or status

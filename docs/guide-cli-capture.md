@@ -2,7 +2,7 @@
 
 The common BrowserTestKit command `btklib/guide_cli_capture.py` runs **the repository's real CLI** before recording a browser GIF. It does not simulate a shell or invent the program's output. It uses:
 
-- **CPython** for Python entry scripts, or the **parent's existing `njs_launch.py`** for Node scripts (pass its checked-out path via `--njs-launch`).
+- **CPython** for Python entry scripts and `python -S -m btklib.<module>`, or the **parent's existing `njs_launch.py`** for Node scripts (pass its checked-out path via `--njs-launch`).
 - **PySaiyanWeBoo `page_document`** for terminal-themed presentation. There is no second HTML/CSS renderer.
 - **BrowserTestKit `evidence_gif.py`** for Chromium screenshots and PSWB's browser GIF encoder. Existing `--max-frames`, canvas and output receipts remain authoritative.
 

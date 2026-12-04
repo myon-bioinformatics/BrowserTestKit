@@ -7,16 +7,16 @@ Absorbs patterns from SeleniumBase (highlight overlays), Callstack agent-device
 
 Stdlib-only; runs under ``python -S``::
 
-    python -S tools/element_overlay.py --file dom.json --format svg --out overlay.svg
-    python -S tools/element_overlay.py --file dom.json --find "submit" --format tap
-    python -c "import element_overlay; print(element_overlay.build_highlight_css(['#submit-btn']))"
-    python -S tools/element_overlay.py --file dom.json --format svg --shape ellipse --label-field name --spotlight
+    python -S -m btklib.element_overlay --file dom.json --format svg --out overlay.svg
+    python -S -m btklib.element_overlay --file dom.json --find "submit" --format tap
+    python -c "from btklib import element_overlay; print(element_overlay.build_highlight_css(['#submit-btn']))"
+    python -S -m btklib.element_overlay --file dom.json --format svg --shape ellipse --label-field name --spotlight
 
 🔲 Marks for slides and README GIFs: ``mark_svg(marks, viewport)`` draws ``rect`` / ``ellipse`` / ``triangle`` around a box or an
 ``arrow`` at it, with an optional callout ``label`` (Meiryo), a number badge and a ``spotlight`` that dims everything else.
 A label's look is ``label_style``: ``pill`` (default, opaque), ``band`` (a caption strip outside the viewport),
 ``cushion`` (a semi-transparent seat), or ``outline`` (white letters with a dark edge).
-``tools/evidence_gif.py``'s 🔲 frame step and ``--format svg --shape`` here draw with this one function.
+``btklib/evidence_gif.py``'s 🔲 frame step and ``--format svg --shape`` here draw with this one function.
 
 Exit codes: 0 OK; 1 assertion failure or no search match; 2 usage or input error.
 """
