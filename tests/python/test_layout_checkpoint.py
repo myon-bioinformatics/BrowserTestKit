@@ -308,3 +308,41 @@ def test_html_scroll_clipping_still_fails(checkpoint_page):
         </div>""")
     result = pa.layout_checkpoint(page, ["#box"], targets=[], duration_ms=48)
     assert result["complete"] and result["failed"] == ["clipped:#box"], result
+
+
+@pytest.mark.parametrize("inner,expected", [
+    ({"x": 10, "y": 20, "width": 100, "height": 50}, True),
+    ({"x": 9.5, "y": 20, "width": 100, "height": 50}, True),
+    ({"x": 9, "y": 20, "width": 100, "height": 50}, False),
+    ({"x": 10, "y": 19, "width": 100, "height": 50}, False),
+    ({"x": 10, "y": 20, "width": 101, "height": 50}, False),
+    ({"x": 10, "y": 20, "width": 100, "height": 51}, False),
+    ({"x": 10, "y": 20, "width": 0, "height": 50}, False),
+    ({"x": float("nan"), "y": 20, "width": 1, "height": 1}, False),
+    (None, False),
+])
+def test_contains_box(inner, expected):
+    assert pa.contains_box(dict(x=10, y=20, width=100, height=50), inner) is expected
+
+
+@pytest.mark.parametrize("box,expected", [
+    (None, False),
+    (dict(x=0, y=0, width=0, height=10), False),
+    (dict(x=-.1, y=0, width=10, height=10), False),
+    (dict(x=0, y=899, width=10, height=10), False),
+    (dict(x=1275, y=0, width=10, height=10), False),
+    (dict(x=0, y=0, width=1280, height=900), True),
+])
+def test_assert_in_view_requires_whole_box(box, expected):
+    from types import SimpleNamespace
+
+    calls = []
+    locator = SimpleNamespace(scroll_into_view_if_needed=lambda: calls.append("scroll"),
+                              bounding_box=lambda: box)
+    page = SimpleNamespace(viewport_size={"width": 1280, "height": 900})
+    if expected:
+        pa.assert_in_view(locator, page)
+    else:
+        with pytest.raises(AssertionError):
+            pa.assert_in_view(locator, page)
+    assert calls == ["scroll"]
