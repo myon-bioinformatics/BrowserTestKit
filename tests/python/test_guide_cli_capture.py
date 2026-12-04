@@ -39,6 +39,24 @@ def test_real_python_process_and_receipt(tmp_path):
     assert not gif.exists()
 
 
+def test_repository_plan_runs_both_canonical_entry_points(tmp_path):
+    gif = tmp_path / "demo.gif"
+    assert capture.capture(ROOT, ROOT / "docs/guide-cli-demo.json", gif, prepare_only=True)
+    receipt = json.loads((tmp_path / "demo-cli.json").read_text(encoding="utf-8"))
+    entries = [ROOT / "btk.py", ROOT / "btklib/jsonl_digest.py"]
+    assert [step["entry_sha256"] for step in receipt["steps"]] == [
+        hashlib.sha256(entry.read_bytes()).hexdigest() for entry in entries
+    ]
+
+
+@pytest.mark.parametrize("module", ["os", "btklib../other", "btklib.module.nested"])
+def test_refuses_module_outside_the_direct_btklib_package(tmp_path, module):
+    step = {"label": "CLI", "argv": ["python", "-S", "-m", module],
+            "expect_stdout_contains": "usage:"}
+    with pytest.raises(ValueError, match="direct btklib"):
+        capture.execute(tmp_path, step, njs_launch=None, timeout=5)
+
+
 def test_render_reuses_pswb_terminal_document(tmp_path):
     plan, gif = prepare(tmp_path)
     record = capture.execute(tmp_path, capture.load_plan(plan)[0], njs_launch=None, timeout=5)
