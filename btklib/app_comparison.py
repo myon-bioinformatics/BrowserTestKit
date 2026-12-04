@@ -1,6 +1,6 @@
 """Join published-app screenshots, planned coverage and measured observations.
 
-Uses BrowserTestKit's canonical ``tools/browser_matrix.py`` without downloading
+Uses BrowserTestKit's canonical ``btklib/browser_matrix.py`` without downloading
 dependencies. Pixel differences are diagnostic only and never override platform-probe verdicts.
 """
 from __future__ import annotations
@@ -149,7 +149,7 @@ def load_browser_matrix():
     from btklib import browser_matrix
 
     if Path(browser_matrix.__file__).resolve() != Path(__file__).resolve().with_name('browser_matrix.py'):
-        raise ImportError('browser_matrix must come from the BrowserTestKit tools directory')
+        raise ImportError('browser_matrix must come from the BrowserTestKit btklib directory')
     return browser_matrix
 
 

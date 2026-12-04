@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-TOOLS = Path(__file__).resolve().parents[2] / "tools"
+TOOLS = Path(__file__).resolve().parents[2]
 _spec = importlib.util.spec_from_file_location("cli_args", Path(__file__).resolve().parents[2] / "vendor" / "cli_args.py")
 cli_args = importlib.util.module_from_spec(_spec)
 sys.modules["cli_args"] = cli_args

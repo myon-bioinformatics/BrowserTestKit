@@ -2,14 +2,14 @@ name: Platform matrix
 
 # Measure the same fixture on Windows, macOS and Linux x Chromium/Firefox/WebKit
 # (+ branded Chrome/Edge) x desktop/iPhone/Pixel x headless/headed, then build one
-# tabbed page to compare them (tools/platform_probe.py, issue #89).
+# tabbed page to compare them (btklib/platform_probe.py, issue #89).
 on:
   pull_request:
     paths:
       - fixtures/platform_probe.html
-      - tools/platform_probe.py
-      - tools/platform_adapter.py
-      - tools/platform_facts.js
+      - btklib/platform_probe.py
+      - btklib/platform_adapter.py
+      - btklib/platform_facts.js
       - tests/python/test_platform*
       - js.lock.json
       - vendor/js/**

@@ -322,7 +322,7 @@ def _cmd_collect_platform_matrix(args: argparse.Namespace) -> int:
     status_file.parent.mkdir(parents=True, exist_ok=True)
     mode = "headed" if (args.headed or args.mode == "headed") else args.mode
     status = int(status_file.read_text(encoding="utf-8")) if (mode == "headed" and status_file.is_file()) else 0
-    probe = [sys.executable, "tools/platform_probe.py"]
+    probe = [sys.executable, "-m", "btklib.platform_probe"]
     if mode in ("headless", "all"):
         for browser in ("chromium", "firefox", "webkit"):
             for profile in ("desktop", "iphone", "pixel"):
@@ -347,7 +347,7 @@ def _cmd_collect_platform_matrix(args: argparse.Namespace) -> int:
                 print(f"::warning title=platform-matrix {args.os}::channel {channel} not measured")
     if status_file.is_file():
         status_file.unlink()
-    summary_res = _run([sys.executable, "-S", "tools/platform_probe.py", "summary", "platform-results"], cwd=ROOT, check=False, capture=True)
+    summary_res = _run([sys.executable, "-S", "-m", "btklib.platform_probe", "summary", "platform-results"], cwd=ROOT, check=False, capture=True)
     summary_text = summary_res.stdout
     (ROOT / "summary.txt").write_text(summary_text, encoding="utf-8")
     _append_step_summary(summary_text)
@@ -379,9 +379,9 @@ def _cmd_verify_offline_recovery(args: argparse.Namespace) -> int:
 def _cmd_render_platform_matrix(_args: argparse.Namespace) -> int:
     out_dir = ROOT / "platform-matrix"
     out_dir.mkdir(parents=True, exist_ok=True)
-    _run([sys.executable, "-S", "tools/platform_probe.py", "merge", "platform-results", "--out", "platform-matrix/dataset.json"], cwd=ROOT)
-    _run([sys.executable, "tools/platform_probe.py", "render", "platform-matrix/dataset.json", "--out", "platform-matrix/index.html"], cwd=ROOT)
-    summary_res = _run([sys.executable, "-S", "tools/platform_probe.py", "summary", "platform-matrix/dataset.json"], cwd=ROOT, check=False, capture=True)
+    _run([sys.executable, "-S", "-m", "btklib.platform_probe", "merge", "platform-results", "--out", "platform-matrix/dataset.json"], cwd=ROOT)
+    _run([sys.executable, "-m", "btklib.platform_probe", "render", "platform-matrix/dataset.json", "--out", "platform-matrix/index.html"], cwd=ROOT)
+    summary_res = _run([sys.executable, "-S", "-m", "btklib.platform_probe", "summary", "platform-matrix/dataset.json"], cwd=ROOT, check=False, capture=True)
     (out_dir / "summary.txt").write_text(summary_res.stdout, encoding="utf-8")
     _append_step_summary(summary_res.stdout)
     return 0

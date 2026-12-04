@@ -13,7 +13,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURES = ROOT / "tests" / "fixtures" / "ui_contracts"
-_spec = importlib.util.spec_from_file_location("ui_contracts", ROOT / "tools" / "ui_contracts.py")
+_spec = importlib.util.spec_from_file_location("ui_contracts", ROOT / "btklib" / "ui_contracts.py")
 uc = importlib.util.module_from_spec(_spec)
 assert _spec.loader
 _spec.loader.exec_module(uc)
@@ -238,10 +238,10 @@ def test_cli_runs_as_a_script_without_site(tmp_path):
     import subprocess
     path = tmp_path / "r.json"
     path.write_text(json.dumps(_record(status="fail", checks=[{"name": "opens", "ok": False}])), encoding="utf-8")
-    done = subprocess.run([sys.executable, "-S", str(ROOT / "tools" / "ui_contracts.py"), "check", str(path)], capture_output=True, text=True)
+    done = subprocess.run([sys.executable, "-S", str(ROOT / "btklib" / "ui_contracts.py"), "check", str(path)], capture_output=True, text=True)
     assert done.returncode == 1 and done.stdout.startswith("fail dialog")
-    assert "btk" not in subprocess.run([sys.executable, "-S", "-c", f"import sys; sys.path.insert(0, {str(ROOT / 'tools')!r}); "
-                                        "import ui_contracts; ui_contracts.load; print(' '.join(sorted(sys.modules)))"],
+    assert "btk" not in subprocess.run([sys.executable, "-S", "-c", f"import sys; sys.path.insert(0, {str(ROOT)!r}); "
+                                        "import btklib.ui_contracts as ui_contracts; ui_contracts.load; print(' '.join(sorted(sys.modules)))"],
                                        capture_output=True, text=True).stdout.split()
 
 
