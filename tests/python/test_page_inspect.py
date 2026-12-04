@@ -1481,7 +1481,7 @@ def test_page_keyboard_press_does_not_take_a_timeout():
 
 
 # ═══ · page inspect routes ═══════════════════════════════════════════════════════════════════════════════
-# btk.py emoji routes: pages discovers same-origin pages, observe --trail and goto take emoji, and the trail grammar matches route_trail.py.
+# btk.py pages discovers same-origin pages; route_trail plans ordered URLs and observe records them.
 
 def _load(name, path):
     spec = importlib.util.spec_from_file_location(name, path)
@@ -1505,21 +1505,6 @@ def write_routes(tmp_path, data):
     return str(path)
 
 
-def test_trail_grammar_matches_route_trail():
-    for trail in ["🏠 → 🗺", "🏠 -> 🗺 -> 🌍", "🏠 ↔ 🗺", "🏠 <-> 🗺 → 🌍", "🏠 ↔ 🗺 ↔ 🌍 → 🏠"]:
-        expected = [route_trail.norm(step) for step in route_trail.parse_trail(trail)]
-        assert btk_page_inspect_routes.parse_trail(trail) == expected, trail
-
-
-def test_trail_must_alternate_pages_and_arrows():
-    with pytest.raises(btk_page_inspect_routes.InspectError) as no_start:
-        btk_page_inspect_routes.parse_trail("→ 🗺")
-    assert "alternate" in str(no_start.value)
-    with pytest.raises(btk_page_inspect_routes.InspectError) as no_end:
-        btk_page_inspect_routes.parse_trail("🏠 →")
-    assert "alternate" in str(no_end.value)
-
-
 def test_routes_file_is_checked(tmp_path):
     assert btk_page_inspect_routes.load_routes(write_routes(tmp_path, {"/": "🏠", "/form.html": "🗺️"})) == {"🏠": "/", "🗺": "/form.html"}
     with pytest.raises(btk_page_inspect_routes.InspectError) as not_json:
@@ -1539,18 +1524,11 @@ def test_routes_file_is_checked(tmp_path):
     assert "1 to 30" in str(too_many.value)
 
 
-def test_routes_and_trail_flags_are_checked_before_any_browser_launch(tmp_path):
+def test_routes_and_retired_trail_flag_are_checked_before_any_browser_launch(tmp_path):
     url = "http://127.0.0.1:9/index.html"
     routes = write_routes(tmp_path, {"/index.html": "🏠", "/form.html": "🗺"})
-    no_routes = run_btk(["observe", url, "--trail", "🏠 → 🗺", "--out-dir", str(tmp_path)])
-    assert no_routes.returncode == 2 and "needs --routes" in no_routes.stderr
-    no_dir = run_btk(["observe", url, "--trail", "🏠 → 🗺", "--routes", routes])
-    assert no_dir.returncode == 2 and "--out-dir" in no_dir.stderr
-    mixed = run_btk(["observe", url, "--trail", "🏠 → 🗺", "--routes", routes, "--out-dir", str(tmp_path),
-                     "--step", "press - Enter"])
-    assert mixed.returncode == 2 and "cannot be combined" in mixed.stderr
-    unknown = run_btk(["observe", url, "--trail", "🏠 → 🌍", "--routes", routes, "--out-dir", str(tmp_path)])
-    assert unknown.returncode == 2 and "no route for emoji 🌍" in unknown.stderr
+    retired = run_btk(["observe", url, "--trail", "🏠 → 🗺", "--out-dir", str(tmp_path)])
+    assert retired.returncode == 2 and "unrecognized arguments" in retired.stderr
     no_routes_goto = run_btk(["act", url, "--action", "goto", "--text", "🗺", "--json"])
     assert no_routes_goto.returncode == 2 and "--routes" in no_routes_goto.stdout + no_routes_goto.stderr
     bad_goto = run_btk(["act", url, "--action", "goto", "--text", "🌍", "--routes", routes, "--json"])
@@ -1590,10 +1568,17 @@ def test_pages_then_trail_and_emoji_goto_drive_the_same_routes(site):
 
     out = work / "trail"
     out.mkdir()
-    trail = run_btk(["observe", f"{base}/index.html", "--trail", "🏠 → 🗺 → 🌍",
-                     "--routes", str(routes_file), "--out-dir", str(out), "--json"])
+    plan = route_trail.resolve("🏠 → 🗺 → 🌍",
+                               route_trail.load_registry(routes_file.read_text(encoding="utf-8")),
+                               base=base, hash_routing=False)
+    command = ["observe", plan[0]["url"], "--out-dir", str(out), "--json"]
+    for row in plan[1:]:
+        command.extend(["--step", "goto:" + row["url"]])
+    trail = run_btk(command)
     assert trail.returncode == 0, trail.stderr
     summary = json.loads(trail.stdout)
+    assert summary["schema"] == "btk-page-observe-run/1"
+    assert len(summary["comparisons"]) == len(summary["steps"]) == 2
     assert [Path(f).name for f in summary["files"]] == ["00-initial.json", "01-goto.json", "02-goto.json"]
     pages = [json.loads(Path(f).read_text(encoding="utf-8"))["url"].rsplit("/", 1)[1] for f in summary["files"]]
     assert pages == ["index.html", "form.html", "result.html"]
@@ -1784,7 +1769,7 @@ def test_redaction_removes_keys_tokens_and_bearer_values():
 
 def test_settle_needs_no_locator_and_is_declared_as_an_action(tmp_path):
     assert "settle" in btk.ACT_ACTIONS
-    assert btk._parse_step("settle - -", 1)["action"] == "settle"
+    assert btk.parse_step("settle")["action"] == "settle"
 
 
 def serve(directory: Path):
@@ -1913,19 +1898,19 @@ PAGE_INSPECT_STEPS_FORM = """<!doctype html><meta charset="utf-8"><title>form</t
 
 def test_step_arguments_are_checked_before_any_browser_launch(tmp_path):
     url = "http://127.0.0.1:9/form.html"
-    no_dir = run_btk(["observe", url, "--step", "click id:go"], cwd=tmp_path)
-    assert no_dir.returncode == 2 and "--out-dir" in no_dir.stderr
-    both = run_btk(["observe", url, "--step", "click id:go", "--out-dir", str(tmp_path), "--after-action", "click:id:go",
+    retired = run_btk(["observe", url, "--step", "click id:go"], cwd=tmp_path)
+    assert retired.returncode == 2 and "step must start with an action name" in retired.stderr
+    both = run_btk(["observe", url, "--step", "click:id:go", "--out-dir", str(tmp_path), "--after-action", "click:id:go",
                     "--after-out", str(tmp_path / "x.json"), "--out", str(tmp_path / "y.json")], cwd=tmp_path)
     assert both.returncode == 2 and "cannot be combined" in both.stderr
-    unknown = run_btk(["observe", url, "--step", "drag id:go", "--out-dir", str(tmp_path)], cwd=tmp_path)
-    assert unknown.returncode == 2 and "unknown action drag" in unknown.stderr
-    no_text = run_btk(["observe", url, "--step", "fill id:q", "--out-dir", str(tmp_path)], cwd=tmp_path)
-    assert no_text.returncode == 2 and "needs TEXT" in no_text.stderr
-    bad_wait = run_btk(["observe", url, "--step", "wait_for_timeout - soon", "--out-dir", str(tmp_path)], cwd=tmp_path)
+    unknown = run_btk(["observe", url, "--step", "bogus:id:go", "--out-dir", str(tmp_path)], cwd=tmp_path)
+    assert unknown.returncode == 2 and "unknown step action bogus" in unknown.stderr
+    no_text = run_btk(["observe", url, "--step", "fill:id:q", "--out-dir", str(tmp_path)], cwd=tmp_path)
+    assert no_text.returncode == 2 and "needs a value" in no_text.stderr
+    bad_wait = run_btk(["observe", url, "--step", "wait:timeout:soon", "--out-dir", str(tmp_path)], cwd=tmp_path)
     assert bad_wait.returncode == 2 and "milliseconds" in bad_wait.stderr
-    many = run_btk(["observe", url, "--out-dir", str(tmp_path)] + sum((["--step", "press - Enter"] for _ in range(21)), []), cwd=tmp_path)
-    assert many.returncode == 2 and "at most 20" in many.stderr
+    many = run_btk(["observe", url, "--out-dir", str(tmp_path)] + sum((["--step", "press:Enter"] for _ in range(btk.MAX_STEPS + 1)), []), cwd=tmp_path)
+    assert many.returncode == 2 and f"at most {btk.MAX_STEPS}" in many.stderr
 
 
 @pytest.mark.browser
@@ -1939,18 +1924,20 @@ def test_fill_then_click_writes_one_snapshot_per_step_and_hides_the_text(tmp_pat
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
         url = f"http://127.0.0.1:{server.server_port}/form.html"
-        done = run_btk(["observe", url, "--step", "fill id:q secret-value-42", "--step", "click id:go",
+        done = run_btk(["observe", url, "--step", "fill:id:q=secret-value-42", "--step", "click:id:go",
                         "--out-dir", str(out), "--json"], cwd=tmp_path)
     finally:
         server.shutdown()
     assert done.returncode == 0, done.stderr
     summary = json.loads(done.stdout)
-    assert summary["schema"] == "btk-page-observe-steps/1"
+    assert summary["schema"] == "btk-page-observe-run/1"
+    assert len(summary["comparisons"]) == len(summary["steps"]) == 2
+    assert "secret-value-42" not in done.stdout
     assert [Path(f).name for f in summary["files"]] == ["00-initial.json", "01-fill.json", "02-click.json"]
     initial, filled, clicked = (json.loads(Path(f).read_text(encoding="utf-8")) for f in summary["files"])
     assert initial["url"].endswith("/form.html") and "step" not in initial
-    assert filled["step"]["index"] == 2 and filled["step"]["action"] == "fill"
-    assert clicked["step"]["index"] == 3 and clicked["step"]["url_before"].endswith("/form.html")
+    assert filled["step"]["index"] == 1 and filled["step"]["action"] == "fill"
+    assert clicked["step"]["index"] == 2 and clicked["step"]["url_before"].endswith("/form.html")
     assert clicked["url"].endswith("/result.html") and clicked["step"]["url_after"].endswith("/result.html")
     for path in summary["files"]:
         assert "secret-value-42" not in Path(path).read_text(encoding="utf-8")
@@ -1959,9 +1946,9 @@ def test_fill_then_click_writes_one_snapshot_per_step_and_hides_the_text(tmp_pat
 
 def test_goto_step_needs_a_loopback_url_and_no_locator(tmp_path):
     url = "http://127.0.0.1:9/form.html"
-    no_url = run_btk(["observe", url, "--step", "goto -", "--out-dir", str(tmp_path)], cwd=tmp_path)
-    assert no_url.returncode == 2 and "needs TEXT" in no_url.stderr
-    remote = run_btk(["observe", url, "--step", "goto - http://example.com:80/", "--out-dir", str(tmp_path)], cwd=tmp_path)
+    no_url = run_btk(["observe", url, "--step", "goto", "--out-dir", str(tmp_path)], cwd=tmp_path)
+    assert no_url.returncode == 2 and "loopback URL" in no_url.stderr
+    remote = run_btk(["observe", url, "--step", "goto:http://example.com:80/", "--out-dir", str(tmp_path)], cwd=tmp_path)
     assert remote.returncode == 2 and "loopback" in remote.stderr
     direct = run_btk(["act", url, "--action", "goto", "--text", "http://example.com:80/", "--json"], cwd=tmp_path, timeout=60)
     assert direct.returncode == 2 and "loopback" in direct.stdout + direct.stderr
@@ -1978,7 +1965,7 @@ def test_goto_step_navigates_within_loopback(tmp_path):
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
         base = f"http://127.0.0.1:{server.server_port}"
-        done = run_btk(["observe", f"{base}/form.html", "--step", f"goto - {base}/result.html",
+        done = run_btk(["observe", f"{base}/form.html", "--step", f"goto:{base}/result.html",
                         "--out-dir", str(out), "--json"], cwd=tmp_path)
     finally:
         server.shutdown()
@@ -2003,8 +1990,10 @@ def test_emoji_trail_drives_goto_steps(tmp_path):
         base = f"http://127.0.0.1:{server.server_port}"
         trail = route_trail_page_inspect_steps.resolve("🏠 → 🗺", ROUTES, base=base, hash_routing=False)
         start, *rest = trail
-        steps = [f"goto - {row['url']}" for row in rest]
-        done = run_btk(["observe", start["url"], "--step", *steps, "--out-dir", str(out), "--json"], cwd=tmp_path)
+        command = ["observe", start["url"], "--out-dir", str(out), "--json"]
+        for row in rest:
+            command.extend(["--step", "goto:" + row["url"]])
+        done = run_btk(command, cwd=tmp_path)
     finally:
         server.shutdown()
     assert done.returncode == 0, done.stderr
@@ -2043,7 +2032,7 @@ def test_evidence_url_omits_values_and_keeps_path(url, expected):
 def test_navigation_validation_and_step_parsing_preserve_values():
     url = "http://127.0.0.1:8765/path" + SUFFIX
     assert btk.loopback_target(url) == url
-    assert btk._parse_step("goto - " + url, 1)["text"] == url
+    assert btk.parse_step("goto:" + url)["url"] == url
 
 
 @pytest.mark.parametrize("entrypoint", ["python", "node"])
@@ -2110,7 +2099,7 @@ def test_initial_goto_network_steps_and_compare_hide_values(tmp_path, private_si
     out = tmp_path / "snapshots"
     out.mkdir()
     done = run_btk(["observe", base + "/start.html" + SUFFIX,
-                    "--step", "goto - " + base + "/result.html" + SUFFIX,
+                    "--step", "goto:" + base + "/result.html" + SUFFIX,
                     "--out-dir", str(out), "--json"], entrypoint)
     assert done.returncode == 0, done.stdout + done.stderr
     assert_private_absent(done.stdout + done.stderr)
