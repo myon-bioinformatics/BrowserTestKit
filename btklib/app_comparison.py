@@ -63,9 +63,28 @@ def select_targets(adapter_dir, runners, *, pages=None, environments=('*',)):
     return selected, envs
 
 
+def environment_key(env):
+    """Screenshot directory identity, independent of headed/headless execution."""
+    return f"{env['os']}-{env.get('channel') or env['browser']}-{env['profile']}"
+
+
 def select_records(records, pages, envs):
     return [r for r in records if (r.get('target') or {}).get('adapter') in pages
-            and f"{r['env']['os']}-{r['env'].get('channel') or r['env']['browser']}-{r['env']['profile']}" in envs]
+            and environment_key(r['env']) in envs]
+
+
+def index_observations(records):
+    """Index app records once; never silently pick between ambiguous observations."""
+    indexed = {}
+    for record in records:
+        adapter = (record.get('target') or {}).get('adapter')
+        if not adapter:
+            continue
+        key = (adapter, environment_key(record['env']))
+        if key in indexed:
+            raise ValueError(f'ambiguous observations for {key}')
+        indexed[key] = record
+    return indexed
 
 
 def selection_arguments(parser):
@@ -103,13 +122,8 @@ def observation(record, shot):
 
 
 def annotate(report, records, shot):
-    observations = {}
-    for record in records:
-        env = record['env']
-        key = (record['target']['adapter'], f"{env['os']}-{env.get('channel') or env['browser']}-{env['profile']}")
-        if key in observations:
-            raise ValueError(f'ambiguous observations for {key}')
-        observations[key] = observation(record, shot)
+    observations = {key: observation(record, shot)
+                    for key, record in index_observations(records).items()}
     report['guidance'] = GUIDANCE
     report['shot'] = shot
     report['observed_builds'] = sorted({o['build'] for o in observations.values() if o['build']})
@@ -128,11 +142,12 @@ def annotate(report, records, shot):
 def evidence_html(report):
     esc = lambda x: html.escape(str(x))
     rows = []
-    for cell in report['cells']:
+    for cell in (*report['cells'], *report['missing']):
         obs = cell['observation'] or {}
         layout, click = obs.get('shot_layout'), obs.get('shot_click')
         values = [cell['page'], cell['env'], obs.get('device_pixel_ratio'),
-                  f"{cell['width']}x{cell['height']}", cell['fit'], obs.get('verdict', 'unobserved'),
+                  f"{cell['width']}x{cell['height']}" if 'width' in cell else 'no screenshot',
+                  cell.get('fit'), obs.get('verdict', 'unobserved'),
                   None if layout is None else layout['ok'], None if click is None else click['ok'],
                   obs.get('build'), cell['build_comparison']]
         rows.append('<tr>' + ''.join(f'<td>{esc(v)}</td>' for v in values) + '</tr>')

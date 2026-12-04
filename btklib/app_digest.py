@@ -27,13 +27,8 @@ MIN_TILE = (16, 32)
 
 def _cells(records):
     cells = {}
-    for record in records:
-        target, env = record.get('target') or {}, record['env']
-        if not target.get('adapter'):
-            continue
-        key = (target['adapter'], f"{env['os']}-{env.get('channel') or env['browser']}-{env['profile']}")
-        if key in cells:
-            raise ValueError(f'ambiguous observations for {key}')
+    for key, record in comparison.index_observations(records).items():
+        target = record['target']
         failures = list(record['layout']['failed'])
         if not record['click']['ok']:
             failures.append('initial_click')

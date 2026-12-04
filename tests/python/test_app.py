@@ -21,11 +21,6 @@ import cli_args
 # ═══ · app comparison ════════════════════════════════════════════════════════════════════════════════════
 # Offline coverage and evidence interpretation with the canonical codec.
 
-spec = importlib.util.spec_from_file_location('app_comparison', ROOT / 'btklib/app_comparison.py')
-app = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(app)
-
-
 def record(env='Linux', build='a', verdict='pass'):
     return {'env': {'os': env, 'browser': 'chromium', 'profile': 'desktop', 'browser_version': '1'},
             'target': {'adapter': 'p', 'url': 'https://example.test/', 'provenance': {'value': build}},
@@ -42,30 +37,30 @@ def report():
 
 
 def test_os_plan_keeps_missing_lanes_instead_of_inventing_observations():
-    assert len(app.planned_envs(list(app.OS_NAMES))) == 15
+    assert len(comparison.planned_envs(list(comparison.OS_NAMES))) == 15
     with pytest.raises(ValueError):
-        app.planned_envs(['unknown'])
-    r = app.annotate(report(), [record()], 'width-384')
+        comparison.planned_envs(['unknown'])
+    r = comparison.annotate(report(), [record()], 'width-384')
     assert r['cells'][1]['observation'] is None
     assert r['cells'][1]['build_comparison'] == 'unknown'
 
 
 def test_zero_pixel_difference_does_not_override_failed_click_or_layout_observation():
-    r = app.annotate(report(), [record(), record('macOS', 'b', 'fail')], 'width-384')
+    r = comparison.annotate(report(), [record(), record('macOS', 'b', 'fail')], 'width-384')
     assert r['cells'][1]['difference']['rgb_mae'] == 0
     assert r['cells'][1]['observation']['verdict'] == 'fail'
     assert r['cells'][1]['observation']['shot_layout']['ok'] is False
     assert r['cells'][1]['build_comparison'] == 'different'
     assert r['observed_builds'] == ['a', 'b']
-    assert 'not UI defects' in app.evidence_html(r)
+    assert 'not UI defects' in comparison.evidence_html(r)
 
 
 def test_unknown_build_unmeasured_shot_and_duplicate_records_are_not_assumed_successful():
-    r = app.annotate(report(), [record(build=None)], 'width-320')
+    r = comparison.annotate(report(), [record(build=None)], 'width-320')
     assert r['cells'][0]['build_comparison'] == 'unknown'
     assert r['cells'][0]['observation']['shot_click'] is None
     with pytest.raises(ValueError, match='ambiguous'):
-        app.annotate(report(), [record(), record()], 'width-384')
+        comparison.annotate(report(), [record(), record()], 'width-384')
 
 
 def test_missing_screenshot_keeps_only_measured_observations():
@@ -76,27 +71,26 @@ def test_missing_screenshot_keeps_only_measured_observations():
         {'page': 'p', 'env': 'Windows-chromium-desktop'},
     ]
     data['envs'].append('Windows-chromium-desktop')
-    r = app.annotate(data, [record(), record('macOS', 'b', 'fail')], 'width-384')
+    r = comparison.annotate(data, [record(), record('macOS', 'b', 'fail')], 'width-384')
     assert r['missing'][0]['observation']['verdict'] == 'fail'
     assert r['missing'][0]['observation']['build'] == 'b'
     assert r['missing'][0]['build_comparison'] == 'different'
     assert r['missing'][1]['observation'] is None
     assert r['missing'][1]['build_comparison'] == 'unknown'
     assert r['coverage'] == {'expected': 3, 'captured': 1, 'missing': 2}
+    assert 'width' not in r['missing'][0] and 'difference' not in r['missing'][0]
+    rendered = comparison.evidence_html(r)
+    assert 'no screenshot' in rendered and 'unobserved' in rendered and '>fail<' in rendered
 
 
 def test_evidence_html_escapes_observed_values():
-    r = app.annotate(report(), [record(build='<script>alert(1)</script>')], 'initial')
-    rendered = app.evidence_html(r)
+    r = comparison.annotate(report(), [record(build='<script>alert(1)</script>')], 'initial')
+    rendered = comparison.evidence_html(r)
     assert '<script>' not in rendered and '&lt;script&gt;' in rendered
 
 
 # ═══ · app digest ════════════════════════════════════════════════════════════════════════════════════════
 # app_digest: one small page per run; thumbnails shrink to a quarter until it fits.
-
-spec_app_digest = importlib.util.spec_from_file_location('app_digest', ROOT / 'btklib/app_digest.py')
-digest_app_digest = importlib.util.module_from_spec(spec_app_digest)
-spec_app_digest.loader.exec_module(digest_app_digest)
 
 def record_app_digest(adapter, os_name, verdict='pass', failed=()):
     return {'schema': 'btk-platform-facts/1', 'verdict': verdict,
@@ -131,10 +125,10 @@ def run(tmp_path):
 
 def test_digest_fits_one_page_and_quarters_thumbnails_until_it_fits(run, tmp_path):
     results, adapters = run
-    big = digest_app_digest.generate(results, tmp_path / 'big', runners=['ubuntu-26.04'], adapter_dir=adapters,
+    big = digest.generate(results, tmp_path / 'big', runners=['ubuntu-26.04'], adapter_dir=adapters,
                           max_bytes=1_000_000, run_url='https://example.test/run')
     assert big['tile'] == [64, 128] and big['fits'] and big['pages'] == 2 and big['envs'] == 5 and big['passed'] == 1
-    small = digest_app_digest.generate(results, tmp_path / 'small', runners=['ubuntu-26.04'],
+    small = digest.generate(results, tmp_path / 'small', runners=['ubuntu-26.04'],
                             adapter_dir=adapters, max_bytes=50_000)
     assert small['tile'] == [32, 64] and small['fits'] and small['bytes'] <= 50_000  # a quarter of the pixels
     page = (tmp_path / 'big' / 'digest.html').read_text(encoding='utf-8')
@@ -144,25 +138,44 @@ def test_digest_fits_one_page_and_quarters_thumbnails_until_it_fits(run, tmp_pat
     assert md.startswith('<!-- platform-apps-digest -->') and '1/10 page x environment checks passed' in md
     assert '| flutter-hub | 0/5 | Linux-chromium-desktop (overlap:#a:#b);' in md
     with pytest.raises(ValueError, match='new or empty'):
-        digest_app_digest.generate(results, tmp_path / 'big', runners=['ubuntu-26.04'], adapter_dir=adapters)
+        digest.generate(results, tmp_path / 'big', runners=['ubuntu-26.04'], adapter_dir=adapters)
     with pytest.raises(ValueError, match='max_bytes'):
-        digest_app_digest.generate(results, tmp_path / 'z', runners=['ubuntu-26.04'], adapter_dir=adapters,
+        digest.generate(results, tmp_path / 'z', runners=['ubuntu-26.04'], adapter_dir=adapters,
                         max_bytes=10)
 
 
 def test_digest_counts_only_planned_cells_and_reports_each_build(run, tmp_path):
     results, adapters = run
     (results / 'x' / 'outside.json').write_text(json.dumps(record_app_digest('unplanned-page', 'OtherOS')), encoding='utf-8')
-    info = digest_app_digest.generate(results, tmp_path / 'out', runners=['ubuntu-26.04'], adapter_dir=adapters)
+    info = digest.generate(results, tmp_path / 'out', runners=['ubuntu-26.04'], adapter_dir=adapters)
     assert info['passed'] == 1
     page = (tmp_path / 'out' / 'digest.html').read_text(encoding='utf-8')
     assert 'build cccccccccccc' in page
     assert '1/10 page x environment checks passed' in (tmp_path / 'out' / 'summary.md').read_text()
 
 
+def test_comparison_and_digest_share_one_environment_identity():
+    first = record()
+    first['env'].update(channel='chrome', id='Linux-chrome-desktop-headless', headless=True)
+    first['layout']['failed'] = []
+    first['samples'][0]['layout']['failed'] = []
+    key = ('p', 'Linux-chrome-desktop')
+    assert comparison.select_records([first], ['p'], [key[1]]) == [first]
+    assert comparison.index_observations([first]) == {key: first}
+    assert digest._cells([first])[key]['verdict'] == 'pass'
+    data = report()
+    data['envs'][0] = data['reference'] = data['cells'][0]['env'] = key[1]
+    assert comparison.annotate(data, [first], 'width-384')['cells'][0]['observation']['verdict'] == 'pass'
+    second = dict(first, env=dict(first['env'], id='Linux-chrome-desktop-headed', headless=False))
+    for run in (lambda: comparison.annotate(data, [first, second], 'width-384'),
+                lambda: digest._cells([first, second])):
+        with pytest.raises(ValueError, match='ambiguous observations'):
+            run()
+
+
 def test_digest_rejects_ambiguous_records():
     with pytest.raises(ValueError, match='ambiguous'):
-        digest_app_digest._cells([record_app_digest('flutter-home', 'Linux', 'fail'), record_app_digest('flutter-home', 'Linux', 'pass')])
+        digest._cells([record_app_digest('flutter-home', 'Linux', 'fail'), record_app_digest('flutter-home', 'Linux', 'pass')])
 
 
 # ═══ · app selection ═════════════════════════════════════════════════════════════════════════════════════
