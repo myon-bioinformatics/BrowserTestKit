@@ -25,6 +25,7 @@ from __future__ import annotations
 import argparse, datetime, functools, glob, html, json, os, platform, sys, threading
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer; from pathlib import Path
 
+from btk import os_name
 from btklib import platform_adapter as adapters
 
 FACTS_SCHEMA = "btk-platform-facts/1"
@@ -46,10 +47,6 @@ def search_floor(step: int) -> int:
 
 
 MIN_SEARCH_WIDTH = search_floor(WIDTH_STEP)
-
-
-def os_name() -> str:
-    return {"Darwin": "macOS", "Windows": "Windows", "Linux": "Linux"}.get(platform.system(), platform.system())
 
 
 def environment_key(env: dict) -> str:
