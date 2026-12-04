@@ -9,7 +9,7 @@ It also writes a short Markdown summary for a pull-request comment.
 
 Uses BrowserTestKit's canonical ``btklib/browser_matrix.py`` for PNG work.
 
-    python -S -m btklib.app_digest app-results --runners-json '["ubuntu-26.04"]' \
+    python -S -m btklib.app_digest app-results --adapters path/to/adapter-directory --runners-json '["ubuntu-26.04"]' \
         --out app-digest [--run-url URL] [--max-bytes 1000000]
 """
 from __future__ import annotations
@@ -119,14 +119,9 @@ def generate(root, out, *, runners, adapter_dir, shot='width-384', max_bytes=1_0
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument('root', type=Path)
-    parser.add_argument('--out', type=Path)
-    parser.add_argument('--runners-json', required=True)
-    parser.add_argument('--adapters', type=Path, default=probe.ROOT / 'adapters')
-    parser.add_argument('--shot', default='width-384')
+    comparison.selection_arguments(parser)
     parser.add_argument('--max-bytes', type=int, default=1_000_000)
     parser.add_argument('--run-url')
-    comparison.selection_arguments(parser)
     args = parser.parse_args(argv)
     try:
         if comparison.selected_plan(args, parser):

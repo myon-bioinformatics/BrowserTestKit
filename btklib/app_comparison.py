@@ -30,7 +30,7 @@ def select_targets(adapter_dir, runners, *, pages=None, environments=('*',)):
     """Select adapters and planned environments; OR within each group.
 
     A page rule matches the filename stem of a single-adapter file, or the ids inside an adapter set file."""
-    pages = ('flutter-*',) if pages is None else pages
+    pages = ('*',) if pages is None else pages
     if isinstance(pages, str) or isinstance(environments, str):
         raise TypeError('selection rules must be sequences')
     pages, environments = tuple(pages), tuple(environments)
@@ -83,7 +83,12 @@ def index_observations(records):
 
 
 def selection_arguments(parser):
-    parser.add_argument('--page', action='append', help='adapter glob (id in a set, filename stem of a single file); repeat for OR (default flutter-*)')
+    parser.add_argument('root', type=Path)
+    parser.add_argument('--out', type=Path)
+    parser.add_argument('--runners-json', required=True, help='the plan job OS JSON, including failed lanes')
+    parser.add_argument('--adapters', type=Path, required=True, help='directory of caller-supplied adapter definitions')
+    parser.add_argument('--shot', default='width-384')
+    parser.add_argument('--page', action='append', help='adapter glob (id in a set, filename stem of a single file); repeat for OR (default all)')
     parser.add_argument('--env', action='append', help='planned environment glob; repeat for OR')
     parser.add_argument('--list', action='store_true', help='list selected plan without loading records or images')
 
@@ -180,11 +185,6 @@ def generate(root, out, *, runners, adapter_dir, shot='width-384', pages=None, e
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument('root', type=Path)
-    parser.add_argument('--out', type=Path)
-    parser.add_argument('--runners-json', required=True, help='the plan job OS JSON, including failed lanes')
-    parser.add_argument('--adapters', type=Path, default=probe.ROOT / 'adapters')
-    parser.add_argument('--shot', default='width-384')
     selection_arguments(parser)
     args = parser.parse_args(argv)
     try:

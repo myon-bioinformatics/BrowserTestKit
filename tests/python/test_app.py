@@ -100,7 +100,7 @@ def record_app_digest(adapter, os_name, verdict='pass', failed=()):
             'layout': {'ok': not failed, 'failed': list(failed)}, 'click': {'ok': True}, 'samples': []}
 
 
-# A small local adapter; no published site is involved. Ids keep the flutter-* names the default plan selects.
+# A small local adapter; no published site is involved.
 ADAPTER = {'schema': 'btk-platform-adapter/1', 'id': 'flutter-home', 'url': 'https://example.test/#/', 'elements': ['#a', '#b'],
            'click': {'target': '#a', 'observe': '#a', 'attribute': 'textContent', 'before': 'Off', 'after': 'On'}}
 
@@ -208,7 +208,7 @@ def test_selection_reads_ids_from_an_adapter_set_file(tmp_path):
     (directory / 'set.json').write_text(json.dumps({'schema': 'btk-platform-adapters/1', 'shared': shared, 'adapters': entries}),
                                         encoding='utf-8')
     pages, _ = comparison.select_targets(directory, ['ubuntu-26.04'])
-    assert pages == ['flutter-home', 'flutter-http-request-draft', 'flutter-hub']
+    assert pages == ['flutter-home', 'flutter-http-request-draft', 'flutter-hub', 'portal-home']
     assert comparison.select_targets(directory, ['ubuntu-26.04'], pages=['flutter-ht*'])[0] == ['flutter-http-request-draft']
     with pytest.raises(ValueError, match='no selected adapters'):
         comparison.select_targets(directory, ['ubuntu-26.04'], pages=['set'])      # the file name is not a page
@@ -221,11 +221,11 @@ def adapters(root):
     return root
 
 
-def test_selected_plan_ors_deduplicates_and_keeps_default_flutter_scope(tmp_path):
+def test_selected_plan_ors_deduplicates_and_defaults_to_all_adapters(tmp_path):
     directory = adapters(tmp_path / 'adapters')
     runners = ['ubuntu-26.04', 'ubuntu-26.04', 'windows-latest']
     pages, envs = comparison.select_targets(directory, runners)
-    assert pages == ['flutter-home'] and len(envs) == 10
+    assert pages == ['flutter-home', 'portal-home'] and len(envs) == 10
     pages, envs = comparison.select_targets(directory, runners, pages=('portal-*', '*-home'),
                                             environments=('Linux-chromium-*', '*-firefox-*'))
     assert pages == ['flutter-home', 'portal-home']
@@ -237,7 +237,10 @@ def test_selected_plan_ors_deduplicates_and_keeps_default_flutter_scope(tmp_path
 def test_excluded_adapter_is_not_loaded_and_selected_duplicate_id_is_rejected(tmp_path):
     directory = adapters(tmp_path / 'adapters')
     (directory / 'broken.json').write_text('invalid json')
-    assert comparison.select_targets(directory, ['ubuntu-26.04'])[0] == ['flutter-home']
+    assert comparison.select_targets(directory, ['ubuntu-26.04'], pages=['flutter-*'])[0] == ['flutter-home']
+    with pytest.raises(ValueError):
+        comparison.select_targets(directory, ['ubuntu-26.04'])
+    (directory / 'broken.json').unlink()
     (directory / 'flutter-duplicate.json').write_bytes((directory / 'flutter-home.json').read_bytes())
     with pytest.raises(ValueError, match='duplicate selected'):
         comparison.select_targets(directory, ['ubuntu-26.04'])
@@ -269,6 +272,14 @@ def test_list_needs_no_records_or_images(tmp_path, monkeypatch, capsys, module):
     assert error.value.code == 2
 
 
+@pytest.mark.parametrize('module', [comparison, digest])
+def test_adapter_directory_must_be_explicit(tmp_path, module, capsys):
+    with pytest.raises(SystemExit) as error:
+        module.main([str(tmp_path), '--runners-json', '["ubuntu-26.04"]', '--list'])
+    assert error.value.code == 2
+    assert '--adapters' in capsys.readouterr().err
+
+
 def test_matrix_loader_rejects_shadow_copy(monkeypatch, tmp_path):
     from types import SimpleNamespace
 
@@ -285,7 +296,7 @@ def test_list_runs_without_site_packages(tmp_path, script):
     result = cli_args.run_cli('btklib.' + Path(script).stem, tmp_path, '--adapters', directory,
                               '--runners-json', '["ubuntu-26.04"]', '--list', python_options=('-S', '-m'), cwd=ROOT)
     assert result.returncode == 0, result.stderr
-    assert json.loads(result.stdout)['pages'] == ['flutter-home']
+    assert json.loads(result.stdout)['pages'] == ['flutter-home', 'portal-home']
 
 
 @pytest.mark.parametrize('options', [{'pages': ('',)}, {'environments': ()}, {'pages': ()}])

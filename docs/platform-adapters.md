@@ -142,6 +142,7 @@ platform facts and per-width layout/click details. Capture job failures remain f
 
 ```sh
 python -S -m btklib.app_comparison app-results \
+  --adapters path/to/adapter-directory \
   --runners-json '["ubuntu-26.04","macos-latest","windows-latest"]' \
   --out app-matrix/screenshots
 ```
@@ -167,14 +168,15 @@ layout/click failure before attributing a difference to an application defect.
 ## Select a comparison or digest plan
 
 ```sh
-python -S -m btklib.app_comparison app-results --runners-json '["ubuntu-26.04"]' --page 'portal-*' --env '*-chromium-*' --list
-uv run --group pages python -m btklib.app_digest app-results --runners-json '["ubuntu-26.04"]' --page 'flutter-home' --env 'Linux-*' --out digest
+python -S -m btklib.app_comparison app-results --adapters path/to/adapter-directory --runners-json '["ubuntu-26.04"]' --page 'portal-*' --env '*-chromium-*' --list
+uv run --group pages python -m btklib.app_digest app-results --adapters path/to/adapter-directory --runners-json '["ubuntu-26.04"]' --page 'flutter-home' --env 'Linux-*' --out digest
 ```
 
 Both commands accept repeatable case-sensitive `--page` adapter filename-stem
 and `--env` planned-environment globs. Rules are ORed within each group; groups
-intersect. The default page rule is still `flutter-*`; pass explicit rules for
-any other adapter ids. Repeated matches do not duplicate targets, while duplicate
+intersect. The required `--adapters` directory contains the actual capture plan.
+By default all supplied adapters are selected; use `--page 'flutter-*'` for a
+Flutter-only plan. Repeated matches do not duplicate targets, while duplicate
 selected adapter ids are errors. Missing planned cells remain missing, and the
 coverage denominator is the selected plan. Empty selections are input errors.
 
