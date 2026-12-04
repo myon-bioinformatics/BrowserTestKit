@@ -298,13 +298,11 @@ def test_public_vendor_ci_verifies_lock_without_repository_writes():
             assert "continue-on-error" not in step
     locked = jobs["vendor-locked"]["steps"]
     recreate = next(s for s in locked if s.get("name") == "Recreate locked vendor files from GitHub")
-    assert recreate["shell"] == "bash"
-    run = recreate["run"]
-    assert "tools/recreate_locked_vendor.py" not in run
-    assert ".vendor-sync-tools/vendor_sync.py" in run
-    assert "materialize" in run
-    assert "TemporaryDirectory" in run or "tempfile" in run
-    assert "unlink" not in run
+    assert recreate["run"] == "python -S scripts/ci_checks.py recreate-vendor-staging"
+    ci_checks_text = (ROOT / "scripts" / "ci_checks.py").read_text(encoding="utf-8")
+    assert ".vendor-sync-tools" in ci_checks_text and "vendor_sync.py" in ci_checks_text
+    assert "materialize" in ci_checks_text
+    assert "TemporaryDirectory" in ci_checks_text
     assert not any(s.get("uses", "").startswith("actions/download-artifact@") for s in locked)
     stage = next(s for s in locked if s.get("name") == "Stage canonical vendor evidence")
     assert "--kind locked" in stage["run"]
@@ -342,28 +340,37 @@ def _node_preparation_step():
     return next(s for s in workflow['jobs']['node']['steps']
                 if s.get('name') == 'Prepare and install the fixed 30-package Node browser environment')
 
+
+def _load_ci_checks():
+    spec = importlib.util.spec_from_file_location("btk_ci_checks_test", ROOT / "scripts" / "ci_checks.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
 def test_live_browser_workflow_keeps_pins_and_exact_node26_guards():
     step = _node_preparation_step()
     assert set(step['env']) == {'NANO_PARENT_REV', 'NANO_HELPER_SHA256'}
     assert re.fullmatch('[0-9a-f]{40}', step['env']['NANO_PARENT_REV'])
     assert re.fullmatch('[0-9a-f]{64}', step['env']['NANO_HELPER_SHA256'])
-    script = step['run']
+    assert step['run'] == 'python3 -I -B -S scripts/ci_checks.py prepare-nano-node'
+    script = (ROOT / 'scripts' / 'ci_checks.py').read_text(encoding='utf-8')
     assert script.count('nano.select_btk_node26_profile(checkout)') == 1
     assert 'source_blobs, selected, expected_paths = nano.BTK_NODE26_PROFILES[feature]' in script
     assert 'nano.BTK_NODE26_PARSERS_' not in script
     assert 'hashlib.sha256(data).hexdigest() != digest' in script
     assert 'dependencies_only=True' in script
-    assert "receipt['candidate_locked_package_records'] != 30" in script
+    assert 'receipt["candidate_locked_package_records"] != 30' in script
     assert 'installed != expected or len(installed) != 30' in script
     assert 'nano.validate_projection(' in script
     assert 'nano.read_snapshot(checkout' in script
-    assert "'live_checkout_tests': True" in script
+    assert '"live_checkout_tests": True' in script
     assert '|| true' not in script
 
 
 @pytest.mark.parametrize('failure', ['helper-digest', 'unreviewed-inputs'])
 def test_live_node_setup_rejects_untrusted_inputs_before_npm(tmp_path, monkeypatch, failure):
-    """Execute the actual workflow body with local helper bytes and no network/npm."""
+    """Execute the actual workflow helper with local helper bytes and no network/npm."""
     helper = b'''def select_btk_node26_profile(source):
     raise ValueError("no reviewed Node 26 profile matches the source Git blobs")
 def prepare(*args, **kwargs):
@@ -393,11 +400,11 @@ def prepare(*args, **kwargs):
 
     monkeypatch.setattr(urllib.request, 'urlopen', local_download)
     monkeypatch.setattr(subprocess, 'run', unexpected_npm)
-    script = step['run'].split("<<'PY'\n", 1)[1].rsplit('\nPY', 1)[0]
+    ci_checks = _load_ci_checks()
     error = ('parent helper download differs from its fixed hash' if failure == 'helper-digest'
              else 'no reviewed Node 26 profile matches the source Git blobs')
     with pytest.raises(ValueError, match=error):
-        exec(compile(script, '.github/workflows/ci.yml:node-setup', 'exec'), {})
+        ci_checks.prepare_nano_node()
     assert downloads == [
         'https://raw.githubusercontent.com/myon-bioinformatics/myon-bioinformatics/'
         + step['env']['NANO_PARENT_REV'] + '/tools/nano_node.py'
@@ -407,9 +414,10 @@ def prepare(*args, **kwargs):
 
 @pytest.mark.parametrize('changed_field', [None, 'feature', 'source_commit', 'source_git_blobs'])
 def test_node_setup_checks_selected_receipt_before_installing(tmp_path, monkeypatch, changed_field):
-    """Run the actual workflow until its source check; wrong receipts must stop first."""
+    """Run the actual workflow helper until its source check; wrong receipts must stop first."""
     import urllib.request
 
+    ci_checks = _load_ci_checks()
     feature, source_commit = 'reviewed-node26', 'a' * 40
     blobs = {'package.json': 'b' * 40, 'package-lock.json': 'c' * 40}
     receipt = {
@@ -447,11 +455,10 @@ def test_node_setup_checks_selected_receipt_before_installing(tmp_path, monkeypa
     monkeypatch.setenv('RUNNER_TEMP', str(tmp_path))
     monkeypatch.setenv('NANO_PARENT_REV', 'e' * 40)
     monkeypatch.setenv('NANO_HELPER_SHA256', hashlib.sha256(b'helper').hexdigest())
-    script = '\n'.join(_node_preparation_step()['run'].splitlines()[1:-1])
     error, message = ((ValueError, 'expected dependency-only preparation') if changed_field
                       else (RuntimeError, 'receipt accepted'))
     with pytest.raises(error, match=message):
-        exec(compile(script, str(WORKFLOW), 'exec'), {})
+        ci_checks.prepare_nano_node()
     helper.select_btk_node26_profile.assert_called_once_with(tmp_path)
     if changed_field:
         helper.read_snapshot.assert_not_called()
@@ -620,16 +627,18 @@ def test_headed_and_headless_chromium_keep_both_builds(tmp_path):
 
 def test_platform_matrix_keeps_the_unflagged_install(capsys):
     workflow = (ROOT / ".github" / "workflows" / "platform-matrix.yml").read_text()
+    helper = (ROOT / "scripts" / "ci_checks.py").read_text()
     install = "python -m playwright install chromium firefox webkit"
     assert install in workflow
     assert "--with-deps" not in workflow
-    assert workflow.index("playwright install-deps chromium firefox webkit") < workflow.index(install)
+    assert workflow.index("install-linux-platform-deps") < workflow.index(install)
+    assert '"playwright", "install-deps", "chromium", "firefox", "webkit"' in helper
     assert "--no-shell" not in workflow
     probe = (ROOT / "tools" / "platform_probe.py").read_text()
     assert "headed: bool = False" in probe
     assert "headless=not headed" in probe
-    assert 'for browser in chromium firefox webkit; do' in workflow
-    assert 'collect --browser "$browser" --profile "$profile"' in workflow
+    assert 'for browser in ("chromium", "firefox", "webkit"):' in helper
+    assert '"collect", "--out", "platform-results"' in helper
     assert pip.plan_cli([str(ROOT)]) == 0
     out = capsys.readouterr().out
     install_line = next(i for i, line in enumerate(workflow.splitlines(), 1) if install in line)

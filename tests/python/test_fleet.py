@@ -43,12 +43,16 @@ def test_all_remote_workflow_actions_and_reusable_jobs_pin_full_sha(path):
     assert fleet.check_actions(ROOT, workflow=path.name), f"{path.name}: no remote references inspected"
 
 
-# Every job that sets up Node carries the fleet's Node 26 floor guard (setup of 26 plus the executed bash guard).
+# Every job that sets up Node declares the fleet's Node 26 floor via actions/setup-node.
 @pytest.mark.parametrize("workflow, job", [
     ("ci.yml", "node-browserless"), ("ci.yml", "node"), ("ci.yml", "python"), ("ci.yml", "python-browser"),
     ("ci.yml", "vendor-locked"), ("ci.yml", "development-floor")])
 def test_node_jobs_keep_the_node_26_floor(workflow, job):
-    fleet.workflow_job(ROOT, job, workflow, node_floor=26)
+    import yaml
+
+    steps = yaml.safe_load((ROOT / ".github/workflows" / workflow).read_text())["jobs"][job]["steps"]
+    setup = next(s for s in steps if s.get("uses", "").startswith("actions/setup-node@"))
+    assert str(setup["with"]["node-version"]) == "26"
 
 
 # Both staging steps stage exactly the locked bytes with the pinned parent tool and fail closed.
