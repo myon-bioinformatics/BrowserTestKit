@@ -142,7 +142,7 @@ ENGINES = ("chromium", "firefox", "webkit")
 BATCH_BYTES = 4 << 20                 # base64 per call to the encoder page: one shot is usually one call
 MIN_EVERY = 20                        # ms: a GIF frame cannot be shorter (2 cs) without browsers stretching it
 NEEDS = ("playwright", "pysaiyanweboo")     # ⬇️ what a GIF imports; a shell run lacking one fetches them (fetch_command, link)
-WEB_UI_HINT = ("needs PySaiyanWeBoo (pysaiyanweboo): run with `uv run --group pages` here, or install "
+PSWB_HINT = ("needs PySaiyanWeBoo (pysaiyanweboo): run with `uv run --group pages` here, or install "
                "'pysaiyanweboo @ git+https://github.com/myon-bioinformatics/PySaiyanWeBoo@<commit>'")
 
 
@@ -548,7 +548,7 @@ def guide(page: str = "", root: Path | str = "."):
         import pysaiyanweboo as pswb
         words = pswb.guide_inputs(root)
     except (ImportError, AttributeError) as exc:
-        raise RuntimeError(WEB_UI_HINT + " (one with guide_inputs)") from exc
+        raise RuntimeError(PSWB_HINT + " (one with guide_inputs)") from exc
     words["page"] = page or words.get("page") or "docs/guide.page.json"
     with tempfile.TemporaryDirectory(prefix="btk-guide-") as site:
         pswb.guide_site(site=site, root=root, repository=cli_args.remote_repository(root), **words)
@@ -878,11 +878,11 @@ def record(out: Path, shots: list[dict], *, serve_dir: Path | None = None, width
         import pysaiyanweboo as pswb
     except ImportError as exc:
         if needs_pointer:
-            raise RuntimeError(WEB_UI_HINT + "; pointer steps need its GIF encoder") from exc
+            raise RuntimeError(PSWB_HINT + "; pointer steps need its GIF encoder") from exc
         if stills is None:
-            raise RuntimeError(WEB_UI_HINT + "; without it, --stills DIR records PNG stills only") from exc
+            raise RuntimeError(PSWB_HINT + "; without it, --stills DIR records PNG stills only") from exc
         if any("overlay" in step for shot in shots for step in shot["steps"]):
-            raise RuntimeError(WEB_UI_HINT + "; the 🎬 overlay steps show its capture overlay") from exc
+            raise RuntimeError(PSWB_HINT + "; the 🎬 overlay steps show its capture overlay") from exc
         pswb = None
     from playwright.sync_api import sync_playwright
     if browser_name not in ENGINES:
