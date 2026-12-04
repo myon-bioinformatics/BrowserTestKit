@@ -29,13 +29,7 @@ def _cells(records):
     cells = {}
     for key, record in comparison.index_observations(records).items():
         target = record['target']
-        failures = list(record['layout']['failed'])
-        if not record['click']['ok']:
-            failures.append('initial_click')
-        for sample in record.get('samples', []):
-            failures += [f"{sample['width']}px:{why}" for why in sample['layout']['failed']]
-            if not sample['click']['ok']:
-                failures.append(f"{sample['width']}px:click")
+        failures = probe.failure_reasons(record)
         cells[key] = {'verdict': record['verdict'], 'failures': failures[:6],
                       'build': ((target.get('provenance') or {}).get('value'))}
     return cells

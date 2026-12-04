@@ -428,7 +428,11 @@ def test_verdict_needs_layout_and_click():
 
 
 def test_env_id_uses_channel_and_mode():
-    assert record(channel="msedge", headless=False)["env"]["id"] == "Linux-msedge-desktop-headed"
+    for headless in (True, False):
+        env = record(channel="msedge", headless=headless)["env"]
+        assert pp_platform_probe.environment_key(env) == "Linux-msedge-desktop"
+        assert env["id"] == "Linux-msedge-desktop-" + ("headless" if headless else "headed")
+    assert pp_platform_probe.environment_key(record()["env"]) == "Linux-chromium-desktop"
 
 
 def test_merge_dedupes_by_env_and_accepts_datasets(tmp_path):

@@ -173,6 +173,24 @@ def test_comparison_and_digest_share_one_environment_identity():
             run()
 
 
+def test_digest_reuses_measured_failures_including_library_checks():
+    first = record_app_digest('flutter-home', 'Linux', 'fail', ('initial-overlap',))
+    first['libs'] = {'ok': False, 'failed': ['sri_not_enforced']}
+    first['click'] = {'ok': False}
+    first['samples'] = [
+        {'width': 320, 'layout': {'failed': ['clipped', 'overlap']}, 'click': {'ok': False}},
+        {'width': 384, 'layout': {'failed': ['overflow']}, 'click': {'ok': True}},
+    ]
+    before = json.dumps(first, sort_keys=True)
+    reasons = comparison.probe.failure_reasons(first)
+    assert reasons == ['initial-overlap', 'sri_not_enforced', 'initial_click',
+                       '320px:clipped', '320px:overlap', '320px:click', '384px:overflow']
+    assert digest._cells([first])[('flutter-home', 'Linux-chromium-desktop')]['failures'] == reasons[:6]
+    assert json.dumps(first, sort_keys=True) == before
+    assert 'sri_not_enforced' in digest.summary_markdown(
+        ['flutter-home'], ['Linux-chromium-desktop'], digest._cells([first]))
+
+
 def test_digest_rejects_ambiguous_records():
     with pytest.raises(ValueError, match='ambiguous'):
         digest._cells([record_app_digest('flutter-home', 'Linux', 'fail'), record_app_digest('flutter-home', 'Linux', 'pass')])

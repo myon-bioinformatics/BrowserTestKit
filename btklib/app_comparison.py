@@ -63,14 +63,9 @@ def select_targets(adapter_dir, runners, *, pages=None, environments=('*',)):
     return selected, envs
 
 
-def environment_key(env):
-    """Screenshot directory identity, independent of headed/headless execution."""
-    return f"{env['os']}-{env.get('channel') or env['browser']}-{env['profile']}"
-
-
 def select_records(records, pages, envs):
     return [r for r in records if (r.get('target') or {}).get('adapter') in pages
-            and environment_key(r['env']) in envs]
+            and probe.environment_key(r['env']) in envs]
 
 
 def index_observations(records):
@@ -80,7 +75,7 @@ def index_observations(records):
         adapter = (record.get('target') or {}).get('adapter')
         if not adapter:
             continue
-        key = (adapter, environment_key(record['env']))
+        key = (adapter, probe.environment_key(record['env']))
         if key in indexed:
             raise ValueError(f'ambiguous observations for {key}')
         indexed[key] = record

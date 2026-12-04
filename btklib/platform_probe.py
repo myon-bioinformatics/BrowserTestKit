@@ -52,9 +52,13 @@ def os_name() -> str:
     return {"Darwin": "macOS", "Windows": "Windows", "Linux": "Linux"}.get(platform.system(), platform.system())
 
 
+def environment_key(env: dict) -> str:
+    """Canonical screenshot directory identity, without execution mode."""
+    return f"{env['os']}-{env.get('channel') or env['browser']}-{env['profile']}"
+
+
 def env_id(env: dict) -> str:
-    browser = env.get("channel") or env["browser"]
-    return f"{env['os']}-{browser}-{env['profile']}-{'headless' if env['headless'] else 'headed'}"
+    return f"{environment_key(env)}-{'headless' if env['headless'] else 'headed'}"
 
 
 def narrowest_ok_width(ok_at, low: int, high: int) -> int | None:
@@ -295,17 +299,23 @@ def _meiryo(record: dict) -> str:
     return {True: 'yes', False: 'no', None: 'unknown'}[fonts['meiryo']] if 'meiryo' in fonts else '-'
 
 
+def failure_reasons(record: dict) -> list[str]:
+    """Report measured failures in stable order without mutating the record."""
+    failures = list(record["layout"]["failed"]) + record.get("libs", {}).get("failed", [])
+    if not record["click"]["ok"]:
+        failures.append("initial_click")
+    for sample in record.get("samples", []):
+        failures.extend(f"{sample['width']}px:{why}" for why in sample["layout"]["failed"])
+        if not sample["click"]["ok"]:
+            failures.append(f"{sample['width']}px:click")
+    return failures
+
+
 def summary_lines(records: list[dict]) -> list[str]:
     out = []
     for r in records:
         w, v = r["facts"]["window"], r["facts"]["viewport"]
-        failures = r["layout"]["failed"] + r.get("libs", {}).get("failed", [])
-        if not r['click']['ok']:
-            failures = failures + ['initial_click']
-        for sample in r.get('samples', []):
-            failures += [str(sample['width']) + 'px:' + why for why in sample['layout']['failed']]
-            if not sample['click']['ok']:
-                failures.append(str(sample['width']) + 'px:click')
+        failures = failure_reasons(r)
         failed = ','.join(failures) or '-'
         out.append(f"{r['verdict']:4} {r['env']['id']:38} v{r['env']['browser_version']} "
                    f"frame={w['frame_width']}x{w['frame_height']} scrollbar={v['scrollbar_width']}/{v.get('scrollbar_classic')} "
