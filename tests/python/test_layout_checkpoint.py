@@ -7,7 +7,7 @@ import pytest
 
 
 ROOT = Path(__file__).resolve().parents[2]
-_spec = importlib.util.spec_from_file_location("checkpoint_adapter", ROOT / "tools/platform_adapter.py")
+_spec = importlib.util.spec_from_file_location("checkpoint_adapter", ROOT / "btklib/platform_adapter.py")
 pa = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(pa)
 
@@ -66,7 +66,7 @@ def browser_name(request):
 def checkpoint_browser(browser_name):
     from playwright.sync_api import sync_playwright
 
-    spec = importlib.util.spec_from_file_location("checkpoint_browser_finder", ROOT / "tools/btk.py")
+    spec = importlib.util.spec_from_file_location("checkpoint_browser_finder", ROOT / "btk.py")
     finder = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(finder)
     with sync_playwright() as pw:

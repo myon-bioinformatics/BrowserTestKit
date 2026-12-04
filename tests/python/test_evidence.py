@@ -21,8 +21,8 @@ from pathlib import Path
 import pytest
 
 import cli_args
-import btk_events
-import evidence_board
+from btklib import btk_events
+from btklib import evidence_board
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -132,7 +132,7 @@ def test_classify_terminal_browser_mapping():
 
 
 def test_help_runs_under_dash_s():
-    result = cli_args.run_cli("btk_events", "--help", python_options=("-S", "-m"), cwd=ROOT / "tools")
+    result = cli_args.run_cli("btklib.btk_events", "--help", python_options=("-S", "-m"), cwd=ROOT)
     assert result.returncode == 0
     assert "btk-event/1" in result.stdout
 
@@ -142,7 +142,7 @@ def test_help_runs_under_dash_s():
 # check-capture-evidence / write-capture-evidence (check_capture_evidence.py, write_capture_evidence.py) and
 # probe-capture-rejections (probe_capture_rejections.py). The CLIs run under ``python -S``.
 
-BTK = ROOT / "tools" / "btk.py"
+BTK = ROOT / "btk.py"
 spec = importlib.util.spec_from_file_location("btk", BTK)
 btk = importlib.util.module_from_spec(spec)
 assert spec.loader
@@ -491,7 +491,11 @@ def test_absent_images_never_cover_required_success_and_old_receipt_is_replaced(
 
 # ═══ · evidence board ════════════════════════════════════════════════════════════════════════════════════
 
-SCRIPTS = ROOT / "tools"
+SCRIPTS = ROOT / "btklib"
+
+
+def run_board(*args, python_options=("-S",), **kwargs):
+    return cli_args.run_cli("btklib.evidence_board", *args, python_options=(*python_options, "-m"), cwd=ROOT, **kwargs)
 
 def test_board_uses_the_canonical_events_module():
     assert evidence_board.btk_events is btk_events
@@ -582,25 +586,25 @@ def test_cli_exit_codes(tmp_path):
     failing = tmp_path / "fail.jsonl"
     _write_jsonl(failing, [_event(status="failed")])
 
-    ok = cli_args.run_cli(SCRIPTS / "evidence_board.py", str(passing))
+    ok = run_board( str(passing))
     assert ok.returncode == 0
     assert "PASS" in ok.stdout
 
-    bad = cli_args.run_cli(SCRIPTS / "evidence_board.py", str(failing))
+    bad = run_board( str(failing))
     assert bad.returncode == 1
     assert "FAIL" in bad.stdout
 
-    missing = cli_args.run_cli(SCRIPTS / "evidence_board.py", str(tmp_path / "does-not-exist.jsonl"))
+    missing = run_board( str(tmp_path / "does-not-exist.jsonl"))
     assert missing.returncode == 2
 
-    bad_allow = cli_args.run_cli(SCRIPTS / "evidence_board.py", str(passing), "--allow", "not-a-status")
+    bad_allow = run_board( str(passing), "--allow", "not-a-status")
     assert bad_allow.returncode == 2
 
 
 def test_cli_json_output(tmp_path):
     path = tmp_path / "events.jsonl"
     _write_jsonl(path, [_event(status="passed")])
-    result = cli_args.run_cli(SCRIPTS / "evidence_board.py", str(path), "--json")
+    result = run_board( str(path), "--json")
     assert result.returncode == 0
     payload = json.loads(result.stdout)
     assert payload["counts_by_status"] == {"passed": 1}
@@ -613,7 +617,7 @@ def test_cli_step_summary_appends_to_env_file(tmp_path):
     summary.write_text("existing content\n", encoding="utf-8")
     env = {"GITHUB_STEP_SUMMARY": str(summary), "PATH": os.environ.get("PATH", "")}
 
-    result = cli_args.run_cli(SCRIPTS / "evidence_board.py", str(path), "--step-summary", env=env)
+    result = run_board( str(path), "--step-summary", env=env)
     assert result.returncode == 0
     text = summary.read_text(encoding="utf-8")
     assert text.startswith("existing content\n")
@@ -686,7 +690,7 @@ def test_setup_error_with_no_call_is_one_error_not_double_counted(tmp_path):
 def test_empty_input_exits_2_not_a_pass(tmp_path):
     path = tmp_path / "empty.jsonl"
     path.write_text("", encoding="utf-8")
-    result = cli_args.run_cli(SCRIPTS / "evidence_board.py", str(path))
+    result = run_board( str(path))
     assert result.returncode == 2
     assert "no valid" in result.stderr.lower()
 
@@ -694,7 +698,7 @@ def test_empty_input_exits_2_not_a_pass(tmp_path):
 def test_all_malformed_lines_exits_2_not_a_pass(tmp_path):
     path = tmp_path / "junk.jsonl"
     path.write_text("not json\nalso not json\n", encoding="utf-8")
-    result = cli_args.run_cli(SCRIPTS / "evidence_board.py", str(path))
+    result = run_board( str(path))
     assert result.returncode == 2
 
 
@@ -702,11 +706,11 @@ def test_malformed_line_fails_the_board_unless_allowed(tmp_path):
     path = tmp_path / "events.jsonl"
     path.write_text("not json\n" + json.dumps(_event(status="passed")) + "\n", encoding="utf-8")
 
-    result = cli_args.run_cli(SCRIPTS / "evidence_board.py", str(path))
+    result = run_board( str(path))
     assert result.returncode == 1
     assert "**Result: FAIL**" in result.stdout
 
-    allowed = cli_args.run_cli(SCRIPTS / "evidence_board.py", str(path), "--allow-malformed")
+    allowed = run_board( str(path), "--allow-malformed")
     assert allowed.returncode == 0
 
     stats = evidence_board.aggregate([path], allow=set())
@@ -716,7 +720,7 @@ def test_malformed_line_fails_the_board_unless_allowed(tmp_path):
 
 
 def test_help_runs_under_dash_s_evidence_board():
-    result = cli_args.run_cli("evidence_board", "--help", python_options=("-S", "-m"), cwd=SCRIPTS)
+    result = cli_args.run_cli("btklib.evidence_board", "--help", python_options=("-S", "-m"), cwd=ROOT)
     assert result.returncode == 0
     assert "evidence" in result.stdout.lower()
     assert "--allow" in result.stdout
@@ -725,7 +729,7 @@ def test_help_runs_under_dash_s_evidence_board():
 # ═══ · evidence gif ══════════════════════════════════════════════════════════════════════════════════════
 # evidence_gif: shots are checked before any browser starts; a recording in each engine is read back by a stdlib parser, the engine itself and Pillow.
 
-spec_evidence_gif = importlib.util.spec_from_file_location("evidence_gif", ROOT / "tools" / "evidence_gif.py")
+spec_evidence_gif = importlib.util.spec_from_file_location("evidence_gif", ROOT / "btklib" / "evidence_gif.py")
 eg = importlib.util.module_from_spec(spec_evidence_gif)
 assert spec_evidence_gif.loader
 spec_evidence_gif.loader.exec_module(eg)
@@ -837,7 +841,7 @@ def test_a_shell_run_fetches_what_a_gif_lacks_once(monkeypatch):
     gif, stills = eg.argparse.Namespace(stills=None), eg.argparse.Namespace(stills=Path("s"))
     command = eg.fetch_command(gif, ["a.gif", "--guide"])
     assert command[:7] == ["uv", "run", "--no-project", "--with", "<playwright>", "--with", "<pysaiyanweboo>"]
-    assert command[-2:] == ["a.gif", "--guide"] and "btk-fetched" in command and Path(command[-3]).name == "evidence_gif.py"
+    assert command[-2:] == ["a.gif", "--guide"] and "btk-fetched" in command and Path(command[-3]) == eg.PACKAGE.parent and "from btklib.evidence_gif import main" in command[-4]
     assert command[4:4 + 2 * len(eg.NEEDS):2] == ["<playwright>", "<pysaiyanweboo>"]      # what the ⬇️ line prints
     if importlib.util.find_spec("playwright"):
         assert eg.fetch_command(stills, []) is None                                     # 🪶 stills only
@@ -1010,7 +1014,7 @@ def test_frame_step_checks_marks():
         with pytest.raises(ValueError):
             eg.check_step(bad)
     assert "label_style" not in eg.overlay.MARK_KEYS
-    assert eg.overlay.mark_svg is eg._sibling("element_overlay").mark_svg               # one drawer
+    assert eg.overlay.mark_svg is __import__("btklib.element_overlay", fromlist=["mark_svg"]).mark_svg               # one drawer
     assert eg.static_frames(eg.check_plan([{"url": "/a", "steps": [{"frame": "#a"}, {"click": "#a"}]}])) == 3
 
 
@@ -1093,9 +1097,9 @@ def test_stills_are_written_and_a_nano_run_needs_no_pysaiyanweboo(tmp_path, monk
     assert bundle["stage"] == "complete" and bundle["project"] == "chromium" and [c["file"] for c in bundle["captures"]] == files
     assert bundle["captures"][0]["width"] == 392 and bundle["captures"][0]["height"] == 320
     check = ["check-capture-evidence", str(stills), "--pattern", "evidence-*.json", "--expect", "chromium", "--captures", ",".join(files), "--sha", sha]
-    assert eg._sibling("btk").main(check) == 0                                         # the kit's own validator accepts the stills
+    assert eg.btk.main(check) == 0                                         # the kit's own validator accepts the stills
     (stills / files[1]).write_bytes((stills / files[0]).read_bytes())                   # a swapped picture is caught
-    assert eg._sibling("btk").main(check) == 1
+    assert eg.btk.main(check) == 1
 
 
 def test_overlay_step_checks_what_it_shows():
@@ -1502,7 +1506,7 @@ def _plan(tmp_path, shots):
 
 # ═══ · jsonl digest ══════════════════════════════════════════════════════════════════════════════════════
 
-SCRIPT = ROOT / "tools" / "jsonl_digest.py"
+SCRIPT = ROOT / "btklib" / "jsonl_digest.py"
 spec_jsonl_digest = importlib.util.spec_from_file_location("jsonl_digest", SCRIPT)
 jsonl_digest = importlib.util.module_from_spec(spec_jsonl_digest)
 assert spec_jsonl_digest.loader
@@ -1802,7 +1806,7 @@ def test_cli_where_bad_syntax_is_exit_2() -> None:
 
 
 # ═══ · pytest btk events ═════════════════════════════════════════════════════════════════════════════════
-# Exercise tools/pytest_btk_events.py the way a project actually loads it:
+# Exercise btklib/pytest_btk_events.py the way a project actually loads it:
 # as a real, separate `pytest -p pytest_btk_events` subprocess against a tiny
 # temp test file. No pytester plugin is used or required.
 
@@ -1834,7 +1838,7 @@ def test_setup_error(broken_fixture):
 def _env_with_scripts_on_path():
     env = os.environ.copy()
     existing = env.get("PYTHONPATH", "")
-    env["PYTHONPATH"] = str(SCRIPTS) + (os.pathsep + existing if existing else "")
+    env["PYTHONPATH"] = str(ROOT) + (os.pathsep + existing if existing else "")
     return env
 
 
@@ -1870,7 +1874,7 @@ def test_opt_in_writes_nothing_without_the_flag(tmp_path):
     env = _env_with_scripts_on_path()
 
     result = cli_args.run_command(
-        cli_args.pytest_command([str(test_file)], quiet=True, extra=("-p", "pytest_btk_events")), env=env)
+        cli_args.pytest_command([str(test_file)], quiet=True, extra=("-p", "btklib.pytest_btk_events")), env=env)
 
     # The plugin loaded (no import error) and ran the tests normally: no
     # --btk-events path was given, so it must not write anywhere on its own.
@@ -1886,7 +1890,7 @@ def test_records_one_event_per_test_with_the_right_status_and_phase(tmp_path):
     env = _env_with_scripts_on_path()
 
     result = cli_args.run_command(cli_args.pytest_command(
-        [str(test_file)], quiet=True, extra=("-p", "pytest_btk_events", "--btk-events", str(events_path))), env=env)
+        [str(test_file)], quiet=True, extra=("-p", "btklib.pytest_btk_events", "--btk-events", str(events_path))), env=env)
 
     assert result.returncode == 1, result.stdout + result.stderr  # test_fail + test_setup_error
     assert events_path.is_file()
@@ -1960,10 +1964,10 @@ def test_same_child_junit_xprobe_and_btk_bridge(tmp_path):
     env = _env_with_scripts_on_path()
     env.update(PYTEST_DISABLE_PLUGIN_AUTOLOAD="1", PYTEST_ADDOPTS="")
     plain = cli_args.run_command(cli_args.pytest_command(["test_fixture.py"], quiet=True, extra=(
-        "--rootdir", str(tmp_path), "-p", "pytest_btk_events", "--btk-events", str(tmp_path / "plain-events.jsonl"),
+        "--rootdir", str(tmp_path), "-p", "btklib.pytest_btk_events", "--btk-events", str(tmp_path / "plain-events.jsonl"),
         "--btk-events-project", repository, "--btk-events-run-id", run_id)), cwd=tmp_path, env=env, timeout=60)
     result = cli_args.run_command(cli_args.pytest_command(["test_fixture.py"], quiet=True, extra=(
-        "--rootdir", str(tmp_path), "-p", "pytest_btk_events", "--btk-events", str(events_path),
+        "--rootdir", str(tmp_path), "-p", "btklib.pytest_btk_events", "--btk-events", str(events_path),
         "--btk-events-project", repository, "--btk-events-run-id", run_id,
         "--junitxml", str(junit_path), "-o", "junit_logging=all")), cwd=tmp_path, env=env, timeout=60)
     (evidence / "exit.json").write_text(
@@ -2010,7 +2014,7 @@ def test_same_child_junit_xprobe_and_btk_bridge(tmp_path):
         assert sentinel not in compact
     assert "Traceback" not in compact
 
-    board = cli_args.run_cli(SCRIPTS / "evidence_board.py", events_path, "--json", python_options=("-S",), timeout=60)
+    board = run_board( events_path, "--json", python_options=("-S",), timeout=60)
     (evidence / "board.json").write_text(board.stdout, encoding="utf-8")
     assert board.returncode == 1, board.stdout + board.stderr
     stats = json.loads(board.stdout)
@@ -2032,7 +2036,7 @@ def test_btk_events_path_is_truncated_by_default(tmp_path):
     env = _env_with_scripts_on_path()
 
     result = cli_args.run_command(cli_args.pytest_command(
-        [str(test_file)], quiet=True, extra=("-p", "pytest_btk_events", "--btk-events", str(events_path))), env=env)
+        [str(test_file)], quiet=True, extra=("-p", "btklib.pytest_btk_events", "--btk-events", str(events_path))), env=env)
 
     assert result.returncode == 0, result.stdout + result.stderr
     text = events_path.read_text(encoding="utf-8")
@@ -2048,7 +2052,7 @@ def test_btk_events_append_flag_keeps_appending(tmp_path):
     env = _env_with_scripts_on_path()
 
     command = cli_args.pytest_command([str(test_file)], quiet=True, extra=(
-        "-p", "pytest_btk_events", "--btk-events", str(events_path), "--btk-events-append"))
+        "-p", "btklib.pytest_btk_events", "--btk-events", str(events_path), "--btk-events-append"))
     first = cli_args.run_command(command, env=env)
     assert first.returncode == 0, first.stdout + first.stderr
     second = cli_args.run_command(command, env=env)
@@ -2069,7 +2073,7 @@ def test_xfail_maps_to_skipped(tmp_path):
     env = _env_with_scripts_on_path()
 
     result = cli_args.run_command(cli_args.pytest_command(
-        [str(test_file)], quiet=True, extra=("-p", "pytest_btk_events", "--btk-events", str(events_path))), env=env)
+        [str(test_file)], quiet=True, extra=("-p", "btklib.pytest_btk_events", "--btk-events", str(events_path))), env=env)
 
     assert result.returncode == 0, result.stdout + result.stderr  # xfail does not fail the session
     events = _read_events(events_path)
@@ -2085,7 +2089,7 @@ def test_project_and_run_id_are_recorded_on_every_event(tmp_path):
     env = _env_with_scripts_on_path()
 
     result = cli_args.run_command(cli_args.pytest_command([str(test_file)], quiet=True, extra=(
-        "-p", "pytest_btk_events", "--btk-events", str(events_path),
+        "-p", "btklib.pytest_btk_events", "--btk-events", str(events_path),
         "--btk-events-project", "demo-project", "--btk-events-run-id", "run-123")), env=env)
     assert result.returncode == 0, result.stdout + result.stderr
 
@@ -2101,7 +2105,7 @@ def test_no_tests_collected_reports_session_summary_failed(tmp_path):
     env = _env_with_scripts_on_path()
 
     result = cli_args.run_command(cli_args.pytest_command(
-        [str(test_file)], quiet=True, extra=("-p", "pytest_btk_events", "--btk-events", str(events_path))), env=env)
+        [str(test_file)], quiet=True, extra=("-p", "btklib.pytest_btk_events", "--btk-events", str(events_path))), env=env)
 
     assert result.returncode == 5, result.stdout + result.stderr  # pytest: no tests collected
     events = _read_events(events_path)
@@ -2126,7 +2130,7 @@ def test_keyboard_interrupt_is_reported_as_interrupted_at_session_finish(tmp_pat
             "pytest",
             str(test_file),
             "-p",
-            "pytest_btk_events",
+            "btklib.pytest_btk_events",
             "--btk-events",
             str(events_path),
             "-q",
@@ -2156,7 +2160,7 @@ def test_keyboard_interrupt_is_reported_as_interrupted_at_session_finish(tmp_pat
 
 FIXTURES = ROOT / "tests" / "fixtures" / "image_diff"
 GOLDEN = json.loads((FIXTURES / "golden.json").read_text(encoding="utf-8"))
-BROWSER_TEST_KIT_IMAGE_DIFF_SCRIPT = ROOT / "tools" / "image_diff.py"
+BROWSER_TEST_KIT_IMAGE_DIFF_SCRIPT = ROOT / "btklib" / "image_diff.py"
 PILLOW_MIN = ROOT / "vendor" / "pillow_min" / "pillow_min.py"
 spec_browser_test_kit_image_diff = importlib.util.spec_from_file_location("image_diff", BROWSER_TEST_KIT_IMAGE_DIFF_SCRIPT)
 image_diff = importlib.util.module_from_spec(spec_browser_test_kit_image_diff)

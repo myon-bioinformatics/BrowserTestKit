@@ -1,4 +1,4 @@
-"""Tests for tools/browser_matrix.py transferred from Ironmate and built-in app_comparison/app_digest integration."""
+"""Tests for btklib/browser_matrix.py transferred from Ironmate and built-in app_comparison/app_digest integration."""
 from __future__ import annotations
 
 import json
@@ -9,11 +9,11 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / 'tools'))
+sys.path.insert(0, str(ROOT))
 
-import app_comparison
-import app_digest
-import browser_matrix as bm
+from btklib import app_comparison
+from btklib import app_digest
+from btklib import browser_matrix as bm
 
 
 def _solid_png(width: int, height: int, rgba: tuple[int, int, int, int]) -> bytes:
@@ -124,7 +124,7 @@ def test_cli_runs_under_stdlib_only_minus_s(tmp_path):
     root = tmp_path / 'results'
     _write_shot(root, 'home', 'Linux-chromium-desktop', _solid_png(32, 32, (12, 34, 56, 255)))
     listed = subprocess.run(
-        [sys.executable, '-S', str(ROOT / 'tools' / 'browser_matrix.py'), str(root), '--list'],
+        [sys.executable, '-S', str(ROOT / 'btklib' / 'browser_matrix.py'), str(root), '--list'],
         capture_output=True, text=True, check=False,
     )
     assert listed.returncode == 0, listed.stderr
@@ -132,7 +132,7 @@ def test_cli_runs_under_stdlib_only_minus_s(tmp_path):
 
     out = tmp_path / 'out'
     built = subprocess.run(
-        [sys.executable, '-S', str(ROOT / 'tools' / 'browser_matrix.py'), str(root), '--out', str(out), '--tile', '16x16'],
+        [sys.executable, '-S', str(ROOT / 'btklib' / 'browser_matrix.py'), str(root), '--out', str(out), '--tile', '16x16'],
         capture_output=True, text=True, check=False,
     )
     assert built.returncode == 0, built.stderr

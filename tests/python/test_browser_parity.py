@@ -4,10 +4,10 @@ import sys
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "tools"))
+sys.path.insert(0, str(ROOT))
 
-from browser_parity import compare_pages
-from evidence_gif import serve
+from btklib.browser_parity import compare_pages
+from btklib.evidence_gif import serve
 
 
 @pytest.mark.browser

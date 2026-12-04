@@ -10,13 +10,13 @@ from types import SimpleNamespace
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "tools"))
+sys.path.insert(0, str(ROOT))
 
 import btk as api
 import cli_args
 import fleet_check
-import page_inspect_scenarios as scenario
-import page_inspect_scenarios as scenarios
+from btklib import page_inspect_scenarios as scenario
+from btklib import page_inspect_scenarios as scenarios
 
 
 # ═══ · page inspect platform depth ═══════════════════════════════════════════════════════════════════════
@@ -116,13 +116,13 @@ def server():
 
 
 def run(url, case, browser="chromium", *extra, host="python"):
-    """One passing `btk.py scenario` run as parsed JSON, directly or through the Node launcher; the fixture URL's token stays out of the output."""
-    args = ("scenario", url, "--browser", browser, "--case", case, *extra, "--json")
-    options = {"cwd": ROOT, "timeout": 90, "env": cli_args.build_env({"PYTHON": sys.executable, "BTK_PYTHON": sys.executable})}
+    """One passing `python -m btklib.page_inspect_scenarios` run as parsed JSON, directly or through the Node launcher; the fixture URL's token stays out of the output."""
+    args = (url, "--browser", browser, "--case", case, *extra, "--json")
+    options = {"cwd": ROOT, "timeout": 90, "env": cli_args.build_env({"PYTHON": sys.executable, "BTK_PYTHON": sys.executable, "PYTHONPATH": str(ROOT)})}
     if host == "python":
-        done = cli_args.run_cli("tools/btk.py", *args, **options)
+        done = cli_args.run_cli("btklib.page_inspect_scenarios", *args, python_options=("-m",), **options)
     else:
-        done = cli_args.run_node("vendor/py_launch.cjs", "--env-var", "BTK_PYTHON", "--site", "tools/btk.py", *args,
+        done = cli_args.run_node("vendor/py_launch.cjs", "--env-var", "BTK_PYTHON", "--site", "btklib/page_inspect_scenarios.py", *args,
                                  node=fleet_check.node(), **options)
     assert done.returncode == 0, done.stdout + done.stderr
     assert "PRIVATE" not in done.stdout + done.stderr and "redact-me" not in done.stdout
@@ -188,7 +188,7 @@ def test_upload_reset_download_cleanup_and_node_bridge(server):
 def test_unknown_fixture_state_fails_without_leaking_it(server):
     url, state = server
     state["fixture"] = state["fixture"].replace(b'</script>', b'display.dataset.scheme = "PRIVATE";</script>')
-    done = cli_args.run_cli("tools/btk.py", "scenario", url, "--case", "display", "--json", cwd=ROOT, timeout=60)
+    done = cli_args.run_cli("btklib.page_inspect_scenarios", url, "--case", "display", "--json", python_options=("-m",), cwd=ROOT, timeout=60)
     assert done.returncode == 2
     assert "PRIVATE" not in done.stdout + done.stderr
     assert json.loads(done.stdout)["stage"] == "inspect"
@@ -228,8 +228,8 @@ def test_coverage_relations_and_cli_bad_flags():
     assert api.evidence_relation(a, api._section("test", "complete_within_window", {"case": "offline"})) == "same"
     assert api.evidence_relation(a, api._section("test", "complete", {"case": "latency"})) == "different"
     assert api.evidence_relation(a, api._section("test", "truncated", {"case": "offline"})) == "unknown"
-    proc = cli_args.run_cli(ROOT / "tools/btk.py", "scenario", "http://127.0.0.1:9/page", "--case", "display",
-                            "--viewport", "9999x9999", "--json", python_options=("-S",))
+    proc = cli_args.run_cli("btklib.page_inspect_scenarios", "http://127.0.0.1:9/page", "--case", "display",
+                            "--viewport", "9999x9999", "--json", python_options=("-S", "-m"))
     assert proc.returncode == 2
     assert json.loads(proc.stdout)["stage"] == "input"
 
@@ -368,11 +368,11 @@ def test_profile_environment_matches_context(url, profile, explicit):
 @pytest.mark.parametrize("explicit", [False, True])
 def test_native_window_configuration_is_accepted(explicit):
     # Headless launch also validates the headed context kwargs without an X server.
-    sys.path.insert(0, str(ROOT / "tools"))
+    sys.path.insert(0, str(ROOT))
     from types import SimpleNamespace
     from playwright.sync_api import sync_playwright
     import btk as api
-    import page_inspect_scenarios as scenario
+    from btklib import page_inspect_scenarios as scenario
     args = SimpleNamespace(browser="chromium", profile="desktop", headed=True,
                            color_scheme="light", reduced_motion="no-preference",
                            locale="en-US", timezone="UTC", device_scale_factor=2)

@@ -14,12 +14,12 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 import cli_args
-import element_overlay
+from btklib import element_overlay
 
 
 # ═══ · page text ═════════════════════════════════════════════════════════════════════════════════════════
 
-SCRIPT = ROOT / "tools" / "page_text.py"
+SCRIPT = ROOT / "btklib" / "page_text.py"
 SAMPLE = ROOT / "fixtures" / "page_text" / "sample.html"
 GOLDEN = ROOT / "fixtures" / "page_text" / "sample.expected.txt"
 SAMPLE_URL = "https://example.test/docs/page.html"
@@ -631,7 +631,7 @@ def test_previously_recorded_media_newlines_now_match(name):
 # ═══ · documentation dom ═════════════════════════════════════════════════════════════════════════════════
 # Static documentation extraction; browser CSS difference remains explicit.
 
-spec_documentation_dom=importlib.util.spec_from_file_location('documentation_page_text', ROOT/'tools/page_text.py')
+spec_documentation_dom=importlib.util.spec_from_file_location('documentation_page_text', ROOT/'btklib/page_text.py')
 module=importlib.util.module_from_spec(spec_documentation_dom);spec_documentation_dom.loader.exec_module(module)
 module=importlib.util.module_from_spec(spec_documentation_dom);spec_documentation_dom.loader.exec_module(module)
 
@@ -920,8 +920,8 @@ def test_cli_main_file_and_format(tmp_path: Path):
 
 
 def test_cli_main_python_m(tmp_path: Path):
-    env = {"PYTHONPATH": str(SCRIPTS)}
-    done = cli_args.run_cli("element_overlay", "--format", "css", "--color", "#123456", python_options=("-S", "-m"),
+    env = {"PYTHONPATH": str(ROOT)}
+    done = cli_args.run_cli("btklib.element_overlay", "--format", "css", "--color", "#123456", python_options=("-S", "-m"),
                             stdin='[{"selector": "#a"}]', env=env, timeout=10)
     assert done.returncode == 0
     assert "#a {" in done.stdout
@@ -1043,7 +1043,7 @@ def test_cli_label_style_reaches_the_mark_drawer(capsys, monkeypatch):
     out = capsys.readouterr().out
     assert 'paint-order="stroke fill"' in out and ">Login</text>" in out
     run = cli_args.run_cli(
-        ROOT / "tools" / "element_overlay.py", "--format", "svg", "--shape", "rect",
+        ROOT / "btklib" / "element_overlay.py", "--format", "svg", "--shape", "rect",
         "--label-field", "name", "--label-style", "cushion", "--viewport", "400x300",
         python_options=("-S",), stdin=__import__("json").dumps(elements))
     assert run.returncode == 0, run.stderr
@@ -1052,7 +1052,7 @@ def test_cli_label_style_reaches_the_mark_drawer(capsys, monkeypatch):
 
 # ═══ · html builder ══════════════════════════════════════════════════════════════════════════════════════
 
-HTML_BUILDER_SCRIPT = ROOT / "tools" / "html_builder.py"
+HTML_BUILDER_SCRIPT = ROOT / "btklib" / "html_builder.py"
 spec_html_builder = importlib.util.spec_from_file_location("html_builder", HTML_BUILDER_SCRIPT)
 html_builder = importlib.util.module_from_spec(spec_html_builder)
 assert spec_html_builder.loader
@@ -1194,7 +1194,7 @@ def test_cli_help_exits_zero_with_usage_on_stdout() -> None:
 
 
 def test_module_help_via_dash_m_exits_zero_with_usage_on_stdout() -> None:
-    done = cli_args.run_cli("html_builder", "--help", python_options=("-S", "-m"), cwd=HTML_BUILDER_SCRIPT.parent)
+    done = cli_args.run_cli("btklib.html_builder", "--help", python_options=("-S", "-m"), cwd=ROOT)
     assert done.returncode == 0, done.stderr
     assert done.stdout.lower().startswith("usage")
 
@@ -1202,7 +1202,7 @@ def test_module_help_via_dash_m_exits_zero_with_usage_on_stdout() -> None:
 # ═══ · check font family ═════════════════════════════════════════════════════════════════════════════════
 # check_font_family: Meiryo first in CSS and Plotly, monospace and inherit allowed, bundled plotly.js skipped.
 
-spec_check_font_family = importlib.util.spec_from_file_location("check_font_family", ROOT / "tools" / "check_font_family.py")
+spec_check_font_family = importlib.util.spec_from_file_location("check_font_family", ROOT / "btklib" / "check_font_family.py")
 cf = importlib.util.module_from_spec(spec_check_font_family)
 assert spec_check_font_family.loader
 spec_check_font_family.loader.exec_module(cf)

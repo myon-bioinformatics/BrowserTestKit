@@ -11,7 +11,7 @@ import pytest
 pytest.importorskip("pysaiyanweboo")
 
 ROOT = Path(__file__).resolve().parents[2]
-spec = importlib.util.spec_from_file_location("guide_cli_capture", ROOT / "tools/guide_cli_capture.py")
+spec = importlib.util.spec_from_file_location("guide_cli_capture", ROOT / "btklib/guide_cli_capture.py")
 capture = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(capture)
 

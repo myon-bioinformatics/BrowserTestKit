@@ -23,7 +23,7 @@ ROOT = Path(__file__).resolve().parents[2]
 # ═══ · platform adapter ══════════════════════════════════════════════════════════════════════════════════
 # Offline adapter contracts, dataset identity and app verdict gating.
 
-spec = importlib.util.spec_from_file_location('platform_probe', ROOT / 'tools/platform_probe.py')
+spec = importlib.util.spec_from_file_location('platform_probe', ROOT / 'btklib/platform_probe.py')
 pp = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(pp)
 pa = pp.adapters
@@ -338,7 +338,7 @@ def test_facts_probe_is_isolated_from_target_css_and_bindings_observe_null_trans
         try:
             page = browser.new_page()
             page.goto(url)
-            page.add_script_tag(path=str(ROOT/'tools/platform_facts.js'))
+            page.add_script_tag(path=str(ROOT/'btklib/platform_facts.js'))
             before = page.locator('#increment').evaluate('(e) => window.__btkPlatformFacts(e)')
             page.add_style_tag(content='div {border:10px solid red!important; padding:30px!important; box-sizing:border-box!important}')
             after = page.locator('#increment').evaluate('(e) => window.__btkPlatformFacts(e)')
@@ -388,7 +388,7 @@ def test_flutter_accessibility_activation_uses_one_appropriate_event(mobile):
 # ═══ · platform probe ════════════════════════════════════════════════════════════════════════════════════
 # platform_probe offline: width search, verdict, dataset merge, summary gate, viewer HTML.
 
-spec_platform_probe = importlib.util.spec_from_file_location("platform_probe", ROOT / "tools" / "platform_probe.py")
+spec_platform_probe = importlib.util.spec_from_file_location("platform_probe", ROOT / "btklib" / "platform_probe.py")
 pp_platform_probe = importlib.util.module_from_spec(spec_platform_probe)
 assert spec_platform_probe.loader
 spec_platform_probe.loader.exec_module(pp_platform_probe)
@@ -599,7 +599,7 @@ def test_viewer_tabs_highlight_what_changed(tmp_path):
 
 # ═══ · hit probe ═════════════════════════════════════════════════════════════════════════════════════════
 
-spec_hit_probe = importlib.util.spec_from_file_location("hit_probe", ROOT / "tools" / "hit_probe.py")
+spec_hit_probe = importlib.util.spec_from_file_location("hit_probe", ROOT / "btklib" / "hit_probe.py")
 hit_probe = importlib.util.module_from_spec(spec_hit_probe)
 assert spec_hit_probe.loader
 spec_hit_probe.loader.exec_module(hit_probe)
@@ -886,7 +886,7 @@ def test_integer_edges_agree_and_fractional_edges_are_recorded(browser_name, cap
 # ═══ · interaction ═══════════════════════════════════════════════════════════════════════════════════════
 # Measured press and side-effect records: pure rules, CLI, and real browsers.
 
-spec_interaction = importlib.util.spec_from_file_location("interaction", ROOT / "tools" / "interaction.py")
+spec_interaction = importlib.util.spec_from_file_location("interaction", ROOT / "btklib" / "interaction.py")
 interaction = importlib.util.module_from_spec(spec_interaction)
 spec_interaction.loader.exec_module(interaction)
 URL = (ROOT / "fixtures" / "interaction.html").as_uri()
@@ -923,7 +923,7 @@ def test_cli_check_is_assert_late(tmp_path):
     bad.write_text(json.dumps([_side(False, requests=["http://x.invalid/"])]), encoding="utf-8")
     junk = tmp_path / "junk.json"
     junk.write_text(json.dumps({"schema": "other"}), encoding="utf-8")
-    run = lambda *a: cli_args.run_cli(ROOT / "tools" / "interaction.py", "check", *a, python_options=("-S",))
+    run = lambda *a: cli_args.run_cli(ROOT / "btklib" / "interaction.py", "check", *a, python_options=("-S",))
     done = run(str(good))
     assert done.returncode == 0 and "self=False" in done.stdout and "PASS 2 records" in done.stdout
     done = run(str(bad), "--json")
@@ -1013,7 +1013,7 @@ def test_async_press_and_watch_chromium():
 
 
 def test_node_and_python_share_the_page_functions():
-    mjs = (ROOT / "tools" / "browser_execution.mjs").read_text(encoding="utf-8")
+    mjs = (ROOT / "btklib" / "browser_execution.mjs").read_text(encoding="utf-8")
     assert interaction._STORAGE in mjs and interaction._INVENTORY in mjs
     assert f"INVENTORY_SELECTOR = '{interaction.INVENTORY_SELECTOR}'" in mjs
 
@@ -1079,7 +1079,7 @@ def test_inventory_raw_labels_and_accessible_names(browser_name, touch):
             node = driver / ("node.exe" if sys.platform == "win32" else "node")
             selector = ", ".join(case["selector"] for case in NAME_CASES)
             payload = {"package": str(driver / "package"),
-                       "module": (ROOT / "tools" / "browser_execution.mjs").as_uri(),
+                       "module": (ROOT / "btklib" / "browser_execution.mjs").as_uri(),
                        "browser": browser_name, "touch": touch, "viewport": VIEW,
                        "url": NAMES_URL, "selector": selector}
             script = r"""

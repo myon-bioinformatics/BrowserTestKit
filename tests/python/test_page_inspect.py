@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "tools"))
+sys.path.insert(0, str(ROOT))
 
 import btk
 import btk as page_inspect
@@ -25,7 +25,7 @@ import fleet_check
 # ═══ · page inspect ══════════════════════════════════════════════════════════════════════════════════════
 # Offline page-inspect operations: scores, addresses, pages, and the CLI.
 
-spec = importlib.util.spec_from_file_location("btk", ROOT / "tools" / "btk.py")
+spec = importlib.util.spec_from_file_location("btk", ROOT / "btk.py")
 btk_page_inspect = importlib.util.module_from_spec(spec)
 assert spec.loader
 spec.loader.exec_module(btk_page_inspect)
@@ -200,7 +200,7 @@ def test_loopback_policy_and_evidence_do_not_treat_missing_as_same():
     finger = btk_page_inspect.storage_fingerprint("secret-value")
     assert finger["fingerprint_version"] == 2 and "secret-value" not in json.dumps(finger)
     # Passive observation and Chromium settle use CDP without page evaluation.
-    source = (ROOT / "tools" / "btk.py").read_text(encoding="utf-8")
+    source = (ROOT / "btk.py").read_text(encoding="utf-8")
     assert ".evaluate(" not in source
 
 
@@ -299,12 +299,12 @@ def test_observe_cdp_never_sends_runtime_evaluate_with_after_action(tmp_path, mo
 # ═══ · page inspect actions ══════════════════════════════════════════════════════════════════════════════
 # Stage 1-2 browser actions: Playwright methods, redacted values, explicit unsupported steps.
 
-SCRIPT = ROOT / "tools" / "btk.py"
+SCRIPT = ROOT / "btk.py"
 BROWSERS = ("chromium", "firefox", "webkit")
 
 
 def run_btk(args, entrypoint="python", **options):
-    """tools/btk.py once, from the repository root within 180 s unless options say otherwise.
+    """btk.py once, from the repository root within 180 s unless options say otherwise.
 
     No -S by default: observe and act need Playwright from site-packages. entrypoint "node" starts
     the same script through vendor/py_launch.cjs, which reads the interpreter from BTK_PYTHON.
@@ -1044,7 +1044,7 @@ def test_chromium_settle_is_quiet_without_page_script_and_busy_pages_time_out(tm
     busy_step = busy_payload["steps"][0]
     assert busy_step["status"] == "done" and busy_step["quiet"] is False
     assert busy_payload["ok"] is True
-    assert ".evaluate(" not in (ROOT / "tools" / "btk.py").read_text(encoding="utf-8")
+    assert ".evaluate(" not in (ROOT / "btk.py").read_text(encoding="utf-8")
 
 
 @pytest.mark.browser
@@ -1474,7 +1474,7 @@ def test_default_platform_follows_sys_platform():
 
 
 def test_page_keyboard_press_does_not_take_a_timeout():
-    source = (ROOT / "tools" / "btk.py").read_text(encoding="utf-8")
+    source = (ROOT / "btk.py").read_text(encoding="utf-8")
     assert "page.keyboard.press(text, timeout=" not in source
     assert "page.keyboard.press(resolved)" in source
     assert "target().press(resolved, timeout=timeout_ms)" in source
@@ -1491,7 +1491,7 @@ def _load(name, path):
 
 
 btk_page_inspect_routes = _load("btk_under_test", SCRIPT)
-route_trail = _load("route_trail", ROOT / "tools" / "route_trail.py")
+route_trail = _load("route_trail", ROOT / "btklib" / "route_trail.py")
 
 INDEX = ('<!doctype html><meta charset="utf-8"><title>home</title>'
          '<a href="form.html">Form</a> <a href="result.html">Result</a> <a href="https://example.com/">away</a>\n')
@@ -1886,7 +1886,7 @@ def test_act_inside_a_child_frame_follows_a_redraw(tmp_path):
 # ═══ · page inspect steps ════════════════════════════════════════════════════════════════════════════════
 # observe --step: a sequence of declared actions, one snapshot per step, text never recorded.
 
-_spec = importlib.util.spec_from_file_location("route_trail", ROOT / "tools" / "route_trail.py")
+_spec = importlib.util.spec_from_file_location("route_trail", ROOT / "btklib" / "route_trail.py")
 route_trail_page_inspect_steps = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(route_trail_page_inspect_steps)
 ROUTES = route_trail_page_inspect_steps.load_registry((ROOT / "fixtures" / "page_inspect_routes.json").read_text(encoding="utf-8"))

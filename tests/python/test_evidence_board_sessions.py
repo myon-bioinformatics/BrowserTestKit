@@ -18,10 +18,10 @@ def test_no_tests_collected_summary_fails_the_real_board_cli(tmp_path):
     config = tmp_path / "pytest.ini"
     config.write_text("[pytest]\n", encoding="utf-8")
     events = tmp_path / "events.jsonl"
-    env = {**os.environ, "PYTHONPATH": str(ROOT / "tools"), "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1"}
+    env = {**os.environ, "PYTHONPATH": str(ROOT), "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1"}
     env.pop("PYTEST_ADDOPTS", None)
     child = subprocess.run(
-        [sys.executable, "-m", "pytest", "-q", "-c", str(config), "-p", "pytest_btk_events",
+        [sys.executable, "-m", "pytest", "-q", "-c", str(config), "-p", "btklib.pytest_btk_events",
          "--btk-events", str(events), "--btk-events-run-id", "synthetic-empty", str(empty)],
         cwd=tmp_path, env=env, capture_output=True, text=True, timeout=30,
     )
@@ -31,8 +31,8 @@ def test_no_tests_collected_summary_fails_the_real_board_cli(tmp_path):
     summary, = [record for record in records if record["event"] == "session_summary"]
     assert summary["status"] == "failed" and summary["returncode"] == 5
     board = cli_args.run_cli(
-        ROOT / "tools" / "evidence_board.py", str(events), "--json",
-        python_options=("-S",), cwd=tmp_path, timeout=30,
+        "btklib.evidence_board", str(events), "--json",
+        python_options=("-S", "-m"), cwd=tmp_path, env=env, timeout=30,
     )
     assert board.returncode == 1, board.stdout + board.stderr
     stats = json.loads(board.stdout)
