@@ -620,7 +620,7 @@ def test_bad_steps_fail_before_a_browser_launch(tmp_path):
     assert body["ok"] is False and "not set" in body["error"]
     ordinal = run_btk([*observe, "--step", "click:h:1"], **offline)
     assert ordinal.returncode == 2 and "ordinal" in json.loads(ordinal.stdout)["error"]
-    both = run_btk([*observe, "--step", "click:id:save", "--after-click", "id:save", "--after-out", str(tmp_path / "b.json"),
+    both = run_btk([*observe, "--step", "click:id:save", "--after-action", "click:id:save", "--after-out", str(tmp_path / "b.json"),
                     "--out", str(tmp_path / "a.json")], **offline)
     assert both.returncode == 2 and "--step" in json.loads(both.stdout)["error"]
     out_dir = tmp_path / "slices"
@@ -1667,7 +1667,7 @@ def test_pages_link_and_queue_budgets_without_bulk_locators(monkeypatch, max_pag
 
 
 # ═══ · page inspect sequence ═════════════════════════════════════════════════════════════════════════════
-# observe --after-click: one click, then a second snapshot written to its own file.
+# observe --after-action click: one click, then a second snapshot written to its own file.
 
 FIRST = """<!doctype html><meta charset="utf-8"><title>first</title>
 <a id="next" href="second.html">Next</a>
@@ -1679,17 +1679,19 @@ SECOND = """<!doctype html><meta charset="utf-8"><title>second</title>
 
 def test_sequence_arguments_are_checked_before_any_browser_launch(tmp_path):
     url = "http://127.0.0.1:9/index.html"
-    missing_after = run_btk(["observe", url, "--after-click", "id:next", "--out", str(tmp_path / "a.json")], cwd=tmp_path)
+    retired = run_btk(["observe", url, "--after-click", "id:next"], cwd=tmp_path)
+    assert retired.returncode == 2 and "unrecognized arguments" in retired.stderr
+    missing_after = run_btk(["observe", url, "--after-action", "click:id:next", "--out", str(tmp_path / "a.json")], cwd=tmp_path)
     assert missing_after.returncode == 2 and "--after-out" in missing_after.stderr
-    missing_out = run_btk(["observe", url, "--after-click", "id:next", "--after-out", str(tmp_path / "b.json")], cwd=tmp_path)
+    missing_out = run_btk(["observe", url, "--after-action", "click:id:next", "--after-out", str(tmp_path / "b.json")], cwd=tmp_path)
     assert missing_out.returncode == 2 and "--out" in missing_out.stderr
-    ordinal = run_btk(["observe", url, "--after-click", "h:2", "--out", str(tmp_path / "a.json"),
+    ordinal = run_btk(["observe", url, "--after-action", "click:h:2", "--out", str(tmp_path / "a.json"),
                    "--after-out", str(tmp_path / "b.json")], cwd=tmp_path)
     assert ordinal.returncode == 2 and "ordinal" in ordinal.stderr
-    same = run_btk(["observe", url, "--after-click", "id:next", "--out", str(tmp_path / "a.json"),
+    same = run_btk(["observe", url, "--after-action", "click:id:next", "--out", str(tmp_path / "a.json"),
                 "--after-out", str(tmp_path / "a.json")], cwd=tmp_path)
     assert same.returncode == 2 and "different files" in same.stderr
-    no_dir = run_btk(["observe", url, "--after-click", "id:next", "--out", str(tmp_path / "missing" / "a.json"),
+    no_dir = run_btk(["observe", url, "--after-action", "click:id:next", "--out", str(tmp_path / "missing" / "a.json"),
                   "--after-out", str(tmp_path / "b.json")], cwd=tmp_path)
     assert no_dir.returncode == 2 and "directory does not exist" in no_dir.stderr
     # observe writes an error envelope to --out, as every command does; the second file is never written
@@ -1706,7 +1708,7 @@ def test_click_then_second_snapshot_in_its_own_file(tmp_path):
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
         url = f"http://127.0.0.1:{server.server_port}/first.html"
-        done = run_btk(["observe", url, "--after-click", "id:next", "--out", str(tmp_path / "before.json"),
+        done = run_btk(["observe", url, "--after-action", "click:id:next", "--out", str(tmp_path / "before.json"),
                     "--after-out", str(tmp_path / "after.json"), "--json"], cwd=tmp_path)
     finally:
         server.shutdown()
@@ -1715,7 +1717,7 @@ def test_click_then_second_snapshot_in_its_own_file(tmp_path):
     after = json.loads((tmp_path / "after.json").read_text(encoding="utf-8"))
     assert before["url"].endswith("/first.html") and "step" not in before
     assert after["url"].endswith("/second.html")
-    assert after["step"]["index"] == 2 and after["step"]["action"] == "click"
+    assert after["step"]["index"] == 1 and after["step"]["action"] == "click"
     assert after["step"]["url_before"].endswith("/first.html") and after["step"]["url_after"].endswith("/second.html")
     assert after["limits"]["click_runs_page_scripts"] is True
     assert json.loads(done.stdout)["url"] == before["url"]
@@ -1912,7 +1914,7 @@ def test_step_arguments_are_checked_before_any_browser_launch(tmp_path):
     url = "http://127.0.0.1:9/form.html"
     no_dir = run_btk(["observe", url, "--step", "click id:go"], cwd=tmp_path)
     assert no_dir.returncode == 2 and "--out-dir" in no_dir.stderr
-    both = run_btk(["observe", url, "--step", "click id:go", "--out-dir", str(tmp_path), "--after-click", "id:go",
+    both = run_btk(["observe", url, "--step", "click id:go", "--out-dir", str(tmp_path), "--after-action", "click:id:go",
                     "--after-out", str(tmp_path / "x.json"), "--out", str(tmp_path / "y.json")], cwd=tmp_path)
     assert both.returncode == 2 and "cannot be combined" in both.stderr
     unknown = run_btk(["observe", url, "--step", "drag id:go", "--out-dir", str(tmp_path)], cwd=tmp_path)
