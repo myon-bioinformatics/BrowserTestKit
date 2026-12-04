@@ -3554,8 +3554,6 @@ def build_parser() -> argparse.ArgumentParser:
     observe.add_argument("--role", default="", help="only this role")
     observe.add_argument("--start", type=_bounded(100000), default=0)
     observe.add_argument("--limit", type=_bounded(SURVEY_LIMIT_MAX), default=SURVEY_LIMIT_DEFAULT)
-    observe.add_argument("--routes", default=None, help="route-to-emoji JSON")
-    observe.add_argument("--trail", default=None, help="emoji route trail; requires --routes and --out-dir")
     observe.add_argument("--viewport", type=_viewport_arg, default=None, help="WIDTHxHEIGHT size. Not a physical device")
     observe.add_argument("--touch", action="store_true", help="set hasTouch on the context. Not a physical device")
     observe.add_argument("--dialog-policy", choices=("dismiss", "accept"), default="dismiss",
@@ -3701,8 +3699,7 @@ def _check_sequence_args(args: argparse.Namespace, after_action: dict | None) ->
 
 
 # Emoji routes. A routes file maps each route to one emoji (the format of
-# fixtures/route_trail_registry.json). Trails use route_trail.py's grammar.
-ROUTE_GO, ROUTE_ROUND = "→", "↔"
+# fixtures/route_trail_registry.json). Ordered trails belong to route_trail.py.
 ROUTE_POOL = ("🏠", "🗺", "🌍", "🕒", "🔎", "📄", "📁", "💬", "🔔", "⭐",
               "🧭", "🧪", "📊", "🛒", "👤", "🔑", "📝", "🎯", "🚪", "🧩",
               "💡", "🔗", "🎨", "🧾", "🗓", "🔐", "📣", "📷", "🎵", "🏆")
@@ -3741,23 +3738,6 @@ def load_routes(path: str) -> dict:
     return routes
 
 
-def parse_trail(trail: str) -> list:
-    """'A → B ↔ C' -> ['A', 'B', 'C', 'B'] as emoji keys, in visiting order (same grammar as route_trail.py)."""
-    text = re.sub(r"\s", "", trail).replace("<->", ROUTE_ROUND).replace("->", ROUTE_GO)
-    tokens = re.split(f"([{ROUTE_GO}{ROUTE_ROUND}])", text)
-    if not tokens[0] or any(not part for part in tokens[2::2]):
-        raise InspectError("trail must alternate pages and arrows", "write e.g. '🏠 → 🗺 ↔ 🌍'")
-    steps = [emoji_key(tokens[0])]
-    for arrow, page in zip(tokens[1::2], tokens[2::2]):
-        previous = steps[-1]
-        steps.append(emoji_key(page))
-        if arrow == ROUTE_ROUND:
-            steps.append(previous)
-    if len(steps) > MAX_STEPS:
-        raise InspectError(f"trail has more than {MAX_STEPS} steps", "split it into more than one observe")
-    return steps
-
-
 def origin_of(target: str) -> str:
     parts = urllib.parse.urlsplit(loopback_target(target))
     return f"{parts.scheme}://{parts.netloc}"
@@ -3777,10 +3757,6 @@ def goto_target(text: str, origin: str, routes: dict | None) -> str:
     if text.startswith(("http://", "https://")):
         return loopback_target(text)
     return route_url(text, origin, routes)
-
-
-def trail_urls(trail: str, origin: str, routes: dict) -> list:
-    return [route_url(key, origin, routes) for key in parse_trail(trail)]
 
 
 PAGE_LINK_LIMIT = 256
@@ -3858,38 +3834,6 @@ def discover_pages(*, url: str, browser_name: str, profile: str, headed: bool, c
     return _finish(playwright, browser, failure, result)
 
 
-def _parse_step(raw: str, index: int, origin: str | None = None, routes: dict | None = None) -> dict:
-    parts = raw.strip().split(None, 2)
-    if not parts:
-        raise InspectError(f"step {index} is empty", "use ACTION LOCATOR [TEXT]; LOCATOR - means none")
-    action = parts[0]
-    if action not in {"click", "dblclick", "hover", "focus", "check", "uncheck", "fill", "press", "select", "wait_for_timeout", "settle", "goto"}:
-        raise InspectError(f"step {index}: unknown action {action}", "use one of " + ", ".join(sorted(ACT_ACTIONS)))
-    locator = "" if len(parts) < 2 or parts[1] == "-" else parts[1]
-    text = parts[2] if len(parts) == 3 else None
-    if action in ACT_TEXT_ACTIONS and text is None:
-        raise InspectError(f"step {index}: {action} needs TEXT", "write ACTION LOCATOR TEXT; text is not recorded in the output")
-    if action == "goto":
-        text = goto_target(text, origin or "", routes)  # resolved before any browser launch
-    if action == "wait_for_timeout":
-        if text is None or not re.fullmatch(r"[0-9]{1,6}", text) or int(text) > 120000:
-            raise InspectError(f"step {index}: wait_for_timeout needs milliseconds 0..120000 as TEXT", "write wait_for_timeout - 500")
-    elif action not in ("settle", "goto") and not (action == "press" and not locator):
-        _check_action_locator(locator)
-    return {"action": action, "locator": locator, "text": text}
-
-
-def _check_step_args(args: argparse.Namespace) -> None:
-    if args.after_action is not None or args.after_out is not None:
-        raise InspectError("--step and --after-action cannot be combined", "use --step for every action")
-    if args.out or not args.out_dir:
-        raise InspectError("--step writes one file per snapshot, so it needs --out-dir and not --out", "pass --out-dir")
-    if not Path(args.out_dir).is_dir():
-        raise InspectError(f"directory does not exist: {args.out_dir}", "create the directory before --out-dir")
-    if len(args.step) > 20:
-        raise InspectError("at most 20 steps", "split the sequence into more than one observe")
-
-
 def _write_snapshot(path: str, payload: dict) -> None:
     try:
         Path(path).write_text(dumps(payload), encoding="utf-8", newline="\n")
@@ -3906,26 +3850,6 @@ def dispatch(args: argparse.Namespace) -> tuple[dict, str, int]:
             raise InspectError("limit must be at least 1", f"use 1..{SURVEY_LIMIT_MAX}")
         if args.timeout_ms < 1:
             raise InspectError("timeout-ms must be at least 1", "use 1..120000")
-        legacy = bool(args.trail is not None or (args.step and any(" " in item.split(":", 1)[0] for item in args.step)))
-        start_url = args.target
-        legacy_steps = []
-        if args.trail is not None:
-            if args.step or args.after_action is not None or args.after_out is not None:
-                raise InspectError("--trail cannot be combined with other steps", "use one sequence mode")
-            if not args.routes:
-                raise InspectError("--trail needs --routes", "pass the routes JSON")
-            if not args.out_dir:
-                raise InspectError("--trail needs --out-dir", "pass an existing directory")
-            routes = load_routes(args.routes)
-            trail = parse_trail(args.trail)
-            origin = origin_of(args.target)
-            targets = [goto_target(emoji, origin, routes) for emoji in trail]
-            start_url = targets[0]
-            legacy_steps = [{"action": "goto", "locator": "", "text": target} for target in targets[1:]]
-        elif legacy:
-            _check_step_args(args)
-            routes = load_routes(args.routes) if args.routes else None
-            legacy_steps = [_parse_step(item, index, origin_of(args.target), routes) for index, item in enumerate(args.step, 1)]
         steps: list = []
         want_run = False
         after_action = parse_after_action(args.after_action) if args.after_action is not None else None
@@ -3934,7 +3858,7 @@ def dispatch(args: argparse.Namespace) -> tuple[dict, str, int]:
                 "--step and --after-action cannot be combined",
                 "pass --step for a sequence, or --after-action with --after-out for one step",
             )
-        if not legacy and args.out_dir and (not args.step or after_action is not None or args.after_out is not None):
+        if args.out_dir and (not args.step or after_action is not None or args.after_out is not None):
             raise InspectError(
                 "--out-dir is the per-step slice of an observe --step run",
                 "pass --step. A single snapshot still uses --out. --after-action keeps --out and --after-out",
@@ -3944,10 +3868,7 @@ def dispatch(args: argparse.Namespace) -> tuple[dict, str, int]:
                 f"directory does not exist: {args.out_dir}",
                 "create the directory before --out-dir",
             )
-        if legacy:
-            steps = [act_arguments_to_step(item["action"], item["locator"], item["text"], None, None, None, int(item["text"]) if item["action"] == "wait_for_timeout" else args.timeout_ms) for item in legacy_steps]
-            want_run = True
-        elif after_action is not None or args.after_out is not None:
+        if after_action is not None or args.after_out is not None:
             _check_sequence_args(args, after_action)
             steps = [after_action_to_step(after_action)]
         elif args.step:
@@ -3956,7 +3877,7 @@ def dispatch(args: argparse.Namespace) -> tuple[dict, str, int]:
             steps = [parse_step(item) for item in args.step]
             want_run = True
         session = observe_page(
-            url=start_url, browser_name=args.browser, profile=args.profile, headed=args.headed,
+            url=args.target, browser_name=args.browser, profile=args.profile, headed=args.headed,
             channel=args.channel or None, include_hidden=args.include_hidden,
             include_storage_keys=args.include_storage_keys,
             include_storage_fingerprints=args.include_storage_fingerprints,
@@ -3964,13 +3885,6 @@ def dispatch(args: argparse.Namespace) -> tuple[dict, str, int]:
             dialog_policy=args.dialog_policy, timeout_ms=args.timeout_ms, viewport=args.viewport,
             touch=args.touch,
         )
-        if legacy:
-            observations = session["observations"]
-            for index, observation in enumerate(observations[1:], 2):
-                observation["step"]["index"] = index
-            files = write_observation_slices(args.out_dir, observations)
-            payload = {"schema": "btk-page-observe-steps/1", "ok": session["ok"], "files": files, "steps": len(steps)}
-            return payload, "\n".join(files) + "\n", 0 if session["ok"] else 2
         if want_run:
             payload = session["run"]
             if args.out_dir:
