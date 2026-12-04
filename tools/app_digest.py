@@ -7,15 +7,14 @@ failure reasons. Thumbnails start at 64x128 px and are halved in each direction 
 of the pixels) until the page fits ``--max-bytes``; the chosen size is printed on the page.
 It also writes a short Markdown summary for a pull-request comment.
 
-Uses BrowserTestKit's bundled ``tools/browser_matrix.py`` by default for PNG work
-(``--ironmate`` remains an optional override).
+Uses BrowserTestKit's canonical ``tools/browser_matrix.py`` for PNG work.
 
     python -S tools/app_digest.py app-results --runners-json '["ubuntu-26.04"]' \
         --out app-digest [--run-url URL] [--max-bytes 1000000]
 """
 from __future__ import annotations
 
-import argparse, base64, html, importlib, json, sys
+import argparse, base64, html, json, sys
 from pathlib import Path
 
 import app_comparison as comparison
@@ -101,10 +100,10 @@ def summary_markdown(pages, envs, cells, run_url=None):
     return '\n'.join(lines) + '\n'
 
 
-def generate(root, out, *, ironmate=None, runners, adapter_dir, shot='width-384', max_bytes=1_000_000, run_url=None, pages=None, environments=('*',)):
+def generate(root, out, *, runners, adapter_dir, shot='width-384', max_bytes=1_000_000, run_url=None, pages=None, environments=('*',)):
     if type(max_bytes) is not int or not 50_000 <= max_bytes <= 20_000_000:
         raise ValueError('max_bytes must be 50000..20000000')
-    matrix = comparison.load_browser_matrix(ironmate)
+    matrix = comparison.load_browser_matrix()
     pages, envs = comparison.select_targets(adapter_dir, runners, pages=pages, environments=environments)
     records = comparison.select_records(probe.load_records([str(root)]), pages, envs)
     cells = _cells(records)
@@ -133,7 +132,6 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument('root', type=Path)
     parser.add_argument('--out', type=Path)
-    parser.add_argument('--ironmate', type=Path)
     parser.add_argument('--runners-json', required=True)
     parser.add_argument('--adapters', type=Path, default=probe.ROOT / 'adapters')
     parser.add_argument('--shot', default='width-384')
@@ -144,7 +142,7 @@ def main(argv=None):
     try:
         if comparison.selected_plan(args, parser):
             return 0
-        info = generate(args.root, args.out, ironmate=args.ironmate, runners=json.loads(args.runners_json),
+        info = generate(args.root, args.out, runners=json.loads(args.runners_json),
                         adapter_dir=args.adapters, shot=args.shot, max_bytes=args.max_bytes, run_url=args.run_url, pages=args.page, environments=args.env or ('*',))
     except (OSError, ValueError, ImportError, TypeError, KeyError) as error:
         print(f'error: {error}', file=sys.stderr)
