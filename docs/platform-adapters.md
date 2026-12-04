@@ -147,8 +147,7 @@ python -S tools/app_comparison.py app-results \
 ```
 
 The bundled browser matrix decodes PNGs, normalizes tiles for DPR, and reports
-MAE/RMSE. An explicit `--ironmate` still selects a trusted external checkout with
-the planned-axis `browser_matrix.build` API. The OS plan and the adapter files define expected
+MAE/RMSE using the canonical BrowserTestKit implementation. The OS plan and the adapter files define expected
 coverage, so even a completely absent page or environment appears as missing. No
 PNG at all is an error. Output must be new/empty and must not be a symlink; a report
 rerun uses a fresh output directory. Parent directories are trusted.
@@ -179,8 +178,7 @@ coverage denominator is the selected plan. Empty selections are input errors.
 
 `--list` lists the selected pages/environments without importing the browser matrix module,
 loading result JSON or decoding PNGs. It needs a results directory, adapters and
-runner plan, but neither `--ironmate` nor `--out`; either output argument with
-`--list` is rejected. Generation keeps the existing strict JSON result loader,
+runner plan, but no `--out`; an output argument with `--list` is rejected. Generation keeps the existing strict JSON result loader,
 selects observation records before joining them, and filters screenshots before
 duplicate detection or decoding. Unrelated malformed JSON still causes the
 existing input error; page filtering is not permission to hide invalid receipts.
