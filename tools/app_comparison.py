@@ -1,12 +1,11 @@
 """Join published-app screenshots, planned coverage and measured observations.
 
-Uses BrowserTestKit's bundled ``tools/browser_matrix.py`` by default (an explicit
-``--ironmate`` checkout remains supported as an optional override); does not download
+Uses BrowserTestKit's canonical ``tools/browser_matrix.py`` without downloading
 dependencies. Pixel differences are diagnostic only and never override platform-probe verdicts.
 """
 from __future__ import annotations
 
-import argparse, fnmatch, html, importlib, json, sys
+import argparse, fnmatch, html, json, sys
 from pathlib import Path
 
 import platform_probe as probe
@@ -76,8 +75,8 @@ def selection_arguments(parser):
 
 
 def selected_plan(args, parser):
-    if args.list and (args.out is not None or args.ironmate is not None):
-        parser.error('--list cannot be combined with --out or --ironmate')
+    if args.list and args.out is not None:
+        parser.error('--list cannot be combined with --out')
     if not args.list and args.out is None:
         parser.error('--out is required unless --list is used')
     if args.list:
@@ -145,24 +144,17 @@ def evidence_html(report):
             + '</tr>' + ''.join(rows) + '</table>\n')
 
 
-def load_browser_matrix(ironmate=None):
-    """Load BrowserTestKit's built-in ``browser_matrix`` or an explicit override checkout."""
-    if ironmate is not None:
-        sys.path.insert(0, str(Path(ironmate).resolve()))
-        return importlib.import_module('browser_matrix')
-    local_path = Path(__file__).resolve().parent / 'browser_matrix.py'
-    if local_path.is_file():
-        from importlib import util as importlib_util
-        spec = importlib_util.spec_from_file_location('btk_builtin_browser_matrix', local_path)
-        if spec is not None and spec.loader is not None:
-            module = importlib_util.module_from_spec(spec)
-            spec.loader.exec_module(module)
-            return module
-    return importlib.import_module('browser_matrix')
+def load_browser_matrix():
+    """Import only the canonical sibling module, rejecting shadow copies."""
+    import browser_matrix
+
+    if Path(browser_matrix.__file__).resolve() != Path(__file__).resolve().with_name('browser_matrix.py'):
+        raise ImportError('browser_matrix must come from the BrowserTestKit tools directory')
+    return browser_matrix
 
 
-def generate(root, out, *, ironmate=None, runners, adapter_dir, shot='width-384', pages=None, environments=('*',)):
-    matrix = load_browser_matrix(ironmate)
+def generate(root, out, *, runners, adapter_dir, shot='width-384', pages=None, environments=('*',)):
+    matrix = load_browser_matrix()
     pages, envs = select_targets(adapter_dir, runners, pages=pages, environments=environments)
     records = select_records(probe.load_records([str(root)]), pages, envs)
     shots = matrix.find_shots(root, shot, pages=pages, environments=envs)
@@ -179,7 +171,6 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument('root', type=Path)
     parser.add_argument('--out', type=Path)
-    parser.add_argument('--ironmate', type=Path)
     parser.add_argument('--runners-json', required=True, help='the plan job OS JSON, including failed lanes')
     parser.add_argument('--adapters', type=Path, default=probe.ROOT / 'adapters')
     parser.add_argument('--shot', default='width-384')
@@ -188,7 +179,7 @@ def main(argv=None):
     try:
         if selected_plan(args, parser):
             return 0
-        report = generate(args.root, args.out, ironmate=args.ironmate, runners=json.loads(args.runners_json),
+        report = generate(args.root, args.out, runners=json.loads(args.runners_json),
                           adapter_dir=args.adapters, shot=args.shot, pages=args.page, environments=args.env or ('*',))
     except (OSError, ValueError, ImportError, TypeError, KeyError) as error:
         print(f'error: {error}', file=sys.stderr)
