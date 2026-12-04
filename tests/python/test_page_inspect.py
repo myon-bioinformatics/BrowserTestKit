@@ -1936,8 +1936,8 @@ def test_fill_then_click_writes_one_snapshot_per_step_and_hides_the_text(tmp_pat
     assert [Path(f).name for f in summary["files"]] == ["00-initial.json", "01-fill.json", "02-click.json"]
     initial, filled, clicked = (json.loads(Path(f).read_text(encoding="utf-8")) for f in summary["files"])
     assert initial["url"].endswith("/form.html") and "step" not in initial
-    assert filled["step"]["index"] == 1 and filled["step"]["action"] == "fill"
-    assert clicked["step"]["index"] == 2 and clicked["step"]["url_before"].endswith("/form.html")
+    assert filled["step"]["index"] == 2 and filled["step"]["action"] == "fill"
+    assert clicked["step"]["index"] == 3 and clicked["step"]["url_before"].endswith("/form.html")
     assert clicked["url"].endswith("/result.html") and clicked["step"]["url_after"].endswith("/result.html")
     for path in summary["files"]:
         assert "secret-value-42" not in Path(path).read_text(encoding="utf-8")

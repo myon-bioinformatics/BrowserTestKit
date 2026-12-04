@@ -13,7 +13,7 @@ const required = process.env.BTK_REQUIRE_PLAYWRIGHT === "1";
 const probe = spawnSync(python, ["-c", "import playwright"], {encoding: "utf8"});
 const skip = probe.status !== 0 && !required ? "BTK_PYTHON に Playwright が入っていません" : false;
 const ENTRIES = [
-  ["py_launch", ["vendor/py_launch.cjs", "--env-var", "BTK_PYTHON", "--site", "tools/btk.py"]],
+  ["py_launch", ["vendor/py_launch.cjs", "--env-var", "BTK_PYTHON", "--site", "btk.py"]],
 ];
 
 function listen() {
@@ -34,7 +34,7 @@ function listen() {
 
 function btk(prefix, args) {
   return new Promise((resolve) => {
-    const child = spawn(process.execPath, [...prefix, ...args], {env: {...process.env, BTK_PYTHON: python}});
+    const child = spawn(process.execPath, [...prefix, ...args], {env: {...process.env, BTK_PYTHON: python, PYTHONPATH: process.cwd()}});
     let stdout = "";
     let stderr = "";
     child.stdout.setEncoding("utf8");
@@ -69,7 +69,7 @@ for (const [label, prefix] of ENTRIES) {
       const action = JSON.parse(acted.stdout);
       assert.equal(action.ok, true);
 
-      const scenario = await btk(prefix, ["scenario", `${base}/scenarios?token=redact-me`, "--browser", "chromium", "--case", "shortcut", "--json"]);
+      const scenario = await btk([...prefix.slice(0, -1), "btklib/page_inspect_scenarios.py"], [ `${base}/scenarios?token=redact-me`, "--browser", "chromium", "--case", "shortcut", "--json"]);
       assert.equal(scenario.status, 0, scenario.stderr);
       const evidence = JSON.parse(scenario.stdout);
       assert.equal(evidence.schema, "btk-page-observe/1");
