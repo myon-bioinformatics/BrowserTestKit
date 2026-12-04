@@ -125,13 +125,11 @@ def metrics(reference, candidate, background=(255, 255, 255)):
 
 
 def browser_matrix_html(report: dict) -> str:
-    """Render the self-contained matrix viewer HTML (uses PySaiyanWeBoo when installed)."""
-    try:
-        import pysaiyanweboo as ui
-        if hasattr(ui, 'browser_matrix_html'):
-            return ui.browser_matrix_html(report)
-    except ImportError:
-        pass
+    """Render this tool's compact standalone evidence index deterministically.
+
+    PSWB owns the separate interactive viewer of the btk-browser-matrix/1
+    report. This index is part of the stdlib-only evidence artifact.
+    """
     esc = html.escape
     head = ''.join(f'<th scope="col">{esc(e)}</th>' for e in report['envs'])
     cells = {(c['page'], c['env']): c for c in report['cells']}

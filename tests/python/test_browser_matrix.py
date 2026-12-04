@@ -95,6 +95,31 @@ def test_build_and_write_creates_sheet_tiles_report_and_html(tmp_path):
         bm.write(out, report, sheet, tiles)
 
 
+def test_evidence_index_is_independent_of_installed_pswb(monkeypatch):
+    from types import SimpleNamespace
+
+    report = {
+        'schema': bm.SCHEMA,
+        'pages': ['A<&', 'missing'],
+        'envs': ['reference', 'other'],
+        'reference': 'reference',
+        'tile': {'width': 16},
+        'cells': [
+            {'page': 'A<&', 'env': 'reference', 'difference': None, 'width': 16, 'height': 32},
+            {'page': 'A<&', 'env': 'other', 'difference': {'rgb_mae': 12.34}, 'width': 16, 'height': 32},
+        ],
+    }
+    monkeypatch.setitem(sys.modules, 'pysaiyanweboo', None)
+    expected = bm.browser_matrix_html(report)
+    assert 'A&lt;&amp;' in expected and 'MAE 12.3' in expected
+    assert 'no screenshot' in expected
+    def forbidden(*args):
+        raise AssertionError('retired renderer must never be invoked')
+    monkeypatch.setitem(sys.modules, 'pysaiyanweboo',
+                        SimpleNamespace(browser_matrix_html=forbidden))
+    assert bm.browser_matrix_html(report) == expected
+
+
 def test_cli_runs_under_stdlib_only_minus_s(tmp_path):
     root = tmp_path / 'results'
     _write_shot(root, 'home', 'Linux-chromium-desktop', _solid_png(32, 32, (12, 34, 56, 255)))
