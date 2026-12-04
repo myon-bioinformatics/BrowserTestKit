@@ -8,6 +8,31 @@ import hashlib, json, math
 from pathlib import Path; from urllib.parse import urljoin, urlsplit
 
 
+def contains_box(outer: dict, inner: dict, *, tolerance: float = .5) -> bool:
+    """Test positive finite screen-space rectangles with an explicit edge tolerance."""
+    if not math.isfinite(tolerance) or tolerance < 0:
+        raise ValueError("box tolerance must be finite and nonnegative")
+    for box in (outer, inner):
+        if (not isinstance(box, dict)
+                or any(type(box.get(k)) not in (int, float) or not math.isfinite(box[k])
+                       for k in ("x", "y", "width", "height"))
+                or box["width"] <= 0 or box["height"] <= 0):
+            return False
+    return (all(inner[k] >= outer[k] - tolerance for k in ("x", "y"))
+            and all(inner[k] + inner[extent] <= outer[k] + outer[extent] + tolerance
+                    for k, extent in (("x", "width"), ("y", "height"))))
+
+
+def assert_in_view(locator, page) -> None:
+    """Scroll to a target, then require its entire positive box within the viewport."""
+    locator.scroll_into_view_if_needed()
+    box = locator.bounding_box()
+    viewport = page.viewport_size
+    assert box and viewport, "target has no visible box"
+    assert contains_box({"x": 0, "y": 0, **viewport}, box, tolerance=0), (
+        "target outside viewport", box, viewport)
+
+
 LAYOUT_JS = r"""cfg => {
   const failed = [], boxes = [], overlaps = [], unmatched = [], occlusions = [];
   const rectBox = r => ({x:r.x, y:r.y, width:r.width, height:r.height});
