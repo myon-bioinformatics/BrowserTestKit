@@ -50,50 +50,18 @@ jobs:
       - name: System libraries (apt on Linux, bounded; installed before the browsers)
         if: runner.os == 'Linux'
         timeout-minutes: 20 # Match the published WebKit lane's bounded apt allowance.
-        run: |
-          sudo DEBIAN_FRONTEND=noninteractive dpkg --configure -a
-          uv run --no-sync python -m playwright install-deps chromium firefox webkit
+        run: uv run --no-sync python scripts/ci_checks.py install-linux-platform-deps
       - name: Install browsers
         timeout-minutes: 10
         run: uv run --no-sync python -m playwright install chromium firefox webkit
+      - name: Collect headless engine and profile probes
+        run: uv run --no-sync python scripts/ci_checks.py collect-platform-matrix --mode headless --browser chromium --os "${{ matrix.os }}"
       - name: Collect every engine, profile and mode
-        shell: bash
-        run: |
-          status=0
-          collect() { uv run --no-sync python tools/platform_probe.py collect --out platform-results "$@" || status=1; }
-          for browser in chromium firefox webkit; do
-            for profile in desktop iphone pixel; do collect --browser "$browser" --profile "$profile"; done
-          done
-          # The real window frame and classic scrollbars only exist with a visible window.
-          for browser in chromium firefox webkit; do
-            if [ "$RUNNER_OS" = Linux ]; then
-              xvfb-run -a uv run --no-sync python tools/platform_probe.py collect --browser "$browser" --headed --out platform-results || status=1
-            else
-              collect --browser "$browser" --headed
-            fi
-          done
-          # Branded browsers preinstalled on the runner images; missing ones are reported, not gated.
-          for channel in chrome msedge; do
-            uv run --no-sync python tools/platform_probe.py collect --browser chromium --channel "$channel" --out platform-results \
-              || echo "::warning title=platform-matrix ${{ matrix.os }}::channel $channel not measured"
-          done
-          # Annotations are capped per step: one notice per OS, one error per failing environment,
-          # and the full list in the job summary.
-          python -S tools/platform_probe.py summary platform-results > summary.txt || true
-          { echo '```text'; cat summary.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-          echo "::notice title=platform-matrix ${{ matrix.os }}::$(grep -c '^pass' summary.txt) pass, $(grep -c '^fail' summary.txt) fail"
-          grep '^fail' summary.txt | sed 's/^/::error title=platform-matrix ${{ matrix.os }}::/' || true
-          exit "$status"
+        run: uv run --no-sync python scripts/ci_checks.py collect-platform-matrix --mode headed --browser chromium --headed --os "${{ matrix.os }}"
       - name: Loopback offline and recovery (Chromium)
         if: runner.os == 'Windows' || runner.os == 'macOS'
         timeout-minutes: 5
-        shell: bash
-        run: |
-          report=platform-results/offline-recovery.xml
-          uv run --no-sync python -m pytest -q \
-            'tests/python/test_page_inspect_scenarios.py::test_offline_is_observed_and_restored_in_each_engine[chromium]' \
-            --junitxml="$report"
-          python -c 'import sys, xml.etree.ElementTree as E; cases = E.parse(sys.argv[1]).findall(".//testcase"); sys.exit(0 if len(cases) == 1 and not any(cases[0].find(tag) is not None for tag in ("skipped", "failure", "error")) else "expected one passing offline/recovery test")' "$report"
+        run: uv run --no-sync python scripts/ci_checks.py verify-offline-recovery --report platform-results/offline-recovery.xml
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -119,11 +87,7 @@ jobs:
           path: platform-results
       - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
       - name: Merge and render the tabbed comparison (the page is built with PySaiyanWeBoo's pysaiyanweboo)
-        run: |
-          python -S tools/platform_probe.py merge platform-results --out platform-matrix/dataset.json
-          uv run --locked --only-group pages python tools/platform_probe.py render platform-matrix/dataset.json --out platform-matrix/index.html
-          python -S tools/platform_probe.py summary platform-matrix/dataset.json > platform-matrix/summary.txt || true
-          { echo '```text'; cat platform-matrix/summary.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+        run: uv run --locked --only-group pages python scripts/ci_checks.py render-platform-matrix
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: platform-matrix
