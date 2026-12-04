@@ -272,3 +272,39 @@ def test_stalled_animation_frames_finish_as_incomplete_and_cancel_pending_work(c
     assert 424242 in page.evaluate("window.cancelledFrames")
     if first_frame:
         assert "invisible:#a" in result["failed"]
+
+
+@pytest.mark.browser
+def test_scaled_svg_text_uses_viewport_geometry_not_css_scroll_boxes(checkpoint_page):
+    page = checkpoint_page
+    page.set_content("""<!doctype html><style>body{margin:0}</style>
+        <svg width="280" height="112" viewBox="0 0 20 8" style="overflow:hidden">
+          <text id="row" x="1.88" y="0.5" font-size=".45"
+                text-anchor="end" dominant-baseline="central">条件 1</text>
+          <rect id="cell" x="2.08" y=".08" width="1.84" height=".84"/>
+        </svg>""")
+    page.evaluate("() => document.fonts.ready")
+    result = pa.layout_checkpoint(page, ["#row", "#cell"], targets=[], duration_ms=48)
+    assert result["complete"] and result["ok"], result
+    # Still within the browser viewport but beyond the SVG's clipping edge.
+    page.locator("#row").evaluate("e => {e.setAttribute('text-anchor','start'); e.setAttribute('x','19.9')}")
+    result = pa.layout_checkpoint(page, ["#row", "#cell"], targets=[], duration_ms=48)
+    assert result["complete"] and result["failed"] == ["clipped:#row"], result
+    # Overflow-visible SVG may intentionally draw beyond its canvas.
+    page.locator("svg").evaluate("e => e.style.overflow='visible'")
+    result = pa.layout_checkpoint(page, ["#row", "#cell"], targets=[], duration_ms=48)
+    assert result["complete"] and result["ok"], result
+    page.locator("#row").evaluate("e => e.setAttribute('x','2.08')")
+    result = pa.layout_checkpoint(page, ["#row", "#cell"], targets=[], duration_ms=48)
+    assert result["complete"] and "overlap:#row:#cell" in result["failed"], result
+
+
+@pytest.mark.browser
+def test_html_scroll_clipping_still_fails(checkpoint_page):
+    page = checkpoint_page
+    page.set_content("""<!doctype html><style>body{margin:0}</style>
+        <div id="box" style="width:60px;overflow:hidden;white-space:nowrap">
+          <span style="display:inline-block;width:180px">Overflow</span>
+        </div>""")
+    result = pa.layout_checkpoint(page, ["#box"], targets=[], duration_ms=48)
+    assert result["complete"] and result["failed"] == ["clipped:#box"], result
