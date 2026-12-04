@@ -31,26 +31,6 @@ sys.modules[_cli_spec.name] = _cli_args
 _cli_spec.loader.exec_module(_cli_args)
 
 
-def _run(argv: list[str], *, cwd: Path | None = None, env: dict[str, str] | None = None,
-         check: bool = True, capture: bool = False,
-         stdin: str | bytes | None = None) -> _cli_args.CommandResult:
-    res = _cli_args.run_command(
-        _cli_args.Command(argv),
-        cwd=cwd,
-        env=env,
-        stdin=stdin,
-        capture=True if stdin is not None else capture,
-    )
-    if check and res.returncode != 0:
-        raise subprocess.CalledProcessError(
-            res.returncode if res.returncode is not None else 1,
-            argv,
-            res.stdout,
-            res.stderr,
-        )
-    return res
-
-
 def prepare_nano_node() -> None:
     """Prepare and install the fixed 30-package Node browser environment."""
     started = time.perf_counter()
@@ -194,16 +174,34 @@ def _cmd_install_playwright_deps(args: argparse.Namespace) -> int:
     (archives / "partial").mkdir(parents=True, exist_ok=True)
     before = _deb_digest(archives)
     apt_conf = f'Dir::Cache::Archives "{archives}/";\n'
-    _run(["sudo", "tee", "/etc/apt/apt.conf.d/90-ci-archives"], stdin=apt_conf, capture=True)
+    _cli_args.run_command(
+        _cli_args.Command(["sudo", "tee", "/etc/apt/apt.conf.d/90-ci-archives"]),
+        stdin=apt_conf, capture=True, check=True,
+    )
     env = dict(os.environ, DEBIAN_FRONTEND="noninteractive")
-    _run(["sudo", "dpkg", "--configure", "-a"], env=env)
+    _cli_args.run_command(
+        _cli_args.Command(["sudo", "dpkg", "--configure", "-a"]),
+        env=env, capture=False, check=True,
+    )
     if args.runner == "node":
-        _run(["npx", "playwright", "install-deps", *args.browsers])
+        _cli_args.run_command(
+            _cli_args.Command(["npx", "playwright", "install-deps", *args.browsers]),
+            capture=False, check=True,
+        )
     else:
-        _run([sys.executable, "-m", "playwright", "install-deps", *args.browsers])
-    _run(["sudo", "apt-get", "autoclean", "-qq"])
-    _run(["sudo", "rm", "-rf", str(archives / "partial"), str(archives / "lock")])
-    _run(["sudo", "chown", "-R", f"{os.getuid()}:{os.getgid()}", str(archives)])
+        _cli_args.run_command(
+            _cli_args.Command([sys.executable, "-m", "playwright", "install-deps", *args.browsers]),
+            capture=False, check=True,
+        )
+    _cli_args.run_command(_cli_args.Command(["sudo", "apt-get", "autoclean", "-qq"]), capture=False, check=True)
+    _cli_args.run_command(
+        _cli_args.Command(["sudo", "rm", "-rf", str(archives / "partial"), str(archives / "lock")]),
+        capture=False, check=True,
+    )
+    _cli_args.run_command(
+        _cli_args.Command(["sudo", "chown", "-R", f"{os.getuid()}:{os.getgid()}", str(archives)]),
+        capture=False, check=True,
+    )
     after = _deb_digest(archives)
     if after != before:
         out_path = os.environ.get("GITHUB_OUTPUT")
@@ -224,14 +222,17 @@ def _cmd_ensure_headless_shell_deps(_args: argparse.Namespace) -> int:
     for item in sorted(shell_dir.iterdir()):
         if not item.is_file():
             continue
-        res = _run(["ldd", str(item)], check=False, capture=True)
+        res = _cli_args.run_command(_cli_args.Command(["ldd", str(item)]), check=False, capture=True)
         for line in res.stdout.splitlines():
             if "=>" in line:
                 saw_mapping = True
             if "not found" in line:
                 missing = True
     if not saw_mapping or missing:
-        _run([sys.executable, "-m", "playwright", "install-deps", "--only-shell", "chromium"])
+        _cli_args.run_command(
+            _cli_args.Command([sys.executable, "-m", "playwright", "install-deps", "--only-shell", "chromium"]),
+            capture=False, check=True,
+        )
     else:
         print("headless shell libraries are present; skipping apt")
     return 0
@@ -241,14 +242,13 @@ def _cmd_run_node_launch_tests(_args: argparse.Namespace) -> int:
     env = dict(os.environ)
     env["BTK_PYTHON"] = sys.executable
     env["BTK_REQUIRE_PLAYWRIGHT"] = "1"
-    _run(
-        [
+    _cli_args.run_command(
+        _cli_args.Command([
             "node", "--test",
             "tests/node-unit/page_inspect.test.mjs",
             "tests/node-unit/btk_playwright.test.mjs",
-        ],
-        cwd=ROOT,
-        env=env,
+        ]),
+        cwd=ROOT, env=env, capture=False, check=True,
     )
     return 0
 
@@ -265,18 +265,27 @@ def _cmd_recreate_vendor_staging(_args: argparse.Namespace) -> int:
     tool = ROOT / ".vendor-sync-tools" / "vendor_sync.py"
     manifest = ROOT / "vendor.lock.json"
     base = [sys.executable, "-S", str(tool)]
-    _run([*base, "check", "--root", str(ROOT), "--manifest", "vendor.lock.json"], cwd=ROOT)
+    _cli_args.run_command(
+        _cli_args.Command([*base, "check", "--root", str(ROOT), "--manifest", "vendor.lock.json"]),
+        cwd=ROOT, capture=False, check=True,
+    )
     with tempfile.TemporaryDirectory(prefix=".locked-vendor-", dir=ROOT) as directory:
         staging = Path(directory)
         shutil.copyfile(manifest, staging / "vendor.lock.json")
         for mode in ("materialize", "check"):
-            _run([*base, mode, "--root", str(staging), "--manifest", "vendor.lock.json"], cwd=ROOT)
+            _cli_args.run_command(
+                _cli_args.Command([*base, mode, "--root", str(staging), "--manifest", "vendor.lock.json"]),
+                cwd=ROOT, capture=False, check=True,
+            )
         for entry in json.loads(manifest.read_text(encoding="utf-8"))["files"]:
             relative = entry["destination"]
             dest = ROOT / relative
             dest.parent.mkdir(parents=True, exist_ok=True)
             os.replace(staging / relative, dest)
-    _run([*base, "check", "--root", str(ROOT), "--manifest", "vendor.lock.json"], cwd=ROOT)
+    _cli_args.run_command(
+        _cli_args.Command([*base, "check", "--root", str(ROOT), "--manifest", "vendor.lock.json"]),
+        cwd=ROOT, capture=False, check=True,
+    )
     return 0
 
 
@@ -288,14 +297,14 @@ def _cmd_verify_base_metadata(_args: argparse.Namespace) -> int:
 
 
 def _cmd_sync_pages_marks(_args: argparse.Namespace) -> int:
-    _run(
-        [
+    _cli_args.run_command(
+        _cli_args.Command([
             sys.executable, "-S", ".cacherecycle/cacherecycle.py", "sync",
             "camera-validation.png=BrowserTestKit.camera-validation.icon",
             "pipeline-hub.png=BrowserTestKit.pipeline-hub.icon",
             "--cache", "_site/marks",
-        ],
-        cwd=ROOT,
+        ]),
+        cwd=ROOT, capture=False, check=True,
     )
     marker = ROOT / "_site" / "marks" / ".cacherecycle.json"
     if marker.exists():
@@ -305,8 +314,14 @@ def _cmd_sync_pages_marks(_args: argparse.Namespace) -> int:
 
 def _cmd_install_linux_platform_deps(_args: argparse.Namespace) -> int:
     env = dict(os.environ, DEBIAN_FRONTEND="noninteractive")
-    _run(["sudo", "dpkg", "--configure", "-a"], env=env)
-    _run([sys.executable, "-m", "playwright", "install-deps", "chromium", "firefox", "webkit"])
+    _cli_args.run_command(
+        _cli_args.Command(["sudo", "dpkg", "--configure", "-a"]),
+        env=env, capture=False, check=True,
+    )
+    _cli_args.run_command(
+        _cli_args.Command([sys.executable, "-m", "playwright", "install-deps", "chromium", "firefox", "webkit"]),
+        capture=False, check=True,
+    )
     return 0
 
 
@@ -326,7 +341,10 @@ def _cmd_collect_platform_matrix(args: argparse.Namespace) -> int:
     if mode in ("headless", "all"):
         for browser in ("chromium", "firefox", "webkit"):
             for profile in ("desktop", "iphone", "pixel"):
-                res = _run([*probe, "collect", "--out", "platform-results", "--browser", browser, "--profile", profile], cwd=ROOT, check=False)
+                res = _cli_args.run_command(
+                    _cli_args.Command([*probe, "collect", "--out", "platform-results", "--browser", browser, "--profile", profile]),
+                    cwd=ROOT, check=False, capture=False,
+                )
                 if res.returncode != 0:
                     status = 1
         if mode == "headless":
@@ -338,16 +356,22 @@ def _cmd_collect_platform_matrix(args: argparse.Namespace) -> int:
             cmd = [*probe, "collect", "--browser", browser, "--headed", "--out", "platform-results"]
             if is_linux:
                 cmd = ["xvfb-run", "-a", *cmd]
-            res = _run(cmd, cwd=ROOT, check=False)
+            res = _cli_args.run_command(_cli_args.Command(cmd), cwd=ROOT, check=False, capture=False)
             if res.returncode != 0:
                 status = 1
         for channel in ("chrome", "msedge"):
-            res = _run([*probe, "collect", "--browser", "chromium", "--channel", channel, "--out", "platform-results"], cwd=ROOT, check=False)
+            res = _cli_args.run_command(
+                _cli_args.Command([*probe, "collect", "--browser", "chromium", "--channel", channel, "--out", "platform-results"]),
+                cwd=ROOT, check=False, capture=False,
+            )
             if res.returncode != 0:
                 print(f"::warning title=platform-matrix {args.os}::channel {channel} not measured")
     if status_file.is_file():
         status_file.unlink()
-    summary_res = _run([sys.executable, "-S", "-m", "btklib.platform_probe", "summary", "platform-results"], cwd=ROOT, check=False, capture=True)
+    summary_res = _cli_args.run_command(
+        _cli_args.Command([sys.executable, "-S", "-m", "btklib.platform_probe", "summary", "platform-results"]),
+        cwd=ROOT, check=False, capture=True,
+    )
     summary_text = summary_res.stdout
     (ROOT / "summary.txt").write_text(summary_text, encoding="utf-8")
     _append_step_summary(summary_text)
@@ -362,13 +386,13 @@ def _cmd_collect_platform_matrix(args: argparse.Namespace) -> int:
 
 def _cmd_verify_offline_recovery(args: argparse.Namespace) -> int:
     report = Path(args.report)
-    _run(
-        [
+    _cli_args.run_command(
+        _cli_args.Command([
             sys.executable, "-m", "pytest", "-q",
             "tests/python/test_page_inspect_scenarios.py::test_offline_is_observed_and_restored_in_each_engine[chromium]",
             f"--junitxml={report}",
-        ],
-        cwd=ROOT,
+        ]),
+        cwd=ROOT, capture=False, check=True,
     )
     cases = ET.parse(report).findall(".//testcase")
     if len(cases) != 1 or any(cases[0].find(tag) is not None for tag in ("skipped", "failure", "error")):
@@ -379,9 +403,18 @@ def _cmd_verify_offline_recovery(args: argparse.Namespace) -> int:
 def _cmd_render_platform_matrix(_args: argparse.Namespace) -> int:
     out_dir = ROOT / "platform-matrix"
     out_dir.mkdir(parents=True, exist_ok=True)
-    _run([sys.executable, "-S", "-m", "btklib.platform_probe", "merge", "platform-results", "--out", "platform-matrix/dataset.json"], cwd=ROOT)
-    _run([sys.executable, "-m", "btklib.platform_probe", "render", "platform-matrix/dataset.json", "--out", "platform-matrix/index.html"], cwd=ROOT)
-    summary_res = _run([sys.executable, "-S", "-m", "btklib.platform_probe", "summary", "platform-matrix/dataset.json"], cwd=ROOT, check=False, capture=True)
+    _cli_args.run_command(
+        _cli_args.Command([sys.executable, "-S", "-m", "btklib.platform_probe", "merge", "platform-results", "--out", "platform-matrix/dataset.json"]),
+        cwd=ROOT, capture=False, check=True,
+    )
+    _cli_args.run_command(
+        _cli_args.Command([sys.executable, "-m", "btklib.platform_probe", "render", "platform-matrix/dataset.json", "--out", "platform-matrix/index.html"]),
+        cwd=ROOT, capture=False, check=True,
+    )
+    summary_res = _cli_args.run_command(
+        _cli_args.Command([sys.executable, "-S", "-m", "btklib.platform_probe", "summary", "platform-matrix/dataset.json"]),
+        cwd=ROOT, check=False, capture=True,
+    )
     (out_dir / "summary.txt").write_text(summary_res.stdout, encoding="utf-8")
     _append_step_summary(summary_res.stdout)
     return 0

@@ -348,6 +348,36 @@ def _load_ci_checks():
     return mod
 
 
+def test_ci_launch_and_platform_collection_use_canonical_status(monkeypatch, tmp_path):
+    from argparse import Namespace
+
+    checks = _load_ci_checks()
+    provider = checks._cli_args
+    real_run = provider.run_command
+    calls = []
+
+    def child(command, **kwargs):
+        calls.append((command.argv, kwargs.copy()))
+        options = {key: value for key, value in kwargs.items() if key != "env"}
+        return real_run(provider.Command([sys.executable, "-c", "raise SystemExit(7)"]), **options)
+
+    monkeypatch.setattr(provider, "run_command", child)
+    monkeypatch.setattr(checks, "ROOT", tmp_path)
+    with pytest.raises(subprocess.CalledProcessError) as failure:
+        checks._cmd_run_node_launch_tests(Namespace())
+    assert failure.value.returncode == 7
+    argv, options = calls[-1]
+    assert argv[:2] == ("node", "--test")
+    assert options["check"] is True and options["capture"] is False
+    assert options["env"]["BTK_PYTHON"] == sys.executable
+
+    calls.clear()
+    assert checks._cmd_collect_platform_matrix(Namespace(headed=False, mode="headless", os="test")) == 0
+    assert len(calls) == 9
+    assert all(options["check"] is False and options["capture"] is False for _, options in calls)
+    assert (tmp_path / "platform-results" / ".collect-status").read_text(encoding="utf-8") == "1"
+
+
 def test_live_browser_workflow_keeps_pins_and_exact_node26_guards():
     step = _node_preparation_step()
     assert set(step['env']) == {'NANO_PARENT_REV', 'NANO_HELPER_SHA256'}
