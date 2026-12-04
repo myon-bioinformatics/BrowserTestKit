@@ -80,18 +80,21 @@ def test_narrow_width_failure_gates_verdict_even_if_initial_passes(layout, click
 
 def test_fixture_workflow_remains_42_and_published_lane_is_retired():
     fixture = (ROOT / '.github/workflows/platform-matrix.yml').read_text()
+    helper = (ROOT / 'scripts/ci_checks.py').read_text()
     assert 'os: [ubuntu-26.04, windows-latest, macos-latest]' in fixture
-    assert 'for profile in desktop iphone pixel' in fixture
+    assert 'scripts/ci_checks.py collect-platform-matrix' in fixture
+    assert 'for profile in ("desktop", "iphone", "pixel"):' in helper
     assert '--adapter' not in fixture
     assert not (ROOT / '.github/workflows/platform-apps.yml').exists() and not (ROOT / 'adapters/flutter.json').exists()
 
 
 def test_fixture_linux_system_setup_has_its_own_bounded_allowance():
     workflow = yaml.safe_load((ROOT / '.github/workflows/platform-matrix.yml').read_text())
+    helper = (ROOT / 'scripts/ci_checks.py').read_text()
     collect = workflow['jobs']['collect']
     steps = collect['steps']
     sync = next(step for step in steps if step.get('name') == 'Install the locked collector environment')
-    setup = next(step for step in steps if 'playwright install-deps' in step.get('run', ''))
+    setup = next(step for step in steps if 'install-linux-platform-deps' in step.get('run', ''))
     browsers = next(step for step in steps if step.get('name') == 'Install browsers')
     measure = next(step for step in steps if step.get('name') == 'Collect every engine, profile and mode')
     upload = next(step for step in steps if step.get('uses', '').startswith('actions/upload-artifact@'))
@@ -100,16 +103,15 @@ def test_fixture_linux_system_setup_has_its_own_bounded_allowance():
     assert sync['env']['BTK_COLLECT_GROUP'] == "${{ runner.os == 'Linux' && 'browser' || 'browser-test' }}"
     assert setup['if'] == "runner.os == 'Linux'"
     assert setup['timeout-minutes'] == 20
-    assert setup['run'].splitlines() == [
-        'sudo DEBIAN_FRONTEND=noninteractive dpkg --configure -a',
-        'uv run --no-sync python -m playwright install-deps chromium firefox webkit',
-    ]
+    assert setup['run'] == 'uv run --no-sync python scripts/ci_checks.py install-linux-platform-deps'
+    assert '"dpkg", "--configure", "-a"' in helper
+    assert '"playwright", "install-deps", "chromium", "firefox", "webkit"' in helper
     assert browsers['timeout-minutes'] == 10
     assert collect['timeout-minutes'] == 90
     assert steps.index(sync) < steps.index(setup) < steps.index(browsers) < steps.index(measure) < steps.index(upload)
     assert all('--no-sync' in step['run'] for step in [browsers, measure])
     assert all(step.get('continue-on-error', False) is False for step in [collect, setup, browsers, measure, upload])
-    assert 'exit "$status"' in measure['run']
+    assert 'return status' in helper
     assert upload['if'] == 'always()'
     assert upload['with']['name'] == 'platform-${{ matrix.os }}'
     assert upload['with']['path'] == 'platform-results'

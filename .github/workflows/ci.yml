@@ -39,6 +39,8 @@ jobs:
     permissions:
       contents: read
     uses: myon-bioinformatics/myon-bioinformatics/.github/workflows/reusable-actionlint.yml@main
+    with:
+      enforce-rfp: true
 
   changes:
     name: Change detection
@@ -65,14 +67,6 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '26'
-      - name: Require Node 26 or newer
-        shell: bash
-        run: |
-          node_major=$(node -p "process.versions.node.split('.')[0]")
-          if [[ "$node_major" -lt 26 ]]; then
-            echo "node ${node_major} is older than 26" >&2
-            exit 1
-          fi
       - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
         with:
           version: "latest"
@@ -111,120 +105,11 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '26'
-      - name: Require Node 26 or newer
-        shell: bash
-        run: |
-          node_major=$(node -p "process.versions.node.split('.')[0]")
-          if [[ "$node_major" -lt 26 ]]; then
-            echo "node ${node_major} is older than 26" >&2
-            exit 1
-          fi
       - name: Prepare and install the fixed 30-package Node browser environment
         env:
           NANO_PARENT_REV: 2672da3945e819a5446cd6a53e5f12abe0b9638f
           NANO_HELPER_SHA256: 2fb9bd1120e63582801cd6ec4619d87cc416c2663104decc4f8196604660f1ed
-        run: |
-          python3 -I -B -S - <<'PY'
-          import hashlib
-          import importlib.util
-          import json
-          import os
-          from pathlib import Path
-          import re
-          import shutil
-          import subprocess
-          import tempfile
-          import time
-          import urllib.request
-          
-          started = time.perf_counter()
-          checkout = Path(os.environ['GITHUB_WORKSPACE']).resolve()
-          target = checkout / 'node_modules'
-          if target.exists() or target.is_symlink():
-              raise RuntimeError('refusing to replace existing checkout node_modules')
-          revision = os.environ['NANO_PARENT_REV']
-          digest = os.environ['NANO_HELPER_SHA256']
-          if not re.fullmatch('[0-9a-f]{40}', revision) or not re.fullmatch('[0-9a-f]{64}', digest):
-              raise ValueError('expected fixed parent commit and helper SHA-256')
-          work = Path(tempfile.mkdtemp(prefix='btk-node-deps-', dir=os.environ['RUNNER_TEMP'])).resolve()
-          url = f'https://raw.githubusercontent.com/myon-bioinformatics/myon-bioinformatics/{revision}/tools/nano_node.py'
-          with urllib.request.urlopen(url, timeout=60) as response:
-              data = response.read(2 * 1024 * 1024 + 1)
-          if len(data) > 2 * 1024 * 1024 or hashlib.sha256(data).hexdigest() != digest:
-              raise ValueError('parent helper download differs from its fixed hash')
-          tool = work / 'nano_node.py'
-          tool.write_bytes(data)
-          spec = importlib.util.spec_from_file_location('nano_node', tool)
-          nano = importlib.util.module_from_spec(spec)
-          spec.loader.exec_module(nano)
-          feature = nano.select_btk_node26_profile(checkout)
-          source_commit, source_blobs, selected, expected_paths = nano.BTK_NODE26_PROFILES[feature]
-          prepared = nano.prepare(checkout, work / 'prepared',
-                                  feature=feature, dependencies_only=True)
-          project = prepared / 'browser-test-kit'
-          receipt = json.loads((prepared / 'receipt.json').read_bytes())
-          if (receipt.get('feature') != feature
-                  or receipt.get('source_commit') != source_commit
-                  or receipt.get('source_git_blobs') != source_blobs
-                  or receipt.get('dependencies_only') is not True
-                  or receipt.get('application_source_staged') is not False
-                  or receipt['candidate_locked_package_records'] != 30
-                  or set(receipt['source_git_blobs']) != {'package.json', 'package-lock.json'}
-                  or {p.name for p in project.iterdir()} != {'package.json', 'package-lock.json'}):
-              raise ValueError('expected dependency-only preparation with no copied application/tests')
-          snapshot = nano.read_snapshot(checkout, blobs=source_blobs)
-          original = json.loads(snapshot['package-lock.json'])
-          manifest = json.loads(snapshot['package.json'])
-          manifest['devDependencies'] = selected
-          if json.loads((project / 'package.json').read_bytes()) != manifest:
-              raise ValueError('unexpected projected manifest')
-          nano.validate_projection(original, json.loads((project / 'package-lock.json').read_bytes()),
-                                   feature=feature)
-          preparation_seconds = time.perf_counter() - started
-          for name in ('home', 'config', 'tmp', 'cache'):
-              (work / name).mkdir()
-          for name in ('user.npmrc', 'global.npmrc'):
-              (work / name).write_text('')
-          env = {'PATH': os.environ['PATH'], 'HOME': str(work / 'home'),
-                 'XDG_CONFIG_HOME': str(work / 'config'), 'TMPDIR': str(work / 'tmp'),
-                 'PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD': '1'}
-          npm = shutil.which('npm')
-          if not npm:
-              raise RuntimeError('existing npm executable is required')
-          options = ['--userconfig', str(work / 'user.npmrc'), '--globalconfig', str(work / 'global.npmrc'),
-                     '--cache', str(work / 'cache')]
-          install_started = time.perf_counter()
-          subprocess.run([npm, 'ci', '--ignore-scripts', '--no-audit', '--no-fund', '--no-update-notifier',
-                          '--registry', 'https://registry.npmjs.org/', '--fetch-retries=0',
-                          '--fetch-timeout=30000', *options], cwd=project, env=env, check=True, timeout=300)
-          install_seconds = time.perf_counter() - install_started
-          for name, field in [('package.json', 'projected_manifest_sha256'),
-                              ('package-lock.json', 'projected_lock_sha256')]:
-              if hashlib.sha256((project / name).read_bytes()).hexdigest() != receipt[field]:
-                  raise ValueError('npm changed a prepared input')
-          listed = subprocess.run([npm, 'ls', '--all', '--parseable', '--offline', *options],
-                                  cwd=project, env=env, check=True, capture_output=True, text=True, timeout=60)
-          installed = {Path(line).resolve() for line in listed.stdout.splitlines() if line.strip()} - {project.resolve()}
-          expected = {(project / path).resolve() for path in expected_paths}
-          if installed != expected or len(installed) != 30:
-              raise ValueError('installed paths differ from the reviewed 30-record closure')
-          lock = json.loads((project / 'package-lock.json').read_bytes())
-          for path in expected_paths:
-              if json.loads((project / path / 'package.json').read_bytes())['version'] != lock['packages'][path]['version']:
-                  raise ValueError('installed package version differs from the lock')
-          apparent_bytes = sum(p.stat().st_size for p in (project / 'node_modules').rglob('*')
-                               if p.is_file() and not p.is_symlink())
-          if nano.read_snapshot(checkout, blobs=source_blobs) != snapshot:
-              raise ValueError('checkout package inputs changed during setup')
-          target.symlink_to(project / 'node_modules', target_is_directory=True)
-          print(json.dumps({'schema': 'nano-ci-setup/1', 'feature': feature,
-                            'dependency_only': True, 'live_checkout_tests': True,
-                            'installed_package_paths': len(installed),
-                            'node_modules_apparent_regular_bytes': apparent_bytes,
-                            'preparation_seconds': preparation_seconds, 'npm_ci_seconds': install_seconds,
-                            'setup_seconds': time.perf_counter() - started,
-                            'browser_bytes_included': False, 'shared_runtime_bytes_included': False}, sort_keys=True))
-          PY
+        run: python3 -I -B -S scripts/ci_checks.py prepare-nano-node
       - name: Check system libraries (dry run, no changes)
         id: deps_check
         continue-on-error: true
@@ -242,16 +127,7 @@ jobs:
         id: apt
         if: steps.deps_check.outcome == 'failure'
         timeout-minutes: 8
-        run: |
-          archives="$RUNNER_TEMP/apt-archives"; mkdir -p "$archives/partial"
-          debs() { find "$archives" -maxdepth 1 -name '*.deb' | sort | sha256sum; }
-          before=$(debs)
-          echo "Dir::Cache::Archives \"$archives/\";" | sudo tee /etc/apt/apt.conf.d/90-ci-archives >/dev/null
-          sudo DEBIAN_FRONTEND=noninteractive dpkg --configure -a
-          npx playwright install-deps chromium firefox webkit
-          sudo apt-get autoclean -qq
-          sudo rm -rf "$archives/partial" "$archives/lock"; sudo chown -R "$(id -u):$(id -g)" "$archives"
-          [ "$(debs)" = "$before" ] || echo changed=true >> "$GITHUB_OUTPUT"
+        run: python3 -S scripts/ci_checks.py install-playwright-deps --runner node --archives "${{ runner.temp }}/apt-archives" --browsers chromium firefox webkit
       - name: Save apt downloads (main only, when they changed)
         if: steps.apt.outputs.changed == 'true' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -285,14 +161,6 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '26'
-      - name: Require Node 26 or newer
-        shell: bash
-        run: |
-          node_major=$(node -p "process.versions.node.split('.')[0]")
-          if [[ "$node_major" -lt 26 ]]; then
-            echo "node ${node_major} is older than 26" >&2
-            exit 1
-          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         id: checkout
         with:
@@ -345,8 +213,9 @@ jobs:
           if-no-files-found: error
           retention-days: 14
       - name: Wrapper tests with btk-events plugin enabled
-        run: |
-          PYTHONPATH=tools uv run --locked python -m pytest tests/python/test_terminal_browser_wrapper.py -p pytest_btk_events --btk-events test-results/btk-events.jsonl --btk-events-run-id "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+        env:
+          PYTHONPATH: tools
+        run: uv run --locked python -m pytest tests/python/test_terminal_browser_wrapper.py -p pytest_btk_events --btk-events test-results/btk-events.jsonl --btk-events-run-id "${{ github.run_id }}-${{ github.run_attempt }}"
       - name: Evidence board
         if: always()
         run: python tools/evidence_board.py test-results/btk-events.jsonl --step-summary
@@ -354,9 +223,8 @@ jobs:
         if: always()
         with: { name: btk-events, path: test-results/btk-events.jsonl }
       - name: Scripts install and run as modules (python -m)
-        run: |
-          cd "$RUNNER_TEMP"
-          uv run --locked --no-dev --no-editable --project "$GITHUB_WORKSPACE" python -m btk --help
+        working-directory: ${{ runner.temp }}
+        run: uv run --locked --no-dev --no-editable --project "${{ github.workspace }}" python -m btk --help
 
       - name: Stage canonical vendor evidence
         if: always()
@@ -384,14 +252,6 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '26'
-      - name: Require Node 26 or newer
-        shell: bash
-        run: |
-          node_major=$(node -p "process.versions.node.split('.')[0]")
-          if [[ "$node_major" -lt 26 ]]; then
-            echo "node ${node_major} is older than 26" >&2
-            exit 1
-          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         id: checkout
         with:
@@ -419,36 +279,20 @@ jobs:
         timeout-minutes: 6
         run: uv run --locked --no-dev --group browser-test --group pages python -m playwright install --only-shell chromium
       - name: System libraries for the headless shell (apt only when ldd reports missing ones)
-        run: |
-          shell=$(find "$HOME/.cache/ms-playwright" -name chrome-headless-shell -print -quit)
-          test -n "$shell"
-          libs=$(for f in "$(dirname "$shell")"/*; do ldd "$f" 2>/dev/null || true; done)
-          if ! grep -q '=>' <<<"$libs" || grep -q 'not found' <<<"$libs"; then
-            uv run --locked --no-dev --group browser-test --group pages python -m playwright install-deps --only-shell chromium
-          else
-            echo 'headless shell libraries are present; skipping apt'
-          fi
+        run: uv run --locked --no-dev --group browser-test --group pages python scripts/ci_checks.py ensure-headless-shell-deps
+      - name: Fetch CaChereCyCle apt helper
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: myon-bioinformatics/CaChereCyCle
+          ref: main
+          path: .ci-tools/cacherecycle
+          sparse-checkout: ci/nano_apt.py
+          persist-credentials: false
       - name: Noto CJK and color emoji fonts
         timeout-minutes: 5
-        run: |
-          packages=()
-          if ! fc-list ':family=Noto Sans CJK JP' | grep -q .; then
-            packages+=(fonts-noto-cjk)
-          fi
-          if ! fc-list ':family=Noto Color Emoji' | grep -q .; then
-            packages+=(fonts-noto-color-emoji)
-          fi
-          if [ "${#packages[@]}" -eq 0 ]; then
-            echo 'Noto Sans CJK JP and Noto Color Emoji are present; skipping apt'
-          else
-            sudo apt-get update -qq
-            sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${packages[@]}"
-          fi
+        run: python3 .ci-tools/cacherecycle/ci/nano_apt.py --packages-file ci/apt-fonts.txt --sudo
       - name: Node launch tests (py_launch --site; observe, act, scenario in Chromium)
-        run: |
-          BTK_PYTHON="$(uv run --locked --no-dev --group browser-test --group pages python -c 'import sys; print(sys.executable)')"
-          export BTK_PYTHON
-          BTK_REQUIRE_PLAYWRIGHT=1 node --test tests/node-unit/page_inspect.test.mjs tests/node-unit/btk_playwright.test.mjs
+        run: uv run --locked --no-dev --group browser-test --group pages python scripts/ci_checks.py run-node-launch-tests
       - name: Run Python browser tests with JUnit (Chromium only)
         env:
           BTK_BROWSER_ENGINES: chromium
@@ -466,15 +310,13 @@ jobs:
         if: always()
         run: python tools/btk.py check-evidence test-results/python --pattern '*.json' --expect chromium-desktop,chromium-mobile
       - name: Python Playwright CLI screenshot (Chromium)
-        run: |
-          uv run --locked --no-dev --group browser-test --group pages python -m playwright screenshot --browser=chromium --device="Desktop Chrome" --full-page "file://$GITHUB_WORKSPACE/fixtures/index.html" test-results/python-cli-chromium.png
-          python tools/btk.py check-png test-results/python-cli-chromium.png
+        run: uv run --locked --no-dev --group browser-test --group pages python -m playwright screenshot --browser=chromium --device="Desktop Chrome" --full-page "file://${{ github.workspace }}/fixtures/index.html" test-results/python-cli-chromium.png
+      - name: Validate Python Playwright CLI screenshot (Chromium)
+        run: python tools/btk.py check-png test-results/python-cli-chromium.png
       - name: Record actual CLI output as PSWB guide GIF
-        run: |
-          uv run --locked --no-dev --group browser-test --group pages python tools/guide_cli_capture.py \
-            --root . --plan docs/guide-cli-demo.json --out test-results/guide-cli.gif
-          test -s test-results/guide-cli.gif
-          test -s test-results/guide-cli-cli.json
+        run: uv run --locked --no-dev --group browser-test --group pages python tools/guide_cli_capture.py --root . --plan docs/guide-cli-demo.json --out test-results/guide-cli.gif
+      - name: Verify PSWB guide GIF outputs
+        run: python3 -S scripts/ci_checks.py verify-nonempty test-results/guide-cli.gif test-results/guide-cli-cli.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -527,16 +369,7 @@ jobs:
         id: apt
         if: steps.deps_check.outcome == 'failure'
         timeout-minutes: 8
-        run: |
-          archives="$RUNNER_TEMP/apt-archives"; mkdir -p "$archives/partial"
-          debs() { find "$archives" -maxdepth 1 -name '*.deb' | sort | sha256sum; }
-          before=$(debs)
-          echo "Dir::Cache::Archives \"$archives/\";" | sudo tee /etc/apt/apt.conf.d/90-ci-archives >/dev/null
-          sudo DEBIAN_FRONTEND=noninteractive dpkg --configure -a
-          uv run --locked --no-dev --group browser-test --group pages python -m playwright install-deps firefox webkit
-          sudo apt-get autoclean -qq
-          sudo rm -rf "$archives/partial" "$archives/lock"; sudo chown -R "$(id -u):$(id -g)" "$archives"
-          [ "$(debs)" = "$before" ] || echo changed=true >> "$GITHUB_OUTPUT"
+        run: uv run --locked --no-dev --group browser-test --group pages python scripts/ci_checks.py install-playwright-deps --runner python --archives "${{ runner.temp }}/apt-archives" --browsers firefox webkit
       - name: Save apt downloads (main only, when they changed)
         if: steps.apt.outputs.changed == 'true' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -552,22 +385,17 @@ jobs:
         if: steps.install_first.outcome == 'failure'
         timeout-minutes: 6
         run: uv run --locked --no-dev --group browser-test --group pages python -m playwright install firefox webkit
+      - name: Fetch CaChereCyCle apt helper
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: myon-bioinformatics/CaChereCyCle
+          ref: main
+          path: .ci-tools/cacherecycle
+          sparse-checkout: ci/nano_apt.py
+          persist-credentials: false
       - name: Noto CJK and color emoji fonts
         timeout-minutes: 5
-        run: |
-          packages=()
-          if ! fc-list ':family=Noto Sans CJK JP' | grep -q .; then
-            packages+=(fonts-noto-cjk)
-          fi
-          if ! fc-list ':family=Noto Color Emoji' | grep -q .; then
-            packages+=(fonts-noto-color-emoji)
-          fi
-          if [ "${#packages[@]}" -eq 0 ]; then
-            echo 'Noto Sans CJK JP and Noto Color Emoji are present; skipping apt'
-          else
-            sudo apt-get update -qq
-            sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${packages[@]}"
-          fi
+        run: python3 .ci-tools/cacherecycle/ci/nano_apt.py --packages-file ci/apt-fonts.txt --sudo
       - name: Run Firefox and WebKit browser tests with JUnit
         env:
           BTK_BROWSER_ENGINES: firefox,webkit
@@ -584,9 +412,9 @@ jobs:
         if: always()
         run: python tools/btk.py check-evidence test-results/python --pattern '*.json' --expect firefox-desktop,firefox-mobile,webkit-desktop,webkit-mobile
       - name: Python Playwright CLI screenshot (WebKit)
-        run: |
-          uv run --locked --no-dev --group browser-test --group pages python -m playwright screenshot --browser=webkit --device="iPhone 13" --full-page "file://$GITHUB_WORKSPACE/fixtures/index.html" test-results/python-cli-webkit-mobile.png
-          python tools/btk.py check-png test-results/python-cli-webkit-mobile.png
+        run: uv run --locked --no-dev --group browser-test --group pages python -m playwright screenshot --browser=webkit --device="iPhone 13" --full-page "file://${{ github.workspace }}/fixtures/index.html" test-results/python-cli-webkit-mobile.png
+      - name: Validate Python Playwright CLI screenshot (WebKit)
+        run: python tools/btk.py check-png test-results/python-cli-webkit-mobile.png
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -616,14 +444,6 @@ jobs:
     - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       with:
         node-version: '26'
-    - name: Require Node 26 or newer
-      shell: bash
-      run: |
-        node_major=$(node -p "process.versions.node.split('.')[0]")
-        if [[ "$node_major" -lt 26 ]]; then
-          echo "node ${node_major} is older than 26" >&2
-          exit 1
-        fi
     - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
       with:
         version: "latest"
@@ -643,31 +463,12 @@ jobs:
     - name: Verify checked-in vendor copies
       run: python -S .vendor-sync-tools/vendor_sync.py check --manifest vendor.lock.json
     - name: Recreate locked vendor files from GitHub
-      shell: bash
-      run: |
-        # Staging materialize via parent vendor_sync; leave checkout untouched on failure.
-        python -S <<'PY'
-        import json, os, shutil, subprocess, sys, tempfile
-        from pathlib import Path
-        root = Path.cwd()
-        tool = Path(".vendor-sync-tools/vendor_sync.py")
-        manifest = root / "vendor.lock.json"
-        cmd = [sys.executable, "-S", str(tool)]
-        subprocess.run(cmd + ["check", "--root", str(root), "--manifest", "vendor.lock.json"], check=True)
-        with tempfile.TemporaryDirectory(prefix=".locked-vendor-", dir=root) as directory:
-            staging = Path(directory)
-            shutil.copyfile(manifest, staging / "vendor.lock.json")
-            for mode in ("materialize", "check"):
-                subprocess.run(cmd + [mode, "--root", str(staging), "--manifest", "vendor.lock.json"], check=True)
-            for entry in json.loads(manifest.read_text(encoding="utf-8"))["files"]:
-                relative = entry["destination"]
-                os.replace(staging / relative, root / relative)
-        subprocess.run(cmd + ["check", "--root", str(root), "--manifest", "vendor.lock.json"], check=True)
-        PY
+      run: python -S scripts/ci_checks.py recreate-vendor-staging
     - run: uv run --locked python -m pytest tests/python -q -m "not browser"
     - name: Wrapper tests with btk-events plugin enabled
-      run: |
-        PYTHONPATH=tools uv run --locked python -m pytest tests/python/test_terminal_browser_wrapper.py -p pytest_btk_events --btk-events test-results/btk-events.jsonl --btk-events-run-id "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+      env:
+        PYTHONPATH: tools
+      run: uv run --locked python -m pytest tests/python/test_terminal_browser_wrapper.py -p pytest_btk_events --btk-events test-results/btk-events.jsonl --btk-events-run-id "${{ github.run_id }}-${{ github.run_attempt }}"
     - name: Evidence board
       if: always()
       run: python tools/evidence_board.py test-results/btk-events.jsonl --step-summary
@@ -678,9 +479,8 @@ jobs:
         path: test-results/btk-events.jsonl
         if-no-files-found: error
     - name: Scripts install and run as modules (python -m)
-      run: |
-        cd "$RUNNER_TEMP"
-        uv run --locked --no-dev --no-editable --project "$GITHUB_WORKSPACE" python -m btk --help
+      working-directory: ${{ runner.temp }}
+      run: uv run --locked --no-dev --no-editable --project "${{ github.workspace }}" python -m btk --help
     - name: Stage canonical vendor evidence
       if: always()
       run: >-
@@ -751,11 +551,13 @@ jobs:
       - name: Image CLI help without site packages
         run: python -S tools/image_diff.py --help
       - name: Install the base distribution with no runtime dependencies
-        run: |
-          uv pip install --no-deps .
-          cd "$RUNNER_TEMP"
-          python -m btk --help
-          python -c "from importlib.metadata import metadata; m = metadata('browser-test-kit-tools'); assert m['Requires-Python'] == '>=3.11'; assert m.get_all('Requires-Dist', []) == []"
+        run: uv pip install --no-deps .
+      - name: Verify base module CLI without runtime dependencies
+        working-directory: ${{ runner.temp }}
+        run: python -m btk --help
+      - name: Verify base distribution metadata
+        working-directory: ${{ runner.temp }}
+        run: python "${{ github.workspace }}/scripts/ci_checks.py" verify-base-metadata
 
   development-floor:
     needs: follow-main
@@ -769,14 +571,6 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '26'
-      - name: Require Node 26 or newer
-        shell: bash
-        run: |
-          node_major=$(node -p "process.versions.node.split('.')[0]")
-          if [[ "$node_major" -lt 26 ]]; then
-            echo "node ${node_major} is older than 26" >&2
-            exit 1
-          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         id: checkout
         with:

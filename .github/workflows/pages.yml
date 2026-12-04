@@ -30,6 +30,4 @@ jobs:
       guide_assets: docs/evidence/browser.gif=demos/browser.gif
       guide_brand: BrowserTestKit.validation-buddy   # ♻️ icon and favicon from CaChereCyCle (BrowserTestKit.validation-buddy.icon / .favicon)
       # 🖼 the two documentation marks (docs/fast-init.md, docs/screenshot-evidence.md), from the same store checkout
-      build: >-
-        python3 -S .cacherecycle/cacherecycle.py sync camera-validation.png=BrowserTestKit.camera-validation.icon
-        pipeline-hub.png=BrowserTestKit.pipeline-hub.icon --cache _site/marks && rm -f _site/marks/.cacherecycle.json
+      build: python3 -S scripts/ci_checks.py sync-pages-marks
