@@ -3653,20 +3653,6 @@ def after_action_to_step(parsed: dict) -> dict:
     return parse_step(f"{kind}:{parsed['locator']}")
 
 
-def _check_action_locator(locator: str | None) -> None:
-    """Shared by act and observe --after-action: an address from observe, never a snapshot ordinal."""
-    text = _frame_prefix((locator or "").strip())[1]
-    if not text or text.startswith("h:"):
-        raise InspectError(
-            "act does not accept a snapshot ordinal",
-            "pass id:, testid:, role:, or css: so the control is queried again",
-        )
-    if not text.startswith(("id:", "testid:", "role:", "css:")):
-        raise InspectError(
-            "act locator must be id:, testid:, role:, or css:",
-            "observe prints those addresses; h:N is not accepted",
-        )
-
 def _check_sequence_args(args: argparse.Namespace, after_action: dict | None) -> None:
     if after_action is None or args.after_out is None or not args.out:
         raise InspectError(
