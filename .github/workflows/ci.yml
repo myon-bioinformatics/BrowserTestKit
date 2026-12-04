@@ -290,7 +290,7 @@ jobs:
           persist-credentials: false
       - name: Noto CJK and color emoji fonts
         timeout-minutes: 5
-        run: python3 .ci-tools/cacherecycle/ci/nano_apt.py --packages-file ci/apt-fonts.txt --sudo
+        run: python3 .ci-tools/cacherecycle/ci/nano_apt.py --list ci/apt-fonts.txt --install --strict
       - name: Node launch tests (py_launch --site; observe, act, scenario in Chromium)
         run: uv run --locked --no-dev --group browser-test --group pages python scripts/ci_checks.py run-node-launch-tests
       - name: Run Python browser tests with JUnit (Chromium only)
@@ -395,7 +395,7 @@ jobs:
           persist-credentials: false
       - name: Noto CJK and color emoji fonts
         timeout-minutes: 5
-        run: python3 .ci-tools/cacherecycle/ci/nano_apt.py --packages-file ci/apt-fonts.txt --sudo
+        run: python3 .ci-tools/cacherecycle/ci/nano_apt.py --list ci/apt-fonts.txt --install --strict
       - name: Run Firefox and WebKit browser tests with JUnit
         env:
           BTK_BROWSER_ENGINES: firefox,webkit
