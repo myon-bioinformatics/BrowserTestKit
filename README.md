@@ -346,7 +346,7 @@ Not yet implemented in this repository:
 
 ### terminal-browser quick lane
 
-See [`docs/terminal-browser.md`](docs/terminal-browser.md). The dependency-free wrapper keeps missing-tool failures explicit and passes upstream CLI arguments through unchanged:
+See [`docs/terminal-browser.md`](docs/terminal-browser.md). The stdlib-only wrapper uses the shared `tools/btk_events.py` module, keeps missing-tool failures explicit and passes upstream CLI arguments through unchanged:
 
 ```sh
 python tools/terminal_browser.py --check        # verified: discovery + JSONL events

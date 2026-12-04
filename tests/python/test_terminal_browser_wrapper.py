@@ -1,4 +1,4 @@
-import importlib.util, io, json, os, signal, stat, subprocess, sys, time
+import importlib.util, json, os, signal, stat, subprocess, sys, time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -194,38 +194,17 @@ def test_signal_exit_is_normalized(tmp_path):
     assert events[-1]["status"] == "error"
 
 
-def test_fallback_without_btk_events(monkeypatch):
-    """tools/terminal_browser.py must stay usable copied alone, without
-    tools/btk_events.py alongside it (its module docstring's "dependency-
-    free" promise). Simulate that by making `import btk_events` fail inside
-    a fresh load of the module, then check its inline classify/emit fallback
-    still produces the same btk-event/1-shaped JSONL."""
-    monkeypatch.setitem(sys.modules, "btk_events", None)  # forces ImportError on `import btk_events`
-    spec = importlib.util.spec_from_file_location("terminal_browser_no_btk_events", WRAPPER)
-    module = importlib.util.module_from_spec(spec)
-    assert spec.loader is not None
-    spec.loader.exec_module(module)
-
-    assert module.btk_events is None
-    assert module.classify_terminal_browser({"event": "terminal_browser_exit", "returncode": 0}) == "passed"
-    assert module.classify_terminal_browser({"event": "terminal_browser_exit", "returncode": 1}) == "failed"
-    assert module.classify_terminal_browser({"event": "TERMINAL_BROWSER_UNAVAILABLE"}) == "unavailable"
-    assert (
-        module.classify_terminal_browser(
-            {"event": "terminal_browser_exit", "returncode": 130, "signal": 2, "interrupted": True}
-        )
-        == "interrupted"
+def test_missing_btk_events_fails_instead_of_using_duplicate(tmp_path):
+    standalone = tmp_path / "terminal_browser.py"
+    standalone.write_bytes(WRAPPER.read_bytes())
+    result = subprocess.run(
+        [sys.executable, "-E", "-S", str(standalone), "--check"],
+        capture_output=True, text=True,
     )
-
-    stderr = io.StringIO()
-    monkeypatch.setattr(module.sys, "stderr", stderr)
-    module.emit("terminal_browser_found", executable="/x")
-    payload = json.loads(stderr.getvalue().strip())
-    assert payload["schema"] == "btk-event/1"
-    assert payload["source"] == "terminal-browser"
-    assert payload["event"] == "terminal_browser_found"
-    assert payload["executable"] == "/x"
-    assert "T" in payload["time"]
+    assert result.returncode != 0
+    assert "No module named 'btk_events'" in result.stderr
+    assert _events(result.stderr) == []
+    assert result.stdout == ""
 
 
 def test_check_rejects_child_arguments(tmp_path):

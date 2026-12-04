@@ -27,6 +27,10 @@ README -- not the same-named `terminal-browser` package on npm (see
 python tools/terminal_browser.py --check
 ```
 
+The launcher requires the adjacent stdlib-only `tools/btk_events.py` for the
+canonical JSONL contract. If relocating it, copy both files; a missing event
+module is an import error, not a second implementation.
+
 For interactive use, run through the wrapper so the child inherits the real
 terminal stdin/stdout/stderr:
 
