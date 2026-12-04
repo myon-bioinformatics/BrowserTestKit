@@ -55,7 +55,7 @@ from __future__ import annotations
 import argparse, os
 from pathlib import Path; from typing import Any, Union
 
-import btk_events
+from btklib import btk_events
 
 SOURCE = "pytest-btk-events"
 

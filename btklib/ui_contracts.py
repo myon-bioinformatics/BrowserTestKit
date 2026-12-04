@@ -28,7 +28,7 @@ inconsistent with its checks).
 """
 from __future__ import annotations
 
-import argparse, importlib.util, json, re, sys, urllib.parse
+import argparse, json, re, sys, urllib.parse
 from pathlib import Path
 
 SCHEMA = "ui-contract/1"
@@ -125,14 +125,9 @@ _STATE_TEXT = "(el) => (el.innerText || '').replace(/\\s+/g, ' ').trim()"
 
 
 def _btk():
-    """The sibling btk.py (gesture steps, locators); loaded on first use, so the CLI stays light."""
-    module = sys.modules.get("btk")
-    if module is None:
-        spec = importlib.util.spec_from_file_location("btk", Path(__file__).with_name("btk.py"))
-        module = importlib.util.module_from_spec(spec)
-        sys.modules["btk"] = module
-        spec.loader.exec_module(module)
-    return module
+    """Load the canonical root module only when a browser operation needs it."""
+    import btk
+    return btk
 
 
 def _address(locator: str) -> str:

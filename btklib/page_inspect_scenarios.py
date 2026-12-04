@@ -316,10 +316,33 @@ def run_scenario(args, api):
 
 
 def main(argv=None):
-    argv = sys.argv[1:] if argv is None else list(argv)
     import argparse
-    parser = argparse.ArgumentParser(prog="page_inspect_scenarios", description="Internal adapter; use btk.py scenario.")
-    parser.parse_args(argv)
+    import btk as api
+    parser = argparse.ArgumentParser(description="Bounded platform and fault observation", allow_abbrev=False)
+    parser.set_defaults(command="scenario")
+    parser.add_argument("--json", action="store_true")
+    parser.add_argument("--out")
+    parser.add_argument("target", help="loopback scenario fixture URL")
+    parser.add_argument("--case", required=True, choices=("display", "shortcut", "offline", "http-error", "latency", "permission", "upload", "download"))
+    parser.add_argument("--browser", choices=("chromium", "firefox", "webkit"), default="chromium")
+    parser.add_argument("--profile", choices=tuple(api.PROFILES), default="desktop")
+    parser.add_argument("--channel", default=None, help="chromium only: chrome or msedge")
+    parser.add_argument("--headed", action="store_true")
+    parser.add_argument("--viewport", default=None, help="WIDTHxHEIGHT, each 200..4096")
+    parser.add_argument("--color-scheme", choices=("light", "dark", "no-preference"), default="light")
+    parser.add_argument("--reduced-motion", choices=("reduce", "no-preference"), default="no-preference")
+    parser.add_argument("--locale", default="en-US")
+    parser.add_argument("--timezone", default="UTC")
+    parser.add_argument("--device-scale-factor", type=float, default=1.0)
+    parser.add_argument("--latency-ms", type=int, default=100)
+    parser.add_argument("--permission", choices=("notifications", "geolocation"), default="notifications")
+    parser.add_argument("--permission-state", choices=("grant", "clear"), default="grant")
+
+    def handler(args):
+        payload = run_scenario(args, api)
+        return payload, api.observe_text(payload), 0
+
+    return api.page_main(argv, parser=parser, handler=handler)
 
 
 if __name__ == "__main__":

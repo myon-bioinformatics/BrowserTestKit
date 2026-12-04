@@ -25,10 +25,7 @@ from __future__ import annotations
 import argparse, datetime, functools, glob, html, json, os, platform, sys, threading
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer; from pathlib import Path
 
-# Tests load this module directly by path.
-if str(Path(__file__).resolve().parent) not in sys.path:
-    sys.path.insert(0, str(Path(__file__).resolve().parent))
-import platform_adapter as adapters
+from btklib import platform_adapter as adapters
 
 FACTS_SCHEMA = "btk-platform-facts/1"
 DATASET_SCHEMA = "btk-platform-matrix/1"
@@ -165,7 +162,7 @@ def _collect(browser_name: str, profile: str, *, headed: bool, channel: str | No
             provenance = adapters.read_provenance(page, config, url) if config else None
             if config:
                 adapters.prepare(page, config)
-                page.add_script_tag(path=str(ROOT / 'tools' / 'platform_facts.js'))
+                page.add_script_tag(path=str(Path(__file__).with_name('platform_facts.js')))
                 facts = page.locator(config['click']['target']).evaluate('(e) => window.__btkPlatformFacts(e)')
                 layout = adapters.layout(page, config)
             else:

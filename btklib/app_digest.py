@@ -17,8 +17,8 @@ from __future__ import annotations
 import argparse, base64, html, json, sys
 from pathlib import Path
 
-import app_comparison as comparison
-import platform_probe as probe
+from btklib import app_comparison as comparison
+from btklib import platform_probe as probe
 
 SCHEMA = 'btk-app-digest/1'
 START_TILE = (64, 128)

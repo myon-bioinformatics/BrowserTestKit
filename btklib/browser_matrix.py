@@ -60,7 +60,7 @@ def _installed_backend_path() -> Path:
             candidate = Path(installed.locate_file(entry))
             if candidate.is_file():
                 return candidate
-    target = Path(__file__).resolve().parent / 'share/browser-test-kit/pillow_min/pillow_min.py'
+    target = Path(__file__).resolve().parent.parent / 'share/browser-test-kit/pillow_min/pillow_min.py'
     return target if target.is_file() else _PILLOW_MIN
 
 

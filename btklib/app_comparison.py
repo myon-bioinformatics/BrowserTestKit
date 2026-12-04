@@ -8,7 +8,7 @@ from __future__ import annotations
 import argparse, fnmatch, html, json, sys
 from pathlib import Path
 
-import platform_probe as probe
+from btklib import platform_probe as probe
 
 LANES = [('chromium', 'desktop'), ('chromium', 'pixel'), ('firefox', 'desktop'),
          ('webkit', 'desktop'), ('webkit', 'iphone')]
@@ -146,7 +146,7 @@ def evidence_html(report):
 
 def load_browser_matrix():
     """Import only the canonical sibling module, rejecting shadow copies."""
-    import browser_matrix
+    from btklib import browser_matrix
 
     if Path(browser_matrix.__file__).resolve() != Path(__file__).resolve().with_name('browser_matrix.py'):
         raise ImportError('browser_matrix must come from the BrowserTestKit tools directory')

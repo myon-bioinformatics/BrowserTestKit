@@ -135,7 +135,7 @@ def capture(root: Path, plan: Path, out: Path, *, njs_launch: Path | None = None
         shots = render(records, site)
         if prepare_only:
             return all(r["passed"] for r in records)
-        import evidence_gif
+        from btklib import evidence_gif
         # The genuine BTK recorder drives Chromium and PSWB's GIF encoder.
         args = [str(out), "--serve", str(site), "--force", "--width", "720", "--height", "480",
                 "--max-frames", "100", "--last-hold", "1400"]

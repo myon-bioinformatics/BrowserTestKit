@@ -69,7 +69,7 @@ import argparse, json, os, sys
 from collections import Counter
 from pathlib import Path; from typing import Union
 
-import btk_events
+from btklib import btk_events
 
 # Statuses that block a green board unless explicitly --allow-ed.
 BLOCKING_STATUSES = btk_events.NEVER_PASSING_STATUSES

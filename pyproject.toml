@@ -5,12 +5,12 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "browser-test-kit-tools"
 version = "0.1.0"
-description = "browser-test-kit's stdlib-only scripts, installed as top-level modules for `python -m <script>`"
+description = "Standalone btk and the btklib specialist package"
 requires-python = ">=3.11"
 
 # 🎞️ `uvx --from git+https://github.com/myon-bioinformatics/BrowserTestKit evidence-gif out.gif --guide` (Playwright and PySaiyanWeBoo: fetched when missing, links assembled)
 [project.scripts]
-evidence-gif = "evidence_gif:main"
+evidence-gif = "btklib.evidence_gif:main"
 
 # Test-only. The default dev group is the browserless lane; browser adds Playwright.
 # browser-test retains collection dependencies but omits the pages group.
@@ -43,12 +43,13 @@ browser = { requires-python = ">=3.11" }
 browser-test = { requires-python = ">=3.11" }
 
 [tool.setuptools]
-# Every tools/*.py becomes a top-level module (src-layout discovery), so
-# `python -m btk ...` works from any directory after installation.
-package-dir = { "" = "tools" }
+py-modules = ["btk"]
+packages = ["btklib"]
+
+[tool.setuptools.package-data]
+btklib = ["*.mjs", "*.js"]
 
 [tool.setuptools.data-files]
-"share/browser-test-kit" = ["tools/browser_execution.mjs", "tools/mirror_facts.mjs"]
 
 "share/browser-test-kit/pillow_min" = ["vendor/pillow_min/pillow_min.py", "vendor/pillow_min/myon-bioinformatics-LICENSE"]
 # 🔗 evidence_gif's links (cli_args.github_links / remote_repository / ls_remote), found by evidence_gif._sibling when installed.
