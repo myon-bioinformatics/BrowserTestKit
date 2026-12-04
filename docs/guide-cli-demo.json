@@ -16,7 +16,8 @@
       "argv": [
         "python",
         "-S",
-        "btklib/jsonl_digest.py",
+        "-m",
+        "btklib.jsonl_digest",
         "--help"
       ],
       "expect_stdout_contains": "usage:"

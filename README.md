@@ -97,7 +97,7 @@ board. They do not certify browser rendering or screenshot pixels.
 - Versions: ✅ 3.12 confirmed by SHA comparison / 🧪 built and tested on the newest 3.x / ⭐ recommended: the newest 3.x.
   Run a source script with `python -S btk.py check-png --help`, or install the
   base package with `uv venv && uv pip install .` (an active virtual environment is required) and use `python -m btk --help`. Every tool lives
-  under `tools/` (the former `scripts/` copies were merged into it); installed modules keep their names.
+  in `btklib/`; only the standalone `btk.py` lives at the root. Import specialists through `btklib.*`.
 - Image diff (`btklib/image_diff.py` / `python -m btklib.image_diff`): **Python 3.11+**, using the vendored stdlib-only `pillow_min.py` backend. Compare two images, or `--compose` a labeled left-right still (default 前 / 後). See [image comparison](docs/image-diff.md).
 - Development, tests, browser integrations, and this repository's **uv project
   environment/lockfile: Python 3.11+**. Use

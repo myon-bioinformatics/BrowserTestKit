@@ -1014,7 +1014,8 @@ def test_frame_step_checks_marks():
         with pytest.raises(ValueError):
             eg.check_step(bad)
     assert "label_style" not in eg.overlay.MARK_KEYS
-    assert eg.overlay.mark_svg is __import__("btklib.element_overlay", fromlist=["mark_svg"]).mark_svg               # one drawer
+    from btklib import element_overlay
+    assert eg.overlay.mark_svg is element_overlay.mark_svg               # one drawer
     assert eg.static_frames(eg.check_plan([{"url": "/a", "steps": [{"frame": "#a"}, {"click": "#a"}]}])) == 3
 
 

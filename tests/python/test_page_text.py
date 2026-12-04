@@ -828,7 +828,7 @@ def test_unusable_output_rejected_before_browser_import_or_network(tmp_path, kin
 
 # ═══ · element overlay ═══════════════════════════════════════════════════════════════════════════════════
 
-SCRIPTS = Path(__file__).resolve().parents[2] / "tools"
+SCRIPTS = ROOT / "btklib"
 
 
 def test_annotate_elements_basic():
