@@ -154,8 +154,10 @@ rerun uses a fresh output directory. Parent directories are trusted.
 
 The JSON retains original screenshot hashes/sizes, tile crop/pad rows, independent
 observation verdicts, per-shot layout/click evidence, DPR, browser version, capture
-time and deployment provenance. A missing observation or unknown/different build
-is explicit. A pixel score never changes an observation verdict. Missing PNGs are
+time and deployment provenance. Both `cells` and `missing` rows carry the same
+canonical `observation` and `build_comparison` fields; an observed failure without
+its PNG is retained without inventing a screenshot or pixel score. A missing
+observation or unknown/different build is explicit. A pixel score never changes an observation verdict. Missing PNGs are
 coverage gaps, not measured UI failures; a passing observation does not certify the
 whole UI. OS fonts, engine rendering, DPR, different viewport heights, animation and
 capture timing can all cause differences. Width fitting crops/pads content, and
