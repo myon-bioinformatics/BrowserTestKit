@@ -177,6 +177,37 @@ def test_geometry_only_checkpoint_still_checks_visibility_and_viewport(checkpoin
 
 
 @pytest.mark.browser
+@pytest.mark.parametrize("width", [20, 270, 320])
+def test_scaled_svg_text_uses_client_bounds_not_css_scroll_dimensions(checkpoint_page, width):
+    page = checkpoint_page
+    page.set_content(f'''<style>body{{margin:0}}</style>
+      <svg viewBox="0 0 20 8" width="{width}" height="{width * .4}">
+        <text id="label" x="1.88" y=".5" font-size=".45"
+              text-anchor="end" dominant-baseline="central">Row 1</text>
+      </svg>''')
+    result = pa.layout_checkpoint(page, ["#label"], targets=[], duration_ms=16)
+    assert result["complete"] and result["ok"], result["failed"]
+    box, = result["final_boxes"]
+    assert box["width"] > 0 and box["height"] > 0
+    actual = page.locator("#label").bounding_box()
+    assert {k: box[k] for k in ("x", "y", "width", "height")} == pytest.approx(actual, abs=1e-5)
+    page.locator("#label").evaluate("e => e.style.visibility = 'hidden'")
+    hidden = pa.layout_checkpoint(page, ["#label"], targets=[], duration_ms=16)
+    assert hidden["failed"] == ["invisible:#label"]
+
+
+@pytest.mark.browser
+def test_geometry_only_checkpoint_still_detects_html_text_clipping(checkpoint_page):
+    page = checkpoint_page
+    page.set_content('''<div id="label" style="width:300px;white-space:nowrap;overflow:hidden">
+      Text that needs more than twenty pixels</div>''')
+    assert pa.layout_checkpoint(page, ["#label"], targets=[], duration_ms=16)["ok"]
+    page.locator("#label").evaluate("e => e.style.width = '20px'")
+    clipped = pa.layout_checkpoint(page, ["#label"], targets=[], duration_ms=16)
+    assert clipped["complete"] and clipped["failed"] == ["clipped:#label"]
+
+
+@pytest.mark.browser
 @pytest.mark.parametrize("transparent", ["#a", "body"])
 def test_zero_opacity_on_target_or_ancestor_fails_except_flutter_semantics(checkpoint_page, transparent):
     page = checkpoint_page

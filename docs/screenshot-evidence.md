@@ -334,6 +334,9 @@ sample supplies the reference for movement within this window. Optional boolean
 
 Geometry checks cover overflow, visibility, clipping, viewport bounds, overlapping
 boxes, missing or ambiguous selectors, and movement relative to the reference.
+The `scrollWidth`/`clientWidth` clipping check applies to HTML elements. SVG
+graphics use `getBoundingClientRect()` for the other checks; SVG/container
+boundaries and clip paths remain caller-owned assertions.
 Ordinary DOM visibility includes fully transparent controls and ancestors through
 the browser's `checkVisibility()` API. Flutter's intentionally unpainted semantics
 remain exempt from that painted-visibility check.

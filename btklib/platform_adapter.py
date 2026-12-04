@@ -36,8 +36,11 @@ LAYOUT_JS = r"""cfg => {
       failed.push('invisible:' + selector);
     if (r.left < -.5 || r.right > innerWidth + .5 || r.top < -.5 || r.bottom > innerHeight + .5)
       failed.push('outside:' + selector);
-    // Invisible Flutter accessibility labels do not share the painted glyph geometry.
-    if (!cfg.flutter_semantics && e.scrollWidth > e.clientWidth + .5) failed.push('clipped:' + selector);
+    // CSS scrolling dimensions apply to HTML boxes. SVG text can report these
+    // in different coordinate systems after viewBox scaling; its client box
+    // still participates in visibility, viewport, overlap and shift checks.
+    if (!cfg.flutter_semantics && e instanceof HTMLElement && e.scrollWidth > e.clientWidth + .5)
+      failed.push('clipped:' + selector);
     boxes.push({selector, x:r.x, y:r.y, width:r.width, height:r.height});
   }
   for (let i=0;i<boxes.length;i++) for(let j=i+1;j<boxes.length;j++) {
