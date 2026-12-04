@@ -50,6 +50,24 @@ def test_os_plan_keeps_missing_lanes_instead_of_inventing_observations():
     assert r['cells'][1]['build_comparison'] == 'unknown'
 
 
+def test_missing_png_keeps_independent_observation_without_inventing_capture():
+    data = report()
+    absent = data['cells'].pop()
+    data['envs'].append('Windows-chromium-desktop')
+    data['missing'] = [{'page': 'p', 'env': absent['env']},
+                       {'page': 'p', 'env': 'Windows-chromium-desktop'}]
+    r = app.annotate(data, [record(), record('macOS', 'b', 'fail')], 'width-384')
+    assert r['coverage'] == {'expected': 3, 'captured': 1, 'missing': 2}
+    assert r['missing'][0]['observation']['verdict'] == 'fail'
+    assert r['missing'][0]['observation']['build'] == 'b'
+    assert r['missing'][0]['build_comparison'] == 'different'
+    assert 'width' not in r['missing'][0] and 'difference' not in r['missing'][0]
+    assert r['missing'][1]['observation'] is None
+    assert r['missing'][1]['build_comparison'] == 'unknown'
+    rendered = app.evidence_html(r)
+    assert 'no screenshot' in rendered and 'unobserved' in rendered and '>fail<' in rendered
+
+
 def test_zero_pixel_difference_does_not_override_failed_click_or_layout_observation():
     r = app.annotate(report(), [record(), record('macOS', 'b', 'fail')], 'width-384')
     assert r['cells'][1]['difference']['rgb_mae'] == 0
