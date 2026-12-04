@@ -142,11 +142,11 @@ def _assert_contract(workflow):
     assert collector["needs"] == [
         "changes", "python", "node-browserless", "node", "vendor-locked",
         "python-browser", "python-browser-optional", "python-result-parity", "actionlint",
+        "stdlib", "development-floor", "follow-main",
     ]
-    assert collector["if"] == (
-        "${{ !cancelled() && (needs.changes.outputs.product_changed == 'true' "
-        "|| contains(needs.*.result, 'failure')) }}"
-    )
+    assert collector["if"] == "${{ !cancelled() && (((github.event_name == 'schedule' && needs.follow-main.result == 'success' && (needs.follow-main.outputs.result-commit-sha != github.sha || needs.follow-main.outputs.result-tree-sha == '')) || (github.event_name != 'schedule' && needs.changes.result == 'success' && needs.changes.outputs.product_changed == 'true')) || contains(needs.*.result, 'failure')) }}"
+    assert collector["with"]["log-only"] == "${{ !((github.event_name == 'schedule' && needs.follow-main.result == 'success' && (needs.follow-main.outputs.result-commit-sha != github.sha || needs.follow-main.outputs.result-tree-sha == '')) || (github.event_name != 'schedule' && needs.changes.result == 'success' && needs.changes.outputs.product_changed == 'true')) }}"
+    assert collector["with"]["commit-sha"] == "${{ github.event_name != 'schedule' && (github.event.pull_request.head.sha || github.sha) || needs.follow-main.outputs.result-commit-sha }}"
     assert workflow["jobs"]["python-result-parity"]["steps"][-1]["with"]["case"] == '{"script":"tools/btk.py","args":["check-png","fixtures/icons/favicon-32.png"]}'
     assert workflow["jobs"]["actionlint"]["uses"].endswith("/reusable-actionlint.yml@main")
     assert "workflow_changed" in workflow["jobs"]["actionlint"]["if"]
@@ -154,7 +154,8 @@ def _assert_contract(workflow):
     assert collector["permissions"] == {"contents": "read", "actions": "read"}
     assert collector.get("continue-on-error", False) is False
     assert collector["uses"] == COLLECTOR
-    reports = json.loads(collector["with"]["expected-reports"])
+    assert collector["with"]["expected-reports"] == "${{ ((github.event_name == 'schedule' && needs.follow-main.result == 'success' && (needs.follow-main.outputs.result-commit-sha != github.sha || needs.follow-main.outputs.result-tree-sha == '')) || (github.event_name != 'schedule' && needs.changes.result == 'success' && needs.changes.outputs.product_changed == 'true')) && '[\"junit-python-3.15/python-3.15.xml\", \"junit-controlled-python-3.15/junit.xml\", \"junit-node-browserless/browserless-node.xml\", \"junit-python-browser-3.15/python-browser-3.15.xml\", \"junit-python-browser-optional-3.15/python-browser-optional-3.15.xml\"]' || '[]' }}"
+    reports = json.loads("[\"junit-python-3.15/python-3.15.xml\", \"junit-controlled-python-3.15/junit.xml\", \"junit-node-browserless/browserless-node.xml\", \"junit-python-browser-3.15/python-browser-3.15.xml\", \"junit-python-browser-optional-3.15/python-browser-optional-3.15.xml\"]")
     assert isinstance(reports, list) and len(reports) == 5
     assert set(reports) == {
         "junit-python-3.15/python-3.15.xml",
@@ -260,15 +261,16 @@ def test_public_vendor_ci_verifies_lock_without_repository_writes():
     assert {"push", "pull_request"} <= set(ci["on"])
     assert ci["on"]["schedule"] == [{"cron": "15 21 * * *"}]
     assert ci["jobs"]["changes"]["if"] == "github.event_name != 'schedule'"
-    assert ci["jobs"]["python-result-parity"]["if"] == "github.event_name != 'schedule'"
+    assert "needs.follow-main.outputs.result-commit-sha != github.sha" in ci["jobs"]["python-result-parity"]["if"]
     assert "github.event_name != 'schedule'" in ci["jobs"]["actionlint"]["if"]
     assert ci["jobs"]["follow-main"]["if"] == "github.event_name == 'schedule'"
     assert ci["jobs"]["follow-main"]["permissions"] == {"contents": "write"}
     for name in ("stdlib", "development-floor"):
         assert ci["jobs"][name]["permissions"] == {"contents": "read"}
-    handoff = ci["jobs"]["runtime-log-handoff"]
-    assert handoff["needs"] == ["stdlib", "development-floor"]
-    assert handoff["with"]["log-only"] in (True, "true")
+    assert "runtime-log-handoff" not in ci["jobs"]
+    handoff = ci["jobs"]["failure-identity"]
+    assert {"stdlib", "development-floor", "follow-main"} <= set(handoff["needs"])
+    assert "needs.follow-main.result == 'success'" in handoff["with"]["log-only"]
     assert handoff["with"]["producer-failed"] == "${{ contains(needs.*.result, 'failure') }}"
     assert handoff["permissions"] == {"contents": "read", "actions": "read"}
     assert "resolve-vendor" not in ci["jobs"]
@@ -802,3 +804,30 @@ def test_pw_test_bridge_preserves_engines_and_project_relative_paths(tmp_path):
     actual = json.loads(output.stdout)
     assert "projects" not in actual
     assert "executablePath" not in actual["use"]["launchOptions"]
+
+
+def test_scheduled_revision_is_shared_by_all_existing_ci_producers():
+    jobs = _workflow()["jobs"]
+    ref = "${{ github.event_name != 'schedule' && github.sha || needs.follow-main.outputs.result-commit-sha }}"
+    for name in ("python-result-parity", "node-browserless", "node", "python",
+                 "python-browser", "python-browser-optional", "vendor-locked",
+                 "stdlib", "development-floor"):
+        producer = jobs[name]
+        assert "follow-main" in producer["needs"]
+        reject = _step(producer, "Reject missing or mismatched scheduled checkout")
+        assert "needs.follow-main.outputs.result-commit-sha == ''" in reject["if"]
+        assert "steps.checkout.outputs.commit != needs.follow-main.outputs.result-commit-sha" in reject["if"]
+        assert reject["run"] == "exit 1"
+        actual = next(step for step in producer["steps"] if step.get("id") == "checkout")
+        assert actual["with"]["ref"] == ref
+    for name in ("python", "stdlib"):
+        tree = _step(jobs[name], "Verify scheduled checkout tree")
+        assert tree["env"]["EXPECTED_TREE"] == "${{ needs.follow-main.outputs.result-tree-sha }}"
+        assert tree["run"] == """git diff --exit-code "$EXPECTED_TREE" 'HEAD^{tree}'"""
+    for name in ("python", "vendor-locked", "python-browser", "python-browser-optional", "node-browserless", "node"):
+        assert "needs.follow-main.outputs.result-commit-sha != github.sha" in jobs[name]["if"]
+    for name in ("python-browser", "python-browser-optional", "node"):
+        for prerequisite in ("python", "node-browserless", "vendor-locked"):
+            assert f"needs.{prerequisite}.result == 'success'" in jobs[name]["if"]
+    assert jobs["follow-main"]["with"]["junit-report"] == "true"
+    assert "--junitxml=" in jobs["follow-main"]["with"]["check"]
