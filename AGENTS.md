@@ -12,3 +12,7 @@ Apply [Responsibility-First Placement (RFP)](https://github.com/myon-bioinformat
 
 For every feature PR, include a concise **RFP / responsibility placement** note: requested capability, canonical owners/API links and revisions, reused vs. missing work, duplicates retired, consumer/tests checked and unverified limitations. Leave enough detail for the next AI to continue without rediscovering or reimplementing the same function.
 
+
+## Canonical layout
+
+`btk.py` is the standalone root artifact: no btklib imports or extra runtime dependencies. Put specialist modules and their assets in `btklib/`; use `btklib.*` imports and `python -m btklib.<module>`. Do not recreate `tools/` or top-level specialist aliases. Frozen receipts retain the original commit and paths.

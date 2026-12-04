@@ -29,11 +29,11 @@ satisfy the app-specific postcondition. Flutter bypasses the ordinary DOM
 real-input postcondition still fails when an overlay blocks the action.
 
 ```sh
-python tools/platform_probe.py collect --browser chromium --profile desktop \
+python -m btklib.platform_probe collect --browser chromium --profile desktop \
   --adapter path/to/adapters.json#counter --widths 320 384 \
   --out app-results --evidence-dir app-results/counter/screenshots
-python -S tools/platform_probe.py merge app-results --out app-matrix/dataset.json
-uv run --group pages python tools/platform_probe.py render app-matrix/dataset.json --out app-matrix/index.html
+python -S -m btklib.platform_probe merge app-results --out app-matrix/dataset.json
+uv run --group pages python -m btklib.platform_probe render app-matrix/dataset.json --out app-matrix/index.html
 ```
 
 `--url https://.../#/route` overrides the adapter URL, for example for a locally
@@ -66,7 +66,7 @@ the Pages deployment was built from. The record keeps it as
 `build=<sha>`. It is reported, never gating: a missing file or field gives
 `value: null` with the reason. Only relative paths without `..` are accepted.
 
-Browser/OS facts live in `tools/platform_facts.js` and are used by both lanes:
+Browser/OS facts live in `btklib/platform_facts.js` and are used by both lanes:
 screen, window, viewport, DPR, safe areas, input/media preferences, platform and font
 widths. Two font facts answer "does this page really show Meiryo here": `fonts.body_family` is the
 stack the page declares (the body's computed `font-family`), and `fonts.meiryo` is whether the OS has
@@ -74,7 +74,7 @@ Meiryo (`"Meiryo", monospace` and `"Meiryo", serif` measure the same only when M
 `null` when the two generic fallbacks cannot be told apart). The summary prints `meiryo=yes|no|unknown`.
 It is reported, never gating: most Linux and macOS machines lack Meiryo, and no font file can be bundled.
 What the generated files ask for is checked offline, by exit code:
-`python -S tools/check_font_family.py out/` fails on a `font-family`, `font:` shorthand or Plotly `family`
+`python -S -m btklib.check_font_family out/` fails on a `font-family`, `font:` shorthand or Plotly `family`
 that does not start with Meiryo (or `inherit`, `var(...)`, a monospace stack) and on a Plotly figure with no family. A shadow-isolated measuring probe avoids application CSS contaminating the
 classic scrollbar measurement. Fixture-only library/SRI checks stay in the fixture.
 
@@ -134,14 +134,14 @@ occlusion and missing elements. They use a loopback server and no public network
 
 ## Screenshot comparison artifact
 
-A report step can call `tools/app_comparison.py` from a pinned BrowserTestKit
+A report step can call `btklib/app_comparison.py` from a pinned BrowserTestKit
 checkout; a separate Ironmate checkout is not needed. `platform-app-matrix/screenshots/` contains `sheet.png`,
 a labeled `index.html`, `tiles/` and `report.json`. Open `screenshots/index.html` for
 the grid and independent capture evidence, or the parent `index.html` for all
 platform facts and per-width layout/click details. Capture job failures remain failures.
 
 ```sh
-python -S tools/app_comparison.py app-results \
+python -S -m btklib.app_comparison app-results \
   --runners-json '["ubuntu-26.04","macos-latest","windows-latest"]' \
   --out app-matrix/screenshots
 ```
@@ -165,8 +165,8 @@ layout/click failure before attributing a difference to an application defect.
 ## Select a comparison or digest plan
 
 ```sh
-python -S tools/app_comparison.py app-results --runners-json '["ubuntu-26.04"]' --page 'portal-*' --env '*-chromium-*' --list
-uv run --group pages python tools/app_digest.py app-results --runners-json '["ubuntu-26.04"]' --page 'flutter-home' --env 'Linux-*' --out digest
+python -S -m btklib.app_comparison app-results --runners-json '["ubuntu-26.04"]' --page 'portal-*' --env '*-chromium-*' --list
+uv run --group pages python -m btklib.app_digest app-results --runners-json '["ubuntu-26.04"]' --page 'flutter-home' --env 'Linux-*' --out digest
 ```
 
 Both commands accept repeatable case-sensitive `--page` adapter filename-stem

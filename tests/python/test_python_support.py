@@ -82,7 +82,7 @@ def test_built_wheel_image_diff_outside_checkout(tmp_path, layout):
         golden = json.loads((fixtures / 'golden.json').read_text())
         for name, left, right in [('identical', 'identical_a.png', 'identical_b.png'),
                                   ('red_rect', 'red_rect_a.png', 'red_rect_b.png')]:
-            result = cli_args.run_cli('image_diff', fixtures / left, fixtures / right,
+            result = cli_args.run_cli('btklib.image_diff', fixtures / left, fixtures / right,
                                       python_options=('-S', '-m'), cwd=tmp_path, env=env, timeout=30)
             assert result.returncode == golden[name]['returncode'], result.stderr
             assert result.stdout.strip() == golden[name]['stdout']
@@ -90,7 +90,7 @@ def test_built_wheel_image_diff_outside_checkout(tmp_path, layout):
 
 
 def test_removed_shared_tools_are_not_reintroduced_by_layout_migration():
-    """Consolidating scripts into tools must preserve the #153 deletions."""
+    """Consolidating specialists into btklib must preserve the #153 deletions."""
     import json
 
     removed = {
@@ -98,31 +98,33 @@ def test_removed_shared_tools_are_not_reintroduced_by_layout_migration():
         'gh_ops.py', 'git_commit.py', 'publish_check.py', 'py_matrix.py',
         'pytest_brief.py', 'recreate_locked_vendor.py', 'repo_overview.py',
     }
-    for directory in ('scripts', 'tools'):
+    for directory in ('scripts', 'btklib'):
         assert not {p.name for p in (ROOT / directory).glob('*.py')} & removed
     lock = json.loads((ROOT / 'vendor.lock.json').read_text())
     assert not {Path(entry['destination']).name for entry in lock['files']} & removed
 
 
-# Pre-consolidation consumers keep working, including installed modules (formerly test_legacy_entrypoints.py).
+# Only the root single-file module and btklib package are distributed.
 # check_png, check_evidence, check_capture_evidence, write_capture_evidence, probe_capture_rejections, page_inspect
 # and pw_install_plan are btk.py now (check-png, ..., observe, plan): their files were removed on purpose.
-LEGACY = ('app_comparison app_digest btk_events evidence_board html_builder image_diff jsonl_digest '
+SPECIALISTS = ('app_comparison app_digest btk_events evidence_board html_builder image_diff jsonl_digest '
           'mirror_check page_text platform_adapter platform_probe pytest_btk_events terminal_browser').split()
 
 
-def test_legacy_modules_remain_distributed():
-    for name in LEGACY:
-        assert (ROOT / 'tools' / (name + '.py')).is_file(), name
+def test_canonical_modules_are_distributed():
+    assert (ROOT / 'btk.py').is_file() and not (ROOT / 'tools').exists()
+    for name in SPECIALISTS:
+        assert (ROOT / 'btklib' / (name + '.py')).is_file(), name
     for wheel in (ROOT / 'dist').glob('*.whl'):
         with zipfile.ZipFile(wheel) as archive:
-            assert set(name + '.py' for name in LEGACY) <= set(archive.namelist())
+            assert {'btk.py', 'btklib/__init__.py'} | {'btklib/' + name + '.py' for name in SPECIALISTS} <= set(archive.namelist())
+            assert not {name + '.py' for name in SPECIALISTS} & set(archive.namelist())
 
 
 @pytest.mark.parametrize('runtime', ['python', 'node'])
 def test_inspection_runs_current_privacy_and_error_contract(tmp_path, runtime):
     # Node runs btk.py through vendor/py_launch.cjs (page_inspect.py/.cjs and btk.cjs are gone).
-    script = ROOT / 'tools' / 'btk.py'
+    script = ROOT / 'btk.py'
     options = {'env': cli_args.build_env({'PYTHON': sys.executable, 'BTK_PYTHON': sys.executable}), 'timeout': 60}
     if runtime == 'python':
         run = lambda *args: cli_args.run_cli(script, *args, **options)
@@ -143,7 +145,7 @@ def test_inspection_runs_current_privacy_and_error_contract(tmp_path, runtime):
 
 
 def test_python_api_including_private_helpers():
-    spec = importlib.util.spec_from_file_location('btk_inspect', ROOT / 'tools/btk.py')
+    spec = importlib.util.spec_from_file_location('btk_inspect', ROOT / 'btk.py')
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     tree = {'shadowRoots': [{'shadowRootType': 'open'}, {'shadowRootType': 'closed'},
@@ -153,17 +155,17 @@ def test_python_api_including_private_helpers():
     assert module.parse_step('goto:http://127.0.0.1:8765/a?q=secret')['url'].endswith('?q=secret')
 
 
-def test_installed_legacy_modules_outside_checkout(tmp_path):
+def test_installed_canonical_modules_outside_checkout(tmp_path):
     wheels = sorted((ROOT / 'dist').glob('*.whl'))
     if not wheels:
-        pytest.skip('Build the wheel first to exercise installed compatibility')
+        pytest.skip('Build the wheel first to exercise installed package')
     target = tmp_path / 'installed'
     subprocess.run(['uv', 'pip', 'install', '--python', sys.executable, '--no-deps', '--no-index',
                     '--target', str(target), str(wheels[-1])], check=True,
                    capture_output=True, timeout=60)
     env = cli_args.build_env({'PYTHONPATH': str(target)})
-    for name in LEGACY:
-        done = cli_args.run_cli(name, '--help', python_options=('-S', '-m'), cwd=tmp_path, env=env, timeout=60)
+    for name in SPECIALISTS:
+        done = cli_args.run_cli('btklib.' + name, '--help', python_options=('-S', '-m'), cwd=tmp_path, env=env, timeout=60)
         assert done.returncode == 0, (name, done.stderr)
     snapshot = tmp_path / 'snapshot.json'
     snapshot.write_text(json.dumps({'schema': 'btk-page-observe/1', 'elements': [],
@@ -173,3 +175,14 @@ def test_installed_legacy_modules_outside_checkout(tmp_path):
     assert done.returncode == 0, done.stderr
     assert json.loads(done.stdout)['left_url'] == 'http://127.0.0.1:8765/'
     assert 'private-value' not in done.stdout
+
+
+def test_root_btk_runs_without_the_package(tmp_path):
+    script = tmp_path / "btk.py"
+    script.write_bytes((ROOT / "btk.py").read_bytes())
+    assert not (tmp_path / "btklib").exists()
+    env = cli_args.build_env({"PYTHONPATH": ""})
+    result = cli_args.run_cli(script, "operations", "--json", python_options=("-I", "-S"), cwd=tmp_path, env=env)
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout)["ok"] is True
+    assert "scenario" not in {row["name"] for row in json.loads(result.stdout)["items"]}

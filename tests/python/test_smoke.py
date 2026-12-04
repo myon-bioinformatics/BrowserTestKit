@@ -20,7 +20,7 @@ RESULTS = ROOT / "test-results" / "python"
 BROWSERS = ("chromium", "firefox", "webkit")
 PROFILES = (("desktop", None), ("mobile", "iPhone 13"))
 
-_spec = importlib.util.spec_from_file_location("btk", ROOT / "tools" / "btk.py")
+_spec = importlib.util.spec_from_file_location("btk", ROOT / "btk.py")
 _btk = importlib.util.module_from_spec(_spec)
 assert _spec.loader
 _spec.loader.exec_module(_btk)

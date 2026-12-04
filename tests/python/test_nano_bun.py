@@ -21,7 +21,7 @@ import cli_args
 # ═══ · nano bun ══════════════════════════════════════════════════════════════════════════════════════════
 # Offline contracts for the opt-in Bun installer; never launch a real installer.
 
-SPEC = importlib.util.spec_from_file_location("nano_bun", ROOT / "tools" / "nano_bun.py")
+SPEC = importlib.util.spec_from_file_location("nano_bun", ROOT / "btklib" / "nano_bun.py")
 nano = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(nano)
 
@@ -506,8 +506,8 @@ class CancellationTests(TemporaryTests):
 
 # ═══ · nano resources ════════════════════════════════════════════════════════════════════════════════════
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools'))
-import nano_resources as resources
+sys.path.insert(0, str(ROOT))
+from btklib import nano_resources as resources
 
 
 class ResourceTests(unittest.TestCase):

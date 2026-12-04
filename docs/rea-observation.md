@@ -82,9 +82,9 @@ Not ported: Stagehand's model tools, its `Runtime.callFunctionOn` scroll, and it
 
 `observe --step --out` remains one `btk-page-observe-run/1` document: `observations` are `btk-page-observe/1`, `comparisons` are `btk-page-compare/1`, and `steps` are the action records. `--out-dir` also writes those observation objects as `00-initial.json` and `NN-action.json`. The files are slices of `observations`, not a second schema. The run always retains comparisons and step records; there is no separate per-file envelope. `compare` can read any two slice files because each one is a normal observe snapshot.
 
-`settle` is Stagehand's quiet wait (`packages/integrations/core/src/facade/runtime.ts`, MIT, no model call): readyState past `loading`, then 400 ms with no DOM mutation, checked about every 100 ms. The timeout ends the wait with `quiet: false` and status `done`. Chromium watches `Page.lifecycleEvent` plus `DOM.attributeModified`, `DOM.characterDataModified`, `DOM.childNodeInserted`, `DOM.childNodeRemoved`, and `DOM.documentUpdated` on the CDP session. Playwright's `wait_for_load_state("domcontentloaded")` supplies the load state it already tracked. No `page.evaluate` and no `Runtime.evaluate`. Firefox and WebKit are `unsupported` because they have no CDP DOM mutation stream; a page script is not substituted, and the no-evaluate guard on `tools/btk.py` stays intact. A Chromium step still carries the per-engine `support` map.
+`settle` is Stagehand's quiet wait (`packages/integrations/core/src/facade/runtime.ts`, MIT, no model call): readyState past `loading`, then 400 ms with no DOM mutation, checked about every 100 ms. The timeout ends the wait with `quiet: false` and status `done`. Chromium watches `Page.lifecycleEvent` plus `DOM.attributeModified`, `DOM.characterDataModified`, `DOM.childNodeInserted`, `DOM.childNodeRemoved`, and `DOM.documentUpdated` on the CDP session. Playwright's `wait_for_load_state("domcontentloaded")` supplies the load state it already tracked. No `page.evaluate` and no `Runtime.evaluate`. Firefox and WebKit are `unsupported` because they have no CDP DOM mutation stream; a page script is not substituted, and the no-evaluate guard on `btk.py` stays intact. A Chromium step still carries the per-engine `support` map.
 
-`btk fetch` (`python -S tools/btk.py fetch`) and `parts.lock.json` (`btk-parts-lock/1`) are the integrity-checked single-member extract from `feat/page-inspect-shadow-roots`. Playwright in that lock is the lower bound `>=1.64.1`, matching `pyproject.toml`, with no upper bound. `@playwright/test` in `package.json` uses the same lower bound. The Node part stays an integrity-checked tarball with minimum 24.0.0 and no maximum.
+`btk fetch` (`python -S btk.py fetch`) and `parts.lock.json` (`btk-parts-lock/1`) are the integrity-checked single-member extract from `feat/page-inspect-shadow-roots`. Playwright in that lock is the lower bound `>=1.64.1`, matching `pyproject.toml`, with no upper bound. `@playwright/test` in `package.json` uses the same lower bound. The Node part stays an integrity-checked tarball with minimum 24.0.0 and no maximum.
 
 ## Secret redaction
 
@@ -113,7 +113,7 @@ policy. Old snapshot files are not modified. This URL policy does not redact val
 that a page itself displays as control text or its title.
 ## Platform and fault scenarios (PR #123)
 
-The `btk.py scenario` command is a bounded, **active** Playwright fixture
+The `python -m btklib.page_inspect_scenarios` command is a bounded, **active** Playwright fixture
 experiment that exercises OS/browser display options, platform shortcuts, offline →
 recovery, HTTP error/latency → recovery, permission grant/clear and file upload/download
 cleanup. It uses `assemble_observe` and `_section` from the same CLI and emits

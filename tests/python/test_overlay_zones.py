@@ -10,7 +10,7 @@ from xml.etree import ElementTree
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
-_spec = importlib.util.spec_from_file_location("evidence_gif_zones", ROOT / "tools" / "evidence_gif.py")
+_spec = importlib.util.spec_from_file_location("evidence_gif_zones", ROOT / "btklib" / "evidence_gif.py")
 eg = importlib.util.module_from_spec(_spec)
 assert _spec.loader
 _spec.loader.exec_module(eg)

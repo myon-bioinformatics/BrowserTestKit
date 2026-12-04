@@ -1,6 +1,6 @@
 # Measured input and side-effect records
 
-`tools/browser_execution.mjs` (Node) and `tools/interaction.py` (Python sync/async)
+`btklib/browser_execution.mjs` (Node) and `btklib/interaction.py` (Python sync/async)
 are small helpers for an existing Playwright Page. They have no dependency of
 their own; the caller owns Playwright, the Page and the Locator. Both produce the
 same JSON records, so results can be collected first and checked at the end.
@@ -18,13 +18,13 @@ another node, so `locator.click()` fails as "intercepts pointer events" while
 4. returns a `pointer-press/1` record, including which element was on top at the point.
 
 ```js
-import {press} from './tools/browser_execution.mjs';
+import {press} from './btklib/browser_execution.mjs';
 const record = await press(page, page.getByText('Photo Studio', {exact: true}).first(),
   {touch: testInfo.project.use.hasTouch});
 ```
 
 ```python
-from interaction import press, apress
+from btklib.interaction import press, apress
 record = press(page, page.get_by_text("Photo Studio", exact=True).first, touch=False)
 ```
 
@@ -54,7 +54,7 @@ do the actual matching. This record is for comparing boxes, not for re-implement
 accessible-name computation.
 
 ```js
-import {inventory, press} from './tools/browser_execution.mjs';
+import {inventory, press} from './btklib/browser_execution.mjs';
 const listed = await inventory(page, {selector: 'flt-semantics'});
 ```
 
@@ -77,7 +77,7 @@ For tools that accept untrusted input (pasted HTML, files), record requests,
 dialogs (dismissed), uncaught errors, popups and Web Storage changes:
 
 ```js
-import {watch} from './tools/browser_execution.mjs';
+import {watch} from './btklib/browser_execution.mjs';
 const w = await watch(page);
 await page.locator('#paste-load').click();
 const report = await w.stop();   // side-effects/1, report.quiet === true when nothing happened
@@ -104,8 +104,8 @@ could not be read (for example blocked storage). With
 ## Assert late
 
 ```sh
-python -S tools/interaction.py check records.json         # a record, a list, or JSON lines
-python -S tools/interaction.py check records.json --json
+python -S -m btklib.interaction check records.json         # a record, a list, or JSON lines
+python -S -m btklib.interaction check records.json --json
 ```
 
 Exit 0 when every side-effects record is quiet, 1 otherwise, 2 for invalid input.
@@ -128,7 +128,7 @@ npx playwright test --list --reporter=json > tests.json
 
 ## ui_contracts: what a screen pattern must do, not how it moves
 
-`tools/ui_contracts.py` (stdlib only; the caller owns the Page, as here) checks
+`btklib/ui_contracts.py` (stdlib only; the caller owns the Page, as here) checks
 the function of common screen patterns and writes one `ui-contract/1` record per
 plan entry. Motion is out of scope: every verdict is read from the state right
 after an action (no waits, no sampling of a transition), and "shown" ignores
@@ -149,7 +149,7 @@ context without `hasTouch`) the record is `"status": "unsupported"` with btk's
 reason; the alternative is still checked, so a missing one fails everywhere.
 
 ```python
-from ui_contracts import VIEWPORTS, context_options, run
+from btklib.ui_contracts import VIEWPORTS, context_options, run
 for size in VIEWPORTS:                       # 390x844 (is_mobile, has_touch) and 1440x900
     context = browser.new_context(**context_options(size, browser_name))   # Firefox: no is_mobile
     page = context.new_page(); page.goto(url)
@@ -157,8 +157,8 @@ for size in VIEWPORTS:                       # 390x844 (is_mobile, has_touch) an
 ```
 
 ```bash
-python -S tools/ui_contracts.py check records.json               # 0 pass/unsupported, 1 a failure, 2 bad input
-python -S tools/ui_contracts.py check --viewports records.json   # also 1 when a contract lacks 390x844 or 1440x900
+python -S -m btklib.ui_contracts check records.json               # 0 pass/unsupported, 1 a failure, 2 bad input
+python -S -m btklib.ui_contracts check --viewports records.json   # also 1 when a contract lacks 390x844 or 1440x900
 ```
 
 `check` also refuses (exit 2) a record whose `status` does not follow from its

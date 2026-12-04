@@ -7,16 +7,17 @@ sys.modules["cli_args"] = cli_args
 _spec.loader.exec_module(cli_args)
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "tools"))
+sys.path.insert(0, str(ROOT))
 
 
 class StdlibSupport(unittest.TestCase):
     def test_imports_without_site_packages(self):
-        for source in sorted((ROOT / "tools").glob("*.py")):
+        importlib.import_module("btk")
+        for source in sorted((ROOT / "btklib").glob("*.py")):
             if source.name == "pytest_btk_events.py":
                 continue  # Explicit pytest plugin belongs to the 3.11+ dev lane.
             with self.subTest(module=source.stem):
-                importlib.import_module(source.stem)
+                importlib.import_module("btklib." + source.stem)
 
     def test_png_validation_without_image_dependency(self):
         from btk import png_dimensions as dimensions
@@ -28,7 +29,7 @@ class StdlibSupport(unittest.TestCase):
             dimensions(b"not a png")
 
     def test_html_rendering_and_escaping(self):
-        from html_builder import h
+        from btklib.html_builder import h
         self.assertEqual(
             h("p", "<unsafe>&", title='a"b'),
             '<p title="a&quot;b">&lt;unsafe&gt;&amp;</p>',
@@ -39,8 +40,8 @@ class StdlibSupport(unittest.TestCase):
         for name in ("btk", "page_text", "image_diff"):
             with self.subTest(module=name):
                 result = cli_args.run_cli(
-                    ROOT / "tools" / (name + ".py"), "--help",
-                    python_options=("-S",), timeout=30,
+                    name if name == "btk" else "btklib." + name, "--help",
+                    python_options=("-S", "-m"), timeout=30, cwd=ROOT,
                 )
                 self.assertEqual(result.returncode, 0, result.stderr)
 

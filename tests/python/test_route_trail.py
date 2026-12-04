@@ -30,7 +30,7 @@ def test_node_launcher_preserves_python_cli(tool, invalid, tmp_path):
         saved = tmp_path / "map.json"
         saved.write_text(json.dumps({"map": ["110", "110"]}), encoding="utf-8")
         args = ["factorize", str(saved), "--rank", "0" if invalid else "2"]
-    script = ROOT / "tools" / f"{tool}.py"
+    script = ROOT / "btklib" / f"{tool}.py"
     env = cli_args.build_env({"BTK_PYTHON": sys.executable})
     direct = cli_args.run_cli(script, *args, python_options=("-S",), env=env, timeout=30)
     bridged = cli_args.run_command(cli_args.node_command(ROOT / "vendor/py_launch.cjs", "--env-var", "BTK_PYTHON", script, *args,
@@ -42,7 +42,7 @@ def test_node_launcher_preserves_python_cli(tool, invalid, tmp_path):
 
 # ═══ · route trail ═══════════════════════════════════════════════════════════════════════════════════════
 
-spec = importlib.util.spec_from_file_location("route_trail", ROOT / "tools" / "route_trail.py")
+spec = importlib.util.spec_from_file_location("route_trail", ROOT / "btklib" / "route_trail.py")
 route_trail = importlib.util.module_from_spec(spec)
 assert spec.loader
 spec.loader.exec_module(route_trail)
@@ -229,7 +229,7 @@ def test_async_walk(browser_name, device_name, tmp_path):
 @pytest.mark.browser
 @pytest.mark.parametrize("backend", ("python", "python-async"))
 def test_cli_run_from_stdlib_parent(backend):
-    child = cli_args.run_cli(ROOT / "tools/route_trail.py", "🏠 ↔ 🌍",
+    child = cli_args.run_cli(ROOT / "btklib/route_trail.py", "🏠 ↔ 🌍",
                              "--registry", ROOT / "fixtures/route_trail_execution.json", "--base", BASE,
                              "--run", "--backend", backend, "--json", python_options=("-S",), timeout=30)
     assert child.returncode == 0, child.stdout + child.stderr
@@ -240,7 +240,7 @@ def test_cli_run_from_stdlib_parent(backend):
 
 # ═══ · route trail execution ═════════════════════════════════════════════════════════════════════════════
 
-spec_route_trail_execution=importlib.util.spec_from_file_location('trail_execution',ROOT/'tools/route_trail.py')
+spec_route_trail_execution=importlib.util.spec_from_file_location('trail_execution',ROOT/'btklib/route_trail.py')
 m=importlib.util.module_from_spec(spec_route_trail_execution);spec_route_trail_execution.loader.exec_module(m)
 m=importlib.util.module_from_spec(spec_route_trail_execution);spec_route_trail_execution.loader.exec_module(m)
 CATALOG=json.loads((ROOT/'fixtures/route_trail_execution.json').read_text())
@@ -384,7 +384,7 @@ def test_multicodepoint_emoji_is_a_whole_identity():
 # Expected URL decisions and preflight side effects for the route trail.
 
 def load(name):
-    spec = importlib.util.spec_from_file_location(name, ROOT / 'tools' / (name + '.py'))
+    spec = importlib.util.spec_from_file_location(name, ROOT / 'btklib' / (name + '.py'))
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module

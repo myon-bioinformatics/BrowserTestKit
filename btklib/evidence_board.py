@@ -23,7 +23,7 @@ the contract) and reports:
 
 A pytest test can emit more than one ``test_result`` event for the same
 ``test_id`` -- one per report phase (``phase``: ``setup``/``call``/
-``teardown``; see ``tools/pytest_btk_events.py``). Counting every event
+``teardown``; see ``btklib/pytest_btk_events.py``). Counting every event
 would double count a test whose ``call`` phase reports a status and whose
 ``teardown`` phase *also* reports one (a teardown that raises after the test
 body already ran). Events that carry a ``test_id`` are therefore buffered
@@ -69,7 +69,7 @@ import argparse, json, os, sys
 from collections import Counter
 from pathlib import Path; from typing import Union
 
-import btk_events
+from btklib import btk_events
 
 # Statuses that block a green board unless explicitly --allow-ed.
 BLOCKING_STATUSES = btk_events.NEVER_PASSING_STATUSES

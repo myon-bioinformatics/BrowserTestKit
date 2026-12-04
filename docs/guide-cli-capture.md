@@ -1,8 +1,8 @@
 # Real CLI GIF for Pages guides
 
-The common BrowserTestKit command `tools/guide_cli_capture.py` runs **the repository's real CLI** before recording a browser GIF. It does not simulate a shell or invent the program's output. It uses:
+The common BrowserTestKit command `btklib/guide_cli_capture.py` runs **the repository's real CLI** before recording a browser GIF. It does not simulate a shell or invent the program's output. It uses:
 
-- **CPython** for Python entry scripts, or the **parent's existing `njs_launch.py`** for Node scripts (pass its checked-out path via `--njs-launch`).
+- **CPython** for Python entry scripts and `python -S -m btklib.<module>`, or the **parent's existing `njs_launch.py`** for Node scripts (pass its checked-out path via `--njs-launch`).
 - **PySaiyanWeBoo `page_document`** for terminal-themed presentation. There is no second HTML/CSS renderer.
 - **BrowserTestKit `evidence_gif.py`** for Chromium screenshots and PSWB's browser GIF encoder. Existing `--max-frames`, canvas and output receipts remain authoritative.
 
@@ -11,11 +11,11 @@ The script refuses shell strings, external entry paths, nonzero exit status, wro
 ## Verify and record
 
 ```sh
-uv run --locked python tools/guide_cli_capture.py \
+uv run --locked python -m btklib.guide_cli_capture \
   --root . --plan docs/guide-cli-demo.json \
   --out docs/evidence/cli.gif --prepare-only
 
-uv run --locked --group browser python tools/guide_cli_capture.py \
+uv run --locked --group browser python -m btklib.guide_cli_capture \
   --root . --plan docs/guide-cli-demo.json \
   --out docs/evidence/cli.gif
 ```

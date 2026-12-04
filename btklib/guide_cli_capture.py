@@ -64,13 +64,23 @@ def execute(root: Path, step: dict, *, njs_launch: Path | None, timeout: int) ->
     flags = 2 if python and argv[1] == "-S" else 1
     if len(argv) <= flags:
         raise ValueError("missing CLI entry script")
-    target = source(root, argv[flags], (".py",) if python else (".js", ".mjs", ".cjs"))
     started = time.monotonic()
     if python:
-        command = [sys.executable, *(["-S"] if flags == 2 else []), str(target), *argv[flags + 1:]]
-        result = subprocess.run(command, cwd=root, input=b"", stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                timeout=timeout, check=False, shell=False)
+        command = [sys.executable, *argv[1:flags]]
+        if argv[flags] == "-m":
+            if len(argv) <= flags + 1 or flags != 2:
+                raise ValueError("Python module demos require -S -m btklib.<module>")
+            package, _, name = argv[flags + 1].partition(".")
+            if package != "btklib" or not name.isidentifier():
+                raise ValueError("expected a direct btklib module")
+            source(root, "btklib/__init__.py", (".py",))
+            target = source(root, f"btklib/{name}.py", (".py",))
+            command.extend(["-E", *argv[flags:]])
+        else:
+            target = source(root, argv[flags], (".py",))
+            command.extend([str(target), *argv[flags + 1:]])
     else:
+        target = source(root, argv[flags], (".js", ".mjs", ".cjs"))
         if njs_launch is None:
             raise ValueError("Node demos require the existing parent njs_launch.py (--njs-launch)")
         launcher = njs_launch.resolve()
@@ -84,8 +94,8 @@ def execute(root: Path, step: dict, *, njs_launch: Path | None, timeout: int) ->
         # Delegate Node 26+ discovery/validation to the canonical parent launcher.
         # Execute in the caller checkout so relative file access matches Python CLI runs.
         command = module.node_command(str(target), *argv[flags + 1:])
-        result = subprocess.run(command, cwd=root, input=b"", stdout=subprocess.PIPE,
-                                stderr=subprocess.PIPE, timeout=timeout, check=False, shell=False)
+    result = subprocess.run(command, cwd=root, input=b"", stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE, timeout=timeout, check=False, shell=False)
     stdout, stderr = result.stdout, result.stderr
     if len(stdout) + len(stderr) > LIMIT:
         raise ValueError("CLI output exceeds 128 KiB; use a smaller demonstration")
@@ -135,7 +145,7 @@ def capture(root: Path, plan: Path, out: Path, *, njs_launch: Path | None = None
         shots = render(records, site)
         if prepare_only:
             return all(r["passed"] for r in records)
-        import evidence_gif
+        from btklib import evidence_gif
         # The genuine BTK recorder drives Chromium and PSWB's GIF encoder.
         args = [str(out), "--serve", str(site), "--force", "--width", "720", "--height", "480",
                 "--max-frames", "100", "--last-hold", "1400"]

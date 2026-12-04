@@ -166,7 +166,7 @@ not selected and remains in the full environment, not removed or called passing.
 
 ### Optional cached Bun installation, still executing with Node
 
-`tools/nano_bun.py` is a local, opt-in adapter for **this exact prepared snapshot**.
+`btklib/nano_bun.py` is a local, opt-in adapter for **this exact prepared snapshot**.
 It does not replace the parent preparation helper, the full environment, or any
 CI job. Bun materializes `node_modules` from its package cache; Node does **not**
 read Bun's cache directly. The JavaScript algorithms, readers and two test cases
@@ -184,7 +184,7 @@ section 1 above and already available, explicitly selected executables:
 ```sh
 # BUN, NODE and PYTHON are absolute paths to existing executables.
 # PREPARED is the verified parent-helper output from section 1.
-python3 -I -B -S tools/nano_bun.py \
+python3 -I -B -S btklib/nano_bun.py \
   --prepared "$PREPARED" --work-root "$WORK/bun-jobs" \
   --cache-root "$HOME/.cache/btk-nano-bun" \
   --bun "$BUN" --node "$NODE" --python "$PYTHON"
@@ -260,7 +260,7 @@ paths follow.
 
 PR #159 consolidates #152, #156 and #163. The two dispatch-only workflows,
 fanout/experiment/Docker tools and their obsolete guides are removed.
-The retained path is `tools/nano_bun.py`: Bun installs the pinned snapshot,
+The retained path is `btklib/nano_bun.py`: Bun installs the pinned snapshot,
 then real Node 26+ executes the unchanged tests. Python 3.11+ is required.
 No dependency or new workflow is added. CI cache saves remain main-only.
 
@@ -269,8 +269,8 @@ No dependency or new workflow is added. CI cache saves remain main-only.
 Prefix the existing adapter invocation with the isolated standard-library meter:
 
 ```sh
-python -S tools/nano_resources.py /absolute/path/resources.json -- \
-  python -S tools/nano_bun.py \
+python -S -m btklib.nano_resources /absolute/path/resources.json -- \
+  python -S -m btklib.nano_bun \
   --prepared /absolute/prepared --work-root /absolute/jobs \
   --cache-root /absolute/cache --node /absolute/node \
   --bun /absolute/bun --python /absolute/python

@@ -4,16 +4,16 @@ on:
   pull_request:
     paths:
       - "formal/**"
-      - "tools/evidence_board.py"
-      - "tools/btk_events.py"
+      - "btklib/evidence_board.py"
+      - "btklib/btk_events.py"
       - "tests/stdlib/test_formal_evidence_reduction.py"
       - ".github/workflows/lean-verification.yml"
   push:
     branches: [main]
     paths:
       - "formal/**"
-      - "tools/evidence_board.py"
-      - "tools/btk_events.py"
+      - "btklib/evidence_board.py"
+      - "btklib/btk_events.py"
       - "tests/stdlib/test_formal_evidence_reduction.py"
       - ".github/workflows/lean-verification.yml"
 

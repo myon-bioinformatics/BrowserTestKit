@@ -19,8 +19,8 @@ cannot send the gesture gives status "unsupported" with btk's reason, never a sk
 
 CLI (offline, assert-late): check saved `ui-contract/1` records.
 
-    python -S tools/ui_contracts.py check records.json               # one record, a list, or JSON lines
-    python -S tools/ui_contracts.py check --viewports records.json   # also require 390x844 and 1440x900 per contract
+    python -S -m btklib.ui_contracts check records.json               # one record, a list, or JSON lines
+    python -S -m btklib.ui_contracts check --viewports records.json   # also require 390x844 and 1440x900 per contract
 
 Exit codes: 0 every record passed or is unsupported, 1 a record failed (or a viewport is
 missing with --viewports), 2 input error (unreadable, not ui-contract/1, or status
@@ -28,7 +28,7 @@ inconsistent with its checks).
 """
 from __future__ import annotations
 
-import argparse, importlib.util, json, re, sys, urllib.parse
+import argparse, json, re, sys, urllib.parse
 from pathlib import Path
 
 SCHEMA = "ui-contract/1"
@@ -125,14 +125,9 @@ _STATE_TEXT = "(el) => (el.innerText || '').replace(/\\s+/g, ' ').trim()"
 
 
 def _btk():
-    """The sibling btk.py (gesture steps, locators); loaded on first use, so the CLI stays light."""
-    module = sys.modules.get("btk")
-    if module is None:
-        spec = importlib.util.spec_from_file_location("btk", Path(__file__).with_name("btk.py"))
-        module = importlib.util.module_from_spec(spec)
-        sys.modules["btk"] = module
-        spec.loader.exec_module(module)
-    return module
+    """Load the canonical root module only when a browser operation needs it."""
+    import btk
+    return btk
 
 
 def _address(locator: str) -> str:

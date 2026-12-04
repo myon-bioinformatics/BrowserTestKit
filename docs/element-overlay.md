@@ -1,6 +1,6 @@
 # Element Annotation Overlay, Highlight CSS, and TAP Assertions
 
-`tools/element_overlay.py` (Python stdlib-only; Node calls it through `vendor/py_launch.cjs`) provides target coordinate calculation, annotation overlay rendering, DOM highlight CSS generation, and Poku-style zero-dependency TAP element assertions.
+`btklib/element_overlay.py` (Python stdlib-only; Node calls it through `vendor/py_launch.cjs`) provides target coordinate calculation, annotation overlay rendering, DOM highlight CSS generation, and Poku-style zero-dependency TAP element assertions.
 
 It absorbs key capabilities from:
 - **SeleniumBase & Midscene**: DOM element highlight CSS rules (`build_highlight_css`) for pre-screenshot visual indication.
@@ -11,23 +11,23 @@ It absorbs key capabilities from:
 
 ```sh
 # Annotate element coordinates and badges into JSON
-python -S tools/element_overlay.py --file elements.json --viewport 1280x720
+python -S -m btklib.element_overlay --file elements.json --viewport 1280x720
 
 # Filter elements by search query and generate SVG overlay diagram
-python -S tools/element_overlay.py --file elements.json --find "submit" --format svg --out overlay.svg
+python -S -m btklib.element_overlay --file elements.json --find "submit" --format svg --out overlay.svg
 
 # Run zero-dependency TAP element assertions
-python -S tools/element_overlay.py --file elements.json --assert-role button --assert-min-count 1 --format tap
+python -S -m btklib.element_overlay --file elements.json --assert-role button --assert-min-count 1 --format tap
 
 # Generate CSS highlight rules for pre-screenshot DOM injection
-python -S tools/element_overlay.py --file elements.json --format css --color "#ff0055"
+python -S -m btklib.element_overlay --file elements.json --format css --color "#ff0055"
 ```
 
 ## Python One-Liners (`python -m` / `python -c`)
 
 ```sh
 # One-liner module CLI after installation
-python -m element_overlay --file elements.json --format tap
+python -m btklib.element_overlay --file elements.json --format tap
 
 # Python one-liner code snippet
 python -c "import element_overlay; print(element_overlay.build_highlight_css(['#submit-btn', '.btn-primary']))"
@@ -39,7 +39,7 @@ There is one implementation, the Python file: Node runs it through the kit's lau
 `element_overlay.mjs` was removed so the marks and boxes are drawn in one place).
 
 ```sh
-node vendor/py_launch.cjs --env-var BTK_PYTHON --site tools/element_overlay.py --file elements.json --format svg --shape rect
+node vendor/py_launch.cjs --env-var BTK_PYTHON --site btklib/element_overlay.py --file elements.json --format svg --shape rect
 ```
 
 ## Evidence Schema (`btk-element-overlay/1`)
@@ -102,7 +102,7 @@ Output data adheres to schema `btk-element-overlay/1`:
   is expected to contain strings. Empty names/selectors fall back to the next
   name field or element ID.
 - `--format svg --shape rect|ellipse|triangle|arrow` (with `--label-field`, `--spotlight`) draws the 🔲 marks
-  `tools/evidence_gif.py` puts on screenshots instead of boxes and dots: both go through `mark_svg()`.
+  `btklib/evidence_gif.py` puts on screenshots instead of boxes and dots: both go through `mark_svg()`.
 - A callout (pill, cushion, outline) keeps `EDGE_MARGIN` (12 px) from every viewport edge. It takes the first place
   beside the mark (right, below, above, left) that has that much room and covers no other mark or label. It also
   tries positions clamped to the margin if the preferred positions are blocked. Labels use the available width

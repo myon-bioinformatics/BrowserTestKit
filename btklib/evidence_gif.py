@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Record browser evidence as one looping GIF for a README: each shot is a page x viewport (x steps), captioned in Meiryo.
 
-    uv run --group pages python tools/evidence_gif.py docs/evidence/browser.gif --serve . \\
+    uv run --group pages python -m btklib.evidence_gif docs/evidence/browser.gif --serve . \\
         --shot "🏠 Top|/index.html|1280x800" --shot "📱 Top|/index.html|392x848"
-    uv run --group pages python tools/evidence_gif.py docs/evidence/browser.gif --serve . --plan shots.json --force
-    uv run --group pages python tools/evidence_gif.py runs/browser.gif --serve . --plan shots.json --git-commit --timestamp   # runs/browser-288cbed-20261113T021500Z.gif
+    uv run --group pages python -m btklib.evidence_gif docs/evidence/browser.gif --serve . --plan shots.json --force
+    uv run --group pages python -m btklib.evidence_gif runs/browser.gif --serve . --plan shots.json --git-commit --timestamp   # runs/browser-288cbed-20261113T021500Z.gif
 
 📘 In any repository with a guide, one line, nothing checked out or built by hand (the Pages workflow's guide, a tour of its tabs
 or the last receipt's plan, Chromium fetched on a first run):
@@ -105,29 +105,32 @@ import threading
 import time
 
 CAPTION = 32
-TOOLS = Path(__file__).resolve().parent
+PACKAGE = Path(__file__).resolve().parent
+from btklib import element_overlay as overlay, platform_adapter
+import btk
 
 
-def _sibling(name: str):
-    """A stdlib module next to this file (element_overlay, btk) or vendored (cli_args: ``vendor/`` in a checkout, the wheel's
-    ``share/browser-test-kit/`` installed), loaded by path so the tool runs from anywhere."""
-    if name in sys.modules:
-        return sys.modules[name]
-    places = [TOOLS / f"{name}.py", TOOLS.parent / "vendor" / f"{name}.py", TOOLS / "share/browser-test-kit" / name / f"{name}.py"]
+def _load_cli_args():
+    """Load the locked CLI dependency from checkout or wheel data."""
+    root = PACKAGE.parent
+    places = [root / "vendor/cli_args.py", root / "share/browser-test-kit/cli_args/cli_args.py"]
     with contextlib.suppress(importlib.metadata.PackageNotFoundError):
         installed = importlib.metadata.distribution("browser-test-kit-tools")
-        places += [Path(installed.locate_file(f)) for f in installed.files or () if f.as_posix().endswith(f"share/browser-test-kit/{name}/{name}.py")]
-    path = next((place for place in places if place.is_file()), places[0])
-    spec = importlib.util.spec_from_file_location(name, path)
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[name] = module
-    assert spec.loader
-    spec.loader.exec_module(module)
-    return module
+        places += [Path(installed.locate_file(f)) for f in installed.files or ()
+                   if f.as_posix().endswith("share/browser-test-kit/cli_args/cli_args.py")]
+    path = next((place for place in places if place.is_file()), None)
+    if path is None:
+        raise FileNotFoundError("locked cli_args.py is missing")
+    name = "_btklib_cli_args"
+    if name not in sys.modules:
+        spec = importlib.util.spec_from_file_location(name, path)
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[name] = module
+        spec.loader.exec_module(module)
+    return sys.modules[name]
 
 
-overlay = _sibling("element_overlay")       # 🔲 marks: the same drawer as element_overlay --format svg --shape
-cli_args = _sibling("cli_args")             # 🔗 remote_repository · github_links · ls_remote: links assembled one way
+cli_args = _load_cli_args()
 SCHEMA = "btk-evidence-gif/2"
 STEP_KEYS = ("click", "fill", "select", "press", "scroll", "wait", "eval", "record", "zoom", "frame", "overlay", "pointer", "layout")
 FRAME_MARK = "data-btk-frame"         # the overlay's attribute: what clear_frame removes
@@ -178,7 +181,7 @@ def check_step(step) -> dict:
         raise ValueError(f"step must be one of {', '.join(STEP_KEYS)}: {step!r}")
     kind, value = next(iter(step.items()))
     if kind == "layout":
-        _sibling("platform_adapter").layout_options(value)
+        platform_adapter.layout_options(value)
         return step
     if kind == "record":
         value = {} if value is None else value
@@ -296,7 +299,7 @@ def layout_evidence(page, selectors, *, duration_ms=250, reference=None, targets
         clear_frame(page)
     except Exception as exc:  # A cleanup failure must not discard an obtainable measurement.
         cleanup_error = exc
-    check = _sibling("platform_adapter").layout_checkpoint(
+    check = platform_adapter.layout_checkpoint(
         page, selectors, duration_ms=duration_ms, reference=reference, targets=targets, flutter_semantics=flutter_semantics)
     try:
         if cleanup_error is not None:
@@ -821,8 +824,8 @@ def seal_stills(directory: Path, written: list[dict], engine: str, sha: str | No
     """📸 The stills as a capture bundle ``btk.py check-capture-evidence`` reads: ``evidence-<engine>.json`` next to them, ``project`` = the
     engine, ``stage`` complete only when every shot passed and ``sha`` (``--sha``) is a full commit; then checked here by that validator.
 
-    ``python -S tools/btk.py check-capture-evidence DIR --pattern 'evidence-*.json' --expect chromium --captures A.png,B.png --sha SHA``"""
-    kit = _sibling("btk")
+    ``python -S btk.py check-capture-evidence DIR --pattern 'evidence-*.json' --expect chromium --captures A.png,B.png --sha SHA``"""
+    kit = btk
     name = f"evidence-{engine}.json"
     target = directory / name
     target.unlink(missing_ok=True)                                     # an old complete receipt must not cover this run
@@ -895,7 +898,7 @@ def record(out: Path, shots: list[dict], *, serve_dir: Path | None = None, width
     with serve(serve_dir) as origin, sync_playwright() as pw:
         engine = getattr(pw, browser_name)
         if executable == "auto":
-            found = _sibling("btk").find_browser(browser_name, engine.executable_path)
+            found = btk.find_browser(browser_name, engine.executable_path)
             if found["source"] == "missing":                               # ⬇️ a first run: Playwright's own build, once
                 print(f"⬇️ playwright install {browser_name}", file=sys.stderr)
                 if subprocess.run([sys.executable, "-m", "playwright", "install", browser_name]).returncode:
@@ -941,7 +944,7 @@ def record(out: Path, shots: list[dict], *, serve_dir: Path | None = None, width
                     target = still_paths[(shot, number)]
                     target.write_bytes(png)
                     name = target.name
-                    width, height = _sibling("btk").png_dimensions(png)
+                    width, height = btk.png_dimensions(png)
                     written.append({"file": name, "shot": shot, "what": what, "bytes": len(png), "sha256": hashlib.sha256(png).hexdigest(),
                                     "width": width, "height": height})
                 try:
@@ -960,7 +963,7 @@ def record(out: Path, shots: list[dict], *, serve_dir: Path | None = None, width
                             show.after(step)
                             show.place(page)
                         elif "layout" in step:
-                            options = _sibling("platform_adapter").layout_options(step["layout"])
+                            options = platform_adapter.layout_options(step["layout"])
                             check, note = layout_evidence(page, **options)
                             layouts.append({"step": group, **check})
                             done.append(note)
@@ -998,7 +1001,7 @@ def record(out: Path, shots: list[dict], *, serve_dir: Path | None = None, width
                     completed = {row["step"] for row in layouts}
                     for number, planned in enumerate(shot["steps"], 1):
                         if "layout" in planned and number not in completed:
-                            options = _sibling("platform_adapter").layout_options(planned["layout"])
+                            options = platform_adapter.layout_options(planned["layout"])
                             layouts.append({"step": number, "ok": False, "complete": False, "frames": 0,
                                             "failed": ["not_run"], **options})
                             errors.append(f"layout step {number}: not_run")
@@ -1064,7 +1067,7 @@ def link(module: str, root: Path | str = ".") -> str:
     with contextlib.suppress(Exception):
         source = json.loads(importlib.metadata.distribution("browser-test-kit-tools").read_text("direct_url.json"))["url"]
         owners += re.findall(r"github\.com[/:]([^/]+)/", source)
-    owners += [found.partition("/")[0] for found in (cli_args.remote_repository(TOOLS), cli_args.remote_repository(root)) if found]
+    owners += [found.partition("/")[0] for found in (cli_args.remote_repository(PACKAGE), cli_args.remote_repository(root)) if found]
     for owner in dict.fromkeys(owners):
         if cli_args.ls_remote(f"{owner}/{module}"):
             return cli_args.github_links(f"{owner}/{module}")["git"]
@@ -1085,7 +1088,9 @@ def fetch_command(args: argparse.Namespace, argv: list[str]) -> list[str] | None
     if not missing or (args.stills and missing == ["pysaiyanweboo"]) or "btk-fetched" in sys._xoptions or not shutil.which("uv"):
         return None
     return ["uv", "run", "--no-project", *(part for module in NEEDS for part in ("--with", link(module))),
-            "python", "-X", "btk-fetched", str(Path(__file__).resolve()), *argv]
+            "python", "-X", "btk-fetched", "-c",
+            "import sys; sys.path.insert(0, sys.argv.pop(1)); from btklib.evidence_gif import main; raise SystemExit(main())",
+            str(PACKAGE.parent), *argv]
 
 
 def main(argv: list[str] | None = None) -> int:

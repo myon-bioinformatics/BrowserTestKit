@@ -1,9 +1,9 @@
 """Measure how one OS x browser x device sees the same page, and compare them in tabs (platform-matrix).
 
-    python tools/platform_probe.py collect --browser chromium --profile desktop --out DIR [--headed] [--channel chrome]
-    python -S tools/platform_probe.py merge DIR... --out dataset.json      # one dataset from many runs
-    python -S tools/platform_probe.py summary dataset.json                 # one line per environment; exit 1 if any fail
-    python -S tools/platform_probe.py render dataset.json --out matrix.html  # tabs: OS / browser / device / mode
+    python -m btklib.platform_probe collect --browser chromium --profile desktop --out DIR [--headed] [--channel chrome]
+    python -S -m btklib.platform_probe merge DIR... --out dataset.json      # one dataset from many runs
+    python -S -m btklib.platform_probe summary dataset.json                 # one line per environment; exit 1 if any fail
+    python -S -m btklib.platform_probe render dataset.json --out matrix.html  # tabs: OS / browser / device / mode
 
 collect defaults to fixtures/platform_probe.html; --adapter JSON selects an app. It records `btk-platform-facts/1`:
 screen, window outer/inner (frame = outer - inner; real only when headed), scrollbar
@@ -25,10 +25,7 @@ from __future__ import annotations
 import argparse, datetime, functools, glob, html, json, os, platform, sys, threading
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer; from pathlib import Path
 
-# Tests load this module directly by path.
-if str(Path(__file__).resolve().parent) not in sys.path:
-    sys.path.insert(0, str(Path(__file__).resolve().parent))
-import platform_adapter as adapters
+from btklib import platform_adapter as adapters
 
 FACTS_SCHEMA = "btk-platform-facts/1"
 DATASET_SCHEMA = "btk-platform-matrix/1"
@@ -165,7 +162,7 @@ def _collect(browser_name: str, profile: str, *, headed: bool, channel: str | No
             provenance = adapters.read_provenance(page, config, url) if config else None
             if config:
                 adapters.prepare(page, config)
-                page.add_script_tag(path=str(ROOT / 'tools' / 'platform_facts.js'))
+                page.add_script_tag(path=str(Path(__file__).with_name('platform_facts.js')))
                 facts = page.locator(config['click']['target']).evaluate('(e) => window.__btkPlatformFacts(e)')
                 layout = adapters.layout(page, config)
             else:

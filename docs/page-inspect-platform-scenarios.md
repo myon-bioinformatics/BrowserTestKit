@@ -3,7 +3,7 @@
 This is the continuation of PR 123. General locator actions, multi-step parsing,
 passive CDP collection and the compare command remain owned by PRs 121, 122,
 124 and 125. No action parser or comparison implementation is copied here.
-The existing `btk.py scenario` adapter still returns
+The existing `python -m btklib.page_inspect_scenarios` adapter still returns
 `btk-page-observe/1` through `assemble_observe`, `_section` and
 `evidence_relation`. Its local page is an active, versioned **test fixture**,
 not an arbitrary application probe or a real device.
@@ -11,7 +11,7 @@ not an arbitrary application probe or a real device.
 ## Node 26
 
 The workspace `.nvmrc` selects major 26. With nvm, run `nvm install` followed
-by `nvm use`. The `vendor/py_launch.cjs --env-var BTK_PYTHON --site tools/btk.py` launch
+by `nvm use`. The `vendor/py_launch.cjs --env-var BTK_PYTHON --site btk.py` launch
 requires Node 26 or newer. This change does not edit workflows, change their
 existing newer Node pins, add a Node download during tests, or change permissions.
 A local Node 26 runtime can execute the dependency-free fixture contract suite:
@@ -124,7 +124,7 @@ Checked on main `f974ca0`:
 | `fault-permission-file`: HTTP error against connection failure, permission grant and reset, upload, download and cleanup | CI run [44999087770](https://github.com/myon-bioinformatics/BrowserTestKit/actions/runs/44999087770): the Chromium job and the Firefox and WebKit job both succeeded on Linux |
 
 A local rerun of `tests/python/test_page_inspect_scenarios.py` finished 48 passed and
-25 not started. `btk.py scenario` launches Playwright's own build and does not go
+25 not started. `python -m btklib.page_inspect_scenarios` launches Playwright's own build and does not go
 through `find_browser`, so a machine without that build cannot start those cases.
 That is a limit of the machine, not a result for the cases.
 

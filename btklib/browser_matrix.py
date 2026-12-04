@@ -19,7 +19,7 @@ range works when another value fits the question better (``--tile``, ``--gap``).
 is RGB MAE/RMSE between tiles, a screen-level hint for "this engine draws the page
 differently", not a pixel-exact regression gate. Standard library only.
 
-    python -S tools/browser_matrix.py app-results --out matrix [--shot width-384] [--reference Linux-chromium-desktop]
+    python -S -m btklib.browser_matrix app-results --out matrix [--shot width-384] [--reference Linux-chromium-desktop]
     # -o and --output are the same flag as --out.
 """
 from __future__ import annotations
@@ -60,7 +60,7 @@ def _installed_backend_path() -> Path:
             candidate = Path(installed.locate_file(entry))
             if candidate.is_file():
                 return candidate
-    target = Path(__file__).resolve().parent / 'share/browser-test-kit/pillow_min/pillow_min.py'
+    target = Path(__file__).resolve().parent.parent / 'share/browser-test-kit/pillow_min/pillow_min.py'
     return target if target.is_file() else _PILLOW_MIN
 
 

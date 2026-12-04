@@ -51,7 +51,7 @@ On 2026-10-21 at `75d736d26f6752ff7bc1436ae414f6578e321f43`, the first command p
 31 files and found 7 definitions with no errors, skips or
 truncation. Examples:
 
-- `tools/btk_events.py`: `validate`
+- `btklib/btk_events.py`: `validate`
 
 The second command selected 7 YAML/TOML files at the same revision.
 These are observations for that snapshot, not future expected counts. Full

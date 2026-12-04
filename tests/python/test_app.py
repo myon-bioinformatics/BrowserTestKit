@@ -10,18 +10,18 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / 'tools'))
+sys.path.insert(0, str(ROOT))
 
-import app_comparison as comparison
-import app_digest as digest
-import browser_matrix as bm
+from btklib import app_comparison as comparison
+from btklib import app_digest as digest
+from btklib import browser_matrix as bm
 import cli_args
 
 
 # ═══ · app comparison ════════════════════════════════════════════════════════════════════════════════════
 # Offline coverage and evidence interpretation with the canonical codec.
 
-spec = importlib.util.spec_from_file_location('app_comparison', ROOT / 'tools/app_comparison.py')
+spec = importlib.util.spec_from_file_location('app_comparison', ROOT / 'btklib/app_comparison.py')
 app = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(app)
 
@@ -77,7 +77,7 @@ def test_evidence_html_escapes_observed_values():
 # ═══ · app digest ════════════════════════════════════════════════════════════════════════════════════════
 # app_digest: one small page per run; thumbnails shrink to a quarter until it fits.
 
-spec_app_digest = importlib.util.spec_from_file_location('app_digest', ROOT / 'tools/app_digest.py')
+spec_app_digest = importlib.util.spec_from_file_location('app_digest', ROOT / 'btklib/app_digest.py')
 digest_app_digest = importlib.util.module_from_spec(spec_app_digest)
 spec_app_digest.loader.exec_module(digest_app_digest)
 
@@ -225,17 +225,17 @@ def test_matrix_loader_rejects_shadow_copy(monkeypatch, tmp_path):
     from types import SimpleNamespace
 
     assert comparison.load_browser_matrix() is bm
-    monkeypatch.setitem(sys.modules, 'browser_matrix',
+    monkeypatch.setattr(__import__('btklib'), 'browser_matrix',
                         SimpleNamespace(__file__=str(tmp_path / 'browser_matrix.py')))
-    with pytest.raises(ImportError, match='BrowserTestKit tools directory'):
+    with pytest.raises(ImportError, match='BrowserTestKit btklib directory'):
         comparison.load_browser_matrix()
 
 
 @pytest.mark.parametrize('script', ['app_comparison.py', 'app_digest.py'])
 def test_list_runs_without_site_packages(tmp_path, script):
     directory = adapters(tmp_path / 'adapters')
-    result = cli_args.run_cli(ROOT / 'tools' / script, tmp_path, '--adapters', directory,
-                              '--runners-json', '["ubuntu-26.04"]', '--list', python_options=('-S',))
+    result = cli_args.run_cli('btklib.' + Path(script).stem, tmp_path, '--adapters', directory,
+                              '--runners-json', '["ubuntu-26.04"]', '--list', python_options=('-S', '-m'), cwd=ROOT)
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout)['pages'] == ['flutter-home']
 

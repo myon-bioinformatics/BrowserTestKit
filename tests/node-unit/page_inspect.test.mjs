@@ -17,7 +17,7 @@ function pythonBin() {
 
 const python = pythonBin();
 const env = {...process.env, BTK_PYTHON: python};
-const LAUNCH = ["vendor/py_launch.cjs", "--env-var", "BTK_PYTHON", "--site", "tools/btk.py"];
+const LAUNCH = ["vendor/py_launch.cjs", "--env-var", "BTK_PYTHON", "--site", "btk.py"];
 const ENTRIES = [["py_launch", LAUNCH]];
 
 test("help goes through btk.py from the Node entry", () => {
@@ -28,7 +28,7 @@ test("help goes through btk.py from the Node entry", () => {
   }
 });
 
-test("locate through Node matches python -S tools/btk.py", () => {
+test("locate through Node matches python -S btk.py", () => {
   const directory = mkdtempSync(join(tmpdir(), "page-inspect-"));
   const snapshot = join(directory, "observe.json");
   const body = {
@@ -39,7 +39,7 @@ test("locate through Node matches python -S tools/btk.py", () => {
   };
   writeFileSync(snapshot, `${JSON.stringify(body)}\n`);
   const args = ["locate", snapshot, "--query", "Save draft", "--unique", "--json"];
-  const py = spawnSync(python, ["-S", "tools/btk.py", ...args], {encoding: "utf8"});
+  const py = spawnSync(python, ["-S", "btk.py", ...args], {encoding: "utf8"});
   assert.equal(py.status, 0, py.stderr);
   for (const [label, prefix] of ENTRIES) {
     const node = spawnSync(process.execPath, [...prefix, ...args], {encoding: "utf8", env});

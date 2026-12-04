@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Check that generated pages and Plotly figures ask for Meiryo first.
 
-    python -S tools/check_font_family.py FILE_OR_DIR [...]    # .html .css .js .json (a directory is searched)
+    python -S -m btklib.check_font_family FILE_OR_DIR [...]    # .html .css .js .json (a directory is searched)
 
 It reads the text, not a browser: every CSS `font-family` / `font:` shorthand and every Plotly
 `family` must start with Meiryo, `inherit`, `var(...)` or be a monospace stack (code, pre, kbd).

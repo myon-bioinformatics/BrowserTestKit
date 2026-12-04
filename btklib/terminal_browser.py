@@ -13,7 +13,7 @@ from __future__ import annotations
 import argparse, shutil, signal, subprocess, sys
 from pathlib import Path
 
-import btk_events
+from btklib import btk_events
 
 
 def _normalized_returncode(returncode: int) -> tuple[int, int | None]:

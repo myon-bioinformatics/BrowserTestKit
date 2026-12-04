@@ -46,7 +46,7 @@
                   "blocks": [
                     {
                       "type": "output",
-                      "text": "$ python -S tools/btk.py --help"
+                      "text": "$ python -S btk.py --help"
                     }
                   ]
                 },
@@ -57,7 +57,7 @@
                   "blocks": [
                     {
                       "type": "output",
-                      "text": "$ python tools/platform_probe.py collect --browser chromium --profile desktop --out /tmp/rec"
+                      "text": "$ python -m btklib.platform_probe collect --browser chromium --profile desktop --out /tmp/rec"
                     }
                   ]
                 },
@@ -68,7 +68,7 @@
                   "blocks": [
                     {
                       "type": "output",
-                      "text": "$ python -S tools/btk.py js-search project-a --shared-with project-b --shared-with project-c"
+                      "text": "$ python -S btk.py js-search project-a --shared-with project-b --shared-with project-c"
                     }
                   ]
                 }
@@ -92,13 +92,13 @@
                       {
                         "id": "help",
                         "title": "❓ ヘルプ",
-                        "command": "python3 -S tools/btk.py --help",
+                        "command": "python3 -S btk.py --help",
                         "run": true
                       },
                       {
                         "id": "operations",
                         "title": "🧰 操作の一覧",
-                        "command": "python3 -S tools/btk.py operations",
+                        "command": "python3 -S btk.py operations",
                         "run": true
                       }
                     ]
@@ -142,8 +142,8 @@
               "href": "https://github.com/myon-bioinformatics/BrowserTestKit#readme"
             },
             {
-              "label": "📄 tools/btk.py",
-              "href": "https://github.com/myon-bioinformatics/BrowserTestKit/blob/main/tools/btk.py"
+              "label": "📄 btk.py",
+              "href": "https://github.com/myon-bioinformatics/BrowserTestKit/blob/main/btk.py"
             }
           ]
         }

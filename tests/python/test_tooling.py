@@ -20,7 +20,7 @@ import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "tools"))
+sys.path.insert(0, str(ROOT))
 
 import btk
 import cli_args
@@ -34,14 +34,14 @@ def test_python_compatibility_lanes_keep_their_executable_support_checks():
     commands = '\n'.join(step.get('run', '') for step in jobs['stdlib']['steps'])
     assert 'python -S -m unittest discover -s tests/stdlib' in commands
     assert 'uv pip install --no-deps .' in commands
-    assert 'python -S tools/image_diff.py --help' in commands
+    assert 'python -S -m btklib.image_diff --help' in commands
     floor = jobs['development-floor']['steps']
     assert next(step for step in floor if step.get('uses', '').startswith('astral-sh/setup-uv@'))['with']['python-version'] == '3.11'
     commands = [step['run'] for step in floor if 'run' in step]
     assert 'uv sync --locked' in commands
     test_command = "uv run --no-sync python -m pytest tests/python -q -m 'not browser'"
     assert commands.index('uv build') < commands.index(test_command)
-    assert any(step.get('run') == 'python -S tools/image_diff.py --help' for step in floor)
+    assert any(step.get('run') == 'python -S -m btklib.image_diff --help' for step in floor)
 
 
 # ═══ · browser pages dependencies ════════════════════════════════════════════════════════════════════════
@@ -147,7 +147,7 @@ def _assert_contract(workflow):
     assert collector["if"] == "${{ !cancelled() && (((github.event_name == 'schedule' && needs.follow-main.result == 'success' && (needs.follow-main.outputs.result-commit-sha != github.sha || needs.follow-main.outputs.result-tree-sha == '')) || (github.event_name != 'schedule' && needs.changes.result == 'success' && needs.changes.outputs.product_changed == 'true')) || contains(needs.*.result, 'failure')) }}"
     assert collector["with"]["log-only"] == "${{ !((github.event_name == 'schedule' && needs.follow-main.result == 'success' && (needs.follow-main.outputs.result-commit-sha != github.sha || needs.follow-main.outputs.result-tree-sha == '')) || (github.event_name != 'schedule' && needs.changes.result == 'success' && needs.changes.outputs.product_changed == 'true')) }}"
     assert collector["with"]["commit-sha"] == "${{ github.event_name != 'schedule' && (github.event.pull_request.head.sha || github.sha) || needs.follow-main.outputs.result-commit-sha }}"
-    assert workflow["jobs"]["python-result-parity"]["steps"][-1]["with"]["case"] == '{"script":"tools/btk.py","args":["check-png","fixtures/icons/favicon-32.png"]}'
+    assert workflow["jobs"]["python-result-parity"]["steps"][-1]["with"]["case"] == '{"script":"btk.py","args":["check-png","fixtures/icons/favicon-32.png"]}'
     assert workflow["jobs"]["actionlint"]["uses"].endswith("/reusable-actionlint.yml@main")
     assert "workflow_changed" in workflow["jobs"]["actionlint"]["if"]
     assert collector["with"]["producer-failed"] == "${{ contains(needs.*.result, 'failure') }}"
@@ -558,7 +558,7 @@ def test_a_named_part_from_the_lock_file_resolves_source_integrity_and_member(tm
 # ═══ · btk plan ══════════════════════════════════════════════════════════════════════════════════════════
 # btk plan: per-job install recommendation from configs and later commands.
 
-spec = importlib.util.spec_from_file_location("btk", ROOT / "tools" / "btk.py")
+spec = importlib.util.spec_from_file_location("btk", ROOT / "btk.py")
 pip = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(pip)
 
@@ -604,15 +604,15 @@ jobs:
           for browser in chromium firefox webkit; do
             collect --browser "$browser" --profile desktop
           done
-          xvfb-run -a python tools/platform_probe.py collect --browser "$browser" --headed
+          xvfb-run -a python -m btklib.platform_probe collect --browser "$browser" --headed
   headed_only:
     steps:
       - run: python -m playwright install --with-deps chromium firefox webkit
-      - run: xvfb-run -a python tools/platform_probe.py collect --browser chromium --headed
+      - run: xvfb-run -a python -m btklib.platform_probe collect --browser chromium --headed
   branded:
     steps:
       - run: python -m playwright install --with-deps --no-shell chromium
-      - run: python tools/platform_probe.py collect --browser chromium --channel chrome --headed
+      - run: python -m btklib.platform_probe collect --browser chromium --channel chrome --headed
 """
 
 
@@ -634,7 +634,7 @@ def test_platform_matrix_keeps_the_unflagged_install(capsys):
     assert workflow.index("install-linux-platform-deps") < workflow.index(install)
     assert '"playwright", "install-deps", "chromium", "firefox", "webkit"' in helper
     assert "--no-shell" not in workflow
-    probe = (ROOT / "tools" / "platform_probe.py").read_text()
+    probe = (ROOT / "btklib" / "platform_probe.py").read_text()
     assert "headed: bool = False" in probe
     assert "headless=not headed" in probe
     assert 'for browser in ("chromium", "firefox", "webkit"):' in helper
@@ -749,14 +749,14 @@ def test_find_browser_same_revision_in_other_cache_needs_explicit_path(tmp_path)
 
 # ═══ · python m ══════════════════════════════════════════════════════════════════════════════════════════
 
-SCRIPTS = Path(__file__).resolve().parents[2] / "tools"
-LIBRARY_MODULES = {"browser_parity"}
+SCRIPTS = ROOT / "btklib"
+LIBRARY_MODULES = {"btklib.browser_parity", "btklib.__init__"}
 
 
-@pytest.mark.parametrize("module", sorted({path.stem for path in SCRIPTS.glob("*.py")} - LIBRARY_MODULES))
+@pytest.mark.parametrize("module", sorted(({"btk"} | {"btklib." + path.stem for path in SCRIPTS.glob("*.py")}) - LIBRARY_MODULES))
 def test_every_script_runs_as_a_module(module: str, tmp_path: Path) -> None:
     """Each installed command supports `python -m NAME --help`."""
-    env = cli_args.build_env({"PYTHONPATH": str(SCRIPTS), "PYTHONDONTWRITEBYTECODE": "1"})
+    env = cli_args.build_env({"PYTHONPATH": str(ROOT), "PYTHONDONTWRITEBYTECODE": "1"})
     done = cli_args.run_cli(module, "--help", python_options=("-S", "-m"), cwd=tmp_path, env=env, timeout=60)
     assert done.returncode == 0, done.stderr
     assert "usage" in done.stdout.lower()
@@ -764,7 +764,7 @@ def test_every_script_runs_as_a_module(module: str, tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("module", sorted(LIBRARY_MODULES))
 def test_library_modules_import_without_site_packages(module: str, tmp_path: Path) -> None:
-    env = cli_args.build_env({"PYTHONPATH": str(SCRIPTS), "PYTHONDONTWRITEBYTECODE": "1"})
+    env = cli_args.build_env({"PYTHONPATH": str(ROOT), "PYTHONDONTWRITEBYTECODE": "1"})
     done = cli_args.run_cli(f"import {module}", python_options=("-S", "-c"), cwd=tmp_path, env=env, timeout=60)
     assert done.returncode == 0, done.stderr
 

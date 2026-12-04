@@ -3,7 +3,7 @@
 
 This does **nothing** unless explicitly loaded and given ``--btk-events``:
 
-    pytest -p pytest_btk_events --btk-events test-results/btk-events.jsonl
+    pytest -p btklib.pytest_btk_events --btk-events test-results/btk-events.jsonl
 
 There is deliberately no ``conftest.py`` anywhere in this kit that would load
 this plugin implicitly -- browser-test-kit is used across projects, and a
@@ -47,7 +47,7 @@ an existing file instead.
 Stdlib only; runs under ``python -S``. This module never imports ``pytest``
 itself -- pytest discovers plugins by the hook names below, so the plugin
 works whether or not ``pytest`` happens to be importable in the interpreter
-that merely inspects this file (for example ``python -S -m pytest_btk_events
+that merely inspects this file (for example ``python -S -m btklib.pytest_btk_events
 --help``).
 """
 from __future__ import annotations
@@ -55,7 +55,7 @@ from __future__ import annotations
 import argparse, os
 from pathlib import Path; from typing import Any, Union
 
-import btk_events
+from btklib import btk_events
 
 SOURCE = "pytest-btk-events"
 
@@ -74,7 +74,7 @@ def pytest_addoption(parser: Any) -> None:
             "Write one btk-event/1 JSONL record per test result, plus a session "
             "summary, to PATH. Opt-in: nothing is written unless this is given, "
             "and this plugin only runs at all when loaded explicitly with "
-            "'-p pytest_btk_events'."
+            "'-p btklib.pytest_btk_events'."
         ),
     )
     group.addoption(
@@ -253,7 +253,7 @@ def main(argv: Union[list, None] = None) -> int:
             "Opt-in pytest plugin: writes btk-event/1 JSONL test results and a "
             "session summary. Load it explicitly -- it is never activated "
             "implicitly (no conftest.py) -- with: "
-            "pytest -p pytest_btk_events --btk-events PATH"
+            "pytest -p btklib.pytest_btk_events --btk-events PATH"
         ),
     )
     parser.parse_args(argv)

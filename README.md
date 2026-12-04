@@ -1,5 +1,7 @@
 # BrowserTestKit
 
+**Canonical layout:** `btk.py` at the repository root is the copyable standard-library tool. Specialized modules and browser assets live in `btklib/`, invoked as `python -m btklib.<module>`. There are no former `tools/` entrypoint shims.
+
 🌐 [GitHub Pages](https://myon-bioinformatics.github.io/BrowserTestKit/) · 🏠 [Portfolio](https://myon-bioinformatics.github.io/)
 
 <img src="https://myon-bioinformatics.github.io/BrowserTestKit/icon.png" alt="Validation Buddy: browser, desktop, and mobile inputs leading to screenshot validation" width="191" height="212">
@@ -23,7 +25,7 @@ The kit's center is browser testing: Playwright lanes, evidence acquisition and 
 <a href="docs/assets/repository-concept.png"><img src="docs/assets/repository-concept.png" alt="Browser Test Kit concept: local fixtures and a platform matrix feed Node/Python Playwright checks, evidence events, and CI/debugging lanes." width="498"></a>
 
 This supplied panel is an orientation aid, not a complete execution diagram.
-[`evidence_board.py`](tools/evidence_board.py) summarizes event logs rather than validating screenshot
+[`evidence_board.py`](btklib/evidence_board.py) summarizes event logs rather than validating screenshot
 pixels. Screenshot validation is a separate check, and Stagehand/Replay remain
 optional lanes. [Crop provenance](docs/assets/repository-concept.json).
 
@@ -46,18 +48,18 @@ that every browser or environment has been tested.
 | --- | ---: | ---: | --- |
 | `pytest -m browser` (Python) | 72 | 1 | 37 Firefox/WebKit cases (engines not installed) |
 | Playwright Test `chromium` + `mobile-chromium` | 36 | 2 | `firefox` / `webkit` / `mobile-webkit` projects |
-| 🎞️ `tools/evidence_gif.py` shots | 9 | 0 | — |
+| 🎞️ `btklib/evidence_gif.py` shots | 9 | 0 | — |
 
 🔁 Re-record (the receipt is also the plan):
 
 ```sh
-python tools/platform_probe.py collect --browser chromium --profile desktop --out /tmp/rec
-python tools/platform_probe.py collect --browser chromium --profile pixel --out /tmp/rec
-uv run --group pages python tools/platform_probe.py render /tmp/rec --out test-results/evidence/platform-matrix.html
-uv run --group pages --group browser python tools/evidence_gif.py docs/evidence/browser.gif --serve . --plan docs/evidence/browser.json --force
+python -m btklib.platform_probe collect --browser chromium --profile desktop --out /tmp/rec
+python -m btklib.platform_probe collect --browser chromium --profile pixel --out /tmp/rec
+uv run --group pages python -m btklib.platform_probe render /tmp/rec --out test-results/evidence/platform-matrix.html
+uv run --group pages --group browser python -m btklib.evidence_gif docs/evidence/browser.gif --serve . --plan docs/evidence/browser.json --force
 ```
 
-`tools/evidence_gif.py` is the shared recorder the other repositories use for their README GIFs: page × viewport × steps (⏺ `record` bursts, 🔍 `zoom` from one capture, 🔲 `frame` marks in a colour and shape, with callouts, numbers and a spotlight; 🎬 `overlay` shows PySaiyanWeBoo's capture overlay — ● LIVE, step n/m, elapsed time, detection, 🎲 seed and 2x2 views the kit shoots — hidden for every still; 📸 `--stills` PNGs for slides), captioned in Meiryo, in Chromium, Firefox or WebKit. Only screenshots cross the socket (identical ones skipped, ⏺ `clip` sends just the element); PySaiyanWeBoo's `gif.js` does palette, delta frames and LZW in the browser — no Pillow — under `--colors` / `--max-bytes` / `--max-frames`. Network refused and listed (`external`), pinned CDN assets answered locally with `--map PREFIX=DIR`. See [docs/screenshot-evidence.md](docs/screenshot-evidence.md#readme-gif-evidence-toolsevidence_gifpy).
+`btklib/evidence_gif.py` is the shared recorder the other repositories use for their README GIFs: page × viewport × steps (⏺ `record` bursts, 🔍 `zoom` from one capture, 🔲 `frame` marks in a colour and shape, with callouts, numbers and a spotlight; 🎬 `overlay` shows PySaiyanWeBoo's capture overlay — ● LIVE, step n/m, elapsed time, detection, 🎲 seed and 2x2 views the kit shoots — hidden for every still; 📸 `--stills` PNGs for slides), captioned in Meiryo, in Chromium, Firefox or WebKit. Only screenshots cross the socket (identical ones skipped, ⏺ `clip` sends just the element); PySaiyanWeBoo's `gif.js` does palette, delta frames and LZW in the browser — no Pillow — under `--colors` / `--max-bytes` / `--max-frames`. Network refused and listed (`external`), pinned CDN assets answered locally with `--map PREFIX=DIR`. See [docs/screenshot-evidence.md](docs/screenshot-evidence.md#readme-gif-evidence-toolsevidence_gifpy).
 
 A recording plan can include a layout checkpoint such as `{"layout":["#save","#cancel"]}`. Choose controls expected to be visible and separate in the viewport. Each checkpoint checks six hit points per control on every animation frame for 250 ms, retaining transient occlusions, disappearance, overlaps and movements. Its caption and the shot's JSON `layout_checks` record the outcome, first/last failure frames and measured geometry. The GIF and optional layout PNGs mark the recorded failure positions on the final checkpoint screenshot, even after recovery. A failed check fails the shot and recording continues. See [continuous layout checkpoints](docs/screenshot-evidence.md#continuous-layout-checkpoints) for configurable plans, Python calls and observation limits. Generated guide tours check the footer selector and HTML size together on desktop and mobile. The Chromium CI artifact `python-browser-evidence` contains `layout-demo/` with the GIF, JSON receipt, HTML fixture and replay plan. Run `evidence-gif replay.gif --serve layout-demo --plan layout-demo/plan.json` to reproduce the intentional failure and the passing checkpoint that follows.
 
@@ -72,7 +74,7 @@ uvx --from git+https://github.com/myon-bioinformatics/BrowserTestKit evidence-gi
 Call `browser_parity.compare_pages()` to exercise two served pages in Chromium. Keep the scenario and expected results in the repository that owns the UI.
 
 ```python
-from browser_parity import compare_pages
+from btklib.browser_parity import compare_pages
 
 def exercise(page, url):
     page.goto(url)
@@ -93,10 +95,10 @@ board. They do not certify browser rendering or screenshot pixels.
 
 - Stdlib-only modules and the base package: **Python 3.11+**, with no runtime dependencies.
 - Versions: ✅ 3.12 confirmed by SHA comparison / 🧪 built and tested on the newest 3.x / ⭐ recommended: the newest 3.x.
-  Run a source script with `python -S tools/btk.py check-png --help`, or install the
+  Run a source script with `python -S btk.py check-png --help`, or install the
   base package with `uv venv && uv pip install .` (an active virtual environment is required) and use `python -m btk --help`. Every tool lives
-  under `tools/` (the former `scripts/` copies were merged into it); installed modules keep their names.
-- Image diff (`tools/image_diff.py` / `python -m image_diff`): **Python 3.11+**, using the vendored stdlib-only `pillow_min.py` backend. Compare two images, or `--compose` a labeled left-right still (default 前 / 後). See [image comparison](docs/image-diff.md).
+  in `btklib/`; only the standalone `btk.py` lives at the root. Import specialists through `btklib.*`.
+- Image diff (`btklib/image_diff.py` / `python -m btklib.image_diff`): **Python 3.11+**, using the vendored stdlib-only `pillow_min.py` backend. Compare two images, or `--compose` a labeled left-right still (default 前 / 後). See [image comparison](docs/image-diff.md).
 - Development, tests, browser integrations, and this repository's **uv project
   environment/lockfile: Python 3.11+**. Use
   `uv run --locked --python 3.11 pytest tests/python -q -m "not browser"`. Add `--group browser` for browser
@@ -110,7 +112,7 @@ continues on its configured newer Python version.
 
 ## Find JavaScript files and loading references
 
-Run `python -S tools/btk.py js-search PATH [QUERY] [--limit 100]` on a checkout or a built site.
+Run `python -S btk.py js-search PATH [QUERY] [--limit 100]` on a checkout or a built site.
 From Python, call `btk.js_search(path, "mermaid")`. The JSON lists JS/MJS/CJS filenames and byte sizes,
 matching source lines, and references from HTML and JavaScript. Each reference includes its source path,
 line, raw target and kind: `script-src`, `modulepreload`, `static-import` (including re-exports), `dynamic-import`, or `require`. The optional case-insensitive literal query matches filenames, reference targets and JS source lines.
@@ -118,7 +120,7 @@ Counts cover all matches; the limit applies separately to each output list. The 
 
 Compare two or more checkouts or built sites for shared external browser scripts:
 ```sh
-python -S tools/btk.py js-search project-a --shared-with project-b --shared-with project-c
+python -S btk.py js-search project-a --shared-with project-b --shared-with project-c
 ```
 The Python API is `btk.shared_js([project_a, project_b, project_c])`. It groups identical HTTP(S)
 or protocol-relative URL literals, preserving versions and query strings. Results include the count
@@ -183,17 +185,17 @@ Notable portable lessons include WebKit producing a PNG before a non-zero shutdo
 
 When a new repository teaches a reusable lesson, record: repository/PR, runtime (Node/Python/Stagehand/Replay), browser, device/profile, failure stage, observed symptom, root cause, fix, regression guard, and portable lesson.
 
-### Page text without a browser (`tools/page_text.py`)
+### Page text without a browser (`btklib/page_text.py`)
 
 Stdlib-only static extraction (runs under `python -S`) in the shape of a browser `get_page_text`: `Title:`, `URL:` (after redirects), `Source element:`, then the text.
 
 ```bash
-python tools/page_text.py https://example.com/ --max-chars 20000
-python tools/page_text.py fixtures/index.html --json
-curl -sL https://example.com/ | python tools/page_text.py - --url https://example.com/
-python tools/page_text.py <URL> --find "status page"
-python tools/page_text.py <URL> --compare-rendered rendered.txt
-python tools/page_text.py <URL> --compare-rendered page.json   # capture_browser_dom.py output
+python -m btklib.page_text https://example.com/ --max-chars 20000
+python -m btklib.page_text fixtures/index.html --json
+curl -sL https://example.com/ | python -m btklib.page_text - --url https://example.com/
+python -m btklib.page_text <URL> --find "status page"
+python -m btklib.page_text <URL> --compare-rendered rendered.txt
+python -m btklib.page_text <URL> --compare-rendered page.json   # capture_browser_dom.py output
 ```
 
 - The text comes from the first `<main>`, else the first `<article>`, else `<body>`; `script`, `style`, `noscript`, `template`, `svg`, and `textarea` are dropped with their contents, as is the never-rendered fallback content of `iframe`, `noembed`, and `noframes`.
@@ -204,15 +206,15 @@ python tools/page_text.py <URL> --compare-rendered page.json   # capture_browser
 - JavaScript is not run and CSS is not evaluated, so an empty result on a single-page app is `PAGE_TEXT_AS_RENDERED_TEXT`, not an empty page. Core tests use only local fixtures and a local HTTP server.
 - `--compare-rendered FILE` compares static extracted text against Playwright's `inner_text()` (or terminal-browser's rendered text) from a file or stdin, classifying differences into `EQUAL`, `JS_RENDERED_ADDED`, `CSS_HIDDEN_REMOVED`, or `MUTATED_TEXT`. A `capture_browser_dom.py` JSON file contributes its `visible` (`innerText`); `textContent` and `html` are never used as rendered text. A truncated static text (`--max-chars`) is refused with exit 2.
 
-### Hit maps with few probes (`tools/hit_probe.py`, `littlebit-approx`)
+### Hit maps with few probes (`btklib/hit_probe.py`, `littlebit-approx`)
 
 Stdlib-only (`python -S`) search for where a target really receives clicks, Minesweeper-style: probe a coarse lattice, infer blocks whose corners agree, and split and probe again only where they disagree or score near the threshold. Scores are 0..1 (in the browser test, the fraction of a cell's 2x2 sub-points that `elementFromPoint` lands on the target), so a near-threshold cell is treated like a low-confidence Jev decision. The map is then described LittleBit-style as a few binary row-mask x column-mask rectangles with a scale (mean probed score); a plain box is rank 1 with no residual, while rounded corners, rotation, or an overlay leave a residual or need more rank.
 
 ```bash
-python -S tools/hit_probe.py factorize test-results/hit-probe/map.json --rank 3
+python -S -m btklib.hit_probe factorize test-results/hit-probe/map.json --rank 3
 ```
 
-- Python is the one implementation. From Node, call it through the vendored launcher: `node vendor/py_launch.cjs --env-var BTK_PYTHON tools/hit_probe.py factorize map.json --rank 3` (the Node twin `hit_probe.mjs` is gone).
+- Python is the one implementation. From Node, call it through the vendored launcher: `node vendor/py_launch.cjs --env-var BTK_PYTHON btklib/hit_probe.py factorize map.json --rank 3` (the Node twin `hit_probe.mjs` is gone).
 - Scale accumulation follows Python 3.12+ compensated `sum` (the reference CI uses Python 3.15), then Python's six-decimal rounding. Python 3.11 uses an older summation method, so arbitrary non-dyadic scores can differ at a six-decimal rounding boundary; quarter-step browser scores have identical results on both. A regression covers the modern summation boundary and importing from stdin/eval without running the CLI.
 - `tests/python/test_platform.py` maps four targets in `fixtures/hit_probe.html` (plain, rounded, covered by a blocker plus a `pointer-events:none` ghost, rotated) on Chromium, Firefox, and WebKit. It asserts that the map equals an exhaustive probe, uses under half the probes, and that real clicks on cells either side of the boundary match the map. Evidence goes to `test-results/hit-probe/<browser>.json`.
 - Assumption: no feature thinner than the starting stride; the exhaustive comparison is what guards it. Only the computation is borrowed; there is no model or special runtime.
@@ -222,16 +224,16 @@ python -S tools/hit_probe.py factorize test-results/hit-probe/map.json --rank 3
   - Each run prints one `::notice` per browser (probes, exact match, clicks, factors, residual), so the numbers are readable from the check annotations without downloading artifacts.
 - Exit codes: 0 OK; 2 input error.
 
-### Emoji page trails to URLs (`tools/route_trail.py`)
+### Emoji page trails to URLs (`btklib/route_trail.py`)
 
 Stdlib-only (`python -S`). Pages are named by their emoji identity, and a trail is walked in order: `A → B` goes to B, `A ↔ B` goes to B and back (ASCII `->` / `<->` also work). The registry is a JSON object or any source file with `'/route': '🏠'` pairs, such as flutter_navigation_basic's generated `page_identities.g.dart` (`--map pageEmojis`; values that are routes, i.e. alias maps, are skipped).
 
 The `page_identities.g.dart` example needs a flutter_navigation_basic checkout; `fixtures/route_trail_registry.json` works without one.
 
 ```bash
-python -S tools/route_trail.py '🏠 → 🗺 → 🌍 ↔ 🕶' --registry lib/shared/navigation/page_identities.g.dart \
+python -S -m btklib.route_trail '🏠 → 🗺 → 🌍 ↔ 🕶' --registry lib/shared/navigation/page_identities.g.dart \
   --map pageEmojis --base https://myon-bioinformatics.github.io/flutter_navigation_basic/
-python -S tools/route_trail.py '🏠 ↔ 🗺' --registry fixtures/route_trail_registry.json --json   # emoji, route, url
+python -S -m btklib.route_trail '🏠 ↔ 🗺' --registry fixtures/route_trail_registry.json --json   # emoji, route, url
 ```
 
 - Emoji are compared without variation selectors (`EMOJI_VARIATION_SELECTOR`); an emoji naming two routes after that is a registry error.
@@ -241,23 +243,23 @@ python -S tools/route_trail.py '🏠 ↔ 🗺' --registry fixtures/route_trail_r
 
 Execution APIs and CLI (`--run`) are documented in [route trail execution](docs/route-trail-execution.md).
 
-Measured mouse/touch `press` for canvas-painted UIs (Flutter Web) and a `watch` that records requests, dialogs, errors and storage while untrusted input is handled: [interaction](docs/interaction.md) (`tools/browser_execution.mjs` / `tools/interaction.py`).
+Measured mouse/touch `press` for canvas-painted UIs (Flutter Web) and a `watch` that records requests, dialogs, errors and storage while untrusted input is handled: [interaction](docs/interaction.md) (`btklib/browser_execution.mjs` / `btklib/interaction.py`).
 
-Browserless mirror tests — several independent implementations (markdown-it / marked, ExcelJS / SheetJS / a stdlib OOXML reader, your own code) must agree on one artifact: [mirror tests](docs/mirror-tests.md) (`tools/mirror_facts.mjs` / `tools/mirror_check.py`).
+Browserless mirror tests — several independent implementations (markdown-it / marked, ExcelJS / SheetJS / a stdlib OOXML reader, your own code) must agree on one artifact: [mirror tests](docs/mirror-tests.md) (`btklib/mirror_facts.mjs` / `btklib/mirror_check.py`).
 
 Run these existing comparisons without downloading browsers: `npm ci --ignore-scripts && npm run test:browserless`. Python rules use `uv run --locked pytest -m "not browser"` (3.11+ uv environment; see **Python support** above); real browser tests use `uv run --locked --group browser pytest -m browser`. See [separate execution](docs/mirror-tests.md#separate-browserless-execution).
 The same JSON catalog supports stable `@id` names and readiness markers; Python
 sync/async execution reuse one Page for the whole trail.
 
-### OS × browser × device comparison (`tools/platform_probe.py`, `platform-matrix`)
+### OS × browser × device comparison (`btklib/platform_probe.py`, `platform-matrix`)
 
 Opens `fixtures/platform_probe.html` in one environment and records `btk-platform-facts/1`: screen and available area, window outer/inner size (the difference is the window frame, real only with `--headed`), scrollbar width (page and an always-scrolling probe, so overlay scrollbars show as 0), `devicePixelRatio`, `visualViewport`, safe-area insets, pointer/hover/touch, measured font widths, platform and browser version. An environment **passes** when the layout holds (no horizontal overflow, no overlap, nothing clipped) and a real click — a tap on touch profiles — at the integer centre of the button registers. `min_ok_width` is the narrowest viewport width where the layout still holds, found by binary search (≤ 13 probes).
 
 ```bash
-python tools/platform_probe.py collect --browser webkit --profile iphone --out platform-results
-xvfb-run -a python tools/platform_probe.py collect --browser chromium --headed --out platform-results
-python -S tools/platform_probe.py summary platform-results            # one line each; exit 1 if any fail
-uv run --group pages python tools/platform_probe.py render platform-results --out matrix.html  # the page comes from PySaiyanWeBoo's pysaiyanweboo
+python -m btklib.platform_probe collect --browser webkit --profile iphone --out platform-results
+xvfb-run -a python -m btklib.platform_probe collect --browser chromium --headed --out platform-results
+python -S -m btklib.platform_probe summary platform-results            # one line each; exit 1 if any fail
+uv run --group pages python -m btklib.platform_probe render platform-results --out matrix.html  # the page comes from PySaiyanWeBoo's pysaiyanweboo
 ```
 
 - `matrix.html` is self-contained: tab rows for OS, browser (engine or channel), device and mode. Switching a tab highlights every value that changed from the previous selection; `*` marks values that differ anywhere in the dataset; a scaled diagram shows screen, available area, window, viewport and scrollbar.
@@ -266,42 +268,42 @@ uv run --group pages python tools/platform_probe.py render platform-results --ou
 - Adopted third-party JS (`js-adopt`, see the parent's `js_adopt.py`) is checked here too: the fixture loads every file in `js.lock.json` with its SRI, and an environment passes only if DOMPurify sanitizes, seedrandom returns the same first value as every other engine, and a tag with a deliberately wrong `integrity` is refused. `collect` serves the fixture over a local HTTP server because SRI with `crossorigin` does not apply to `file://` pages.
 - Only `collect` needs Playwright. Exit codes: 0 OK; 1 an environment failed; 2 input error.
 
-### Element annotation overlay, DOM highlight CSS, and TAP assertions (`tools/element_overlay.py`)
+### Element annotation overlay, DOM highlight CSS, and TAP assertions (`btklib/element_overlay.py`)
 
-Target coordinate calculation, SVG annotation overlays, DOM element highlight CSS, and Poku-style TAP element assertions: [element overlay](docs/element-overlay.md) (`tools/element_overlay.py`). Absorbs patterns from SeleniumBase, Callstack agent-device, Midscene, Poku, and PuppetSharp.
+Target coordinate calculation, SVG annotation overlays, DOM element highlight CSS, and Poku-style TAP element assertions: [element overlay](docs/element-overlay.md) (`btklib/element_overlay.py`). Absorbs patterns from SeleniumBase, Callstack agent-device, Midscene, Poku, and PuppetSharp.
 
 ```bash
-python -S tools/element_overlay.py --file elements.json --viewport 1280x720
-python -S tools/element_overlay.py --file elements.json --format svg --out overlay.svg
-python -S tools/element_overlay.py --file elements.json --format svg --shape rect --label-field name --label-style cushion --out overlay.svg
-python -S tools/element_overlay.py --file elements.json --assert-role button --format tap
-python -m element_overlay --file elements.json --format css
+python -S -m btklib.element_overlay --file elements.json --viewport 1280x720
+python -S -m btklib.element_overlay --file elements.json --format svg --out overlay.svg
+python -S -m btklib.element_overlay --file elements.json --format svg --shape rect --label-field name --label-style cushion --out overlay.svg
+python -S -m btklib.element_overlay --file elements.json --assert-role button --format tap
+python -m btklib.element_overlay --file elements.json --format css
 ```
 
-### Page observe, locate, and act (`tools/btk.py`)
+### Page observe, locate, and act (`btk.py`)
 
 Separate commands for a loopback page: passive observe, offline locate, and one declared action. The design follows REA's browser observation notes (morluto/rea, MIT), not that project's server. See [REA observation](docs/rea-observation.md). Later phases stay on [issue 117](https://github.com/myon-bioinformatics/BrowserTestKit/issues/117).
 
 ```bash
-python tools/btk.py observe http://127.0.0.1:8765/page --json --out observe.json
-python -S tools/btk.py locate observe.json --query "Save draft" --unique --json
-python tools/btk.py act http://127.0.0.1:8765/page --action click --locator id:save-draft --json
-node vendor/py_launch.cjs --env-var BTK_PYTHON --site tools/btk.py locate observe.json --query "Save draft" --unique --json
-python -S tools/btk.py compare before.json after.json --json
-python tools/btk.py observe http://127.0.0.1:8765/page --viewport 390x844 \
+python btk.py observe http://127.0.0.1:8765/page --json --out observe.json
+python -S btk.py locate observe.json --query "Save draft" --unique --json
+python btk.py act http://127.0.0.1:8765/page --action click --locator id:save-draft --json
+node vendor/py_launch.cjs --env-var BTK_PYTHON --site btk.py locate observe.json --query "Save draft" --unique --json
+python -S btk.py compare before.json after.json --json
+python btk.py observe http://127.0.0.1:8765/page --viewport 390x844 \
   --step focus:id:search --step type:id:search=env:SEARCH --step press:Enter \
   --step wait:id:results --step click:id:result-1 --out obs.json
-python tools/btk.py observe http://127.0.0.1:8765/page --out before.json --after-action click:id:next --after-out after.json
+python btk.py observe http://127.0.0.1:8765/page --out before.json --after-action click:id:next --after-out after.json
 ```
 
 - `observe --step` records a `btk-page-observe/1` snapshot before the steps and after each step, then compares each pair with the existing `compare` function. The file schema is `btk-page-observe-run/1`. `--out-dir DIR` also writes each of those observation objects as `00-initial.json` and `NN-action.json` in an existing directory. Those files are slices of the run, not a second schema. `--after-action` (`click:`, `hover:`, `scroll:DX,DY`, `scroll-into:`) is one step from that same performer, written to two snapshot files.
 - Steps cover keyboard (`type`, `fill`, `clear`, `press`, `shortcut`, `focus`, `blur`), mouse (`click`, `dblclick`, `rightclick`, `hover`, `drag`, `scroll`, `scroll-into-view`), form (`check`, `uncheck`, `select`, `set-files`, `submit`), page (`goto`, `back`, `forward`, `reload`, `wait`, `resize`, `settle`), and touch (`tap` on every engine when `hasTouch` is set; `long-press`, `swipe`, and `touch-scroll` on Chromium via CDP Input, and `unsupported` on Firefox and WebKit because those protocols only have a point tap). `settle` is Chromium-only: readyState past loading and no DOM mutation for 400 ms, from CDP lifecycle and DOM events, with `quiet: false` on timeout. Firefox and WebKit report `settle` unsupported because they have no CDP DOM mutation stream. `Primary` is Playwright `ControlOrMeta`. Values from `env:NAME` and `file:PATH` are redacted in full. Exception text and JSON output also apply Stagehand's key redaction (query keys, `sk-` keys, Browserbase keys, `AIza` keys, and bearer tokens).
 - `compare` reads two observe files offline. Each section is `same`, `different`, or `unknown` (a missing or truncated section is never `same`), with open, closed, and total shadow-root counts and their deltas. It reports when the browser, profile, touch, emulation, or viewport differ.
 - Targets are `http://127.0.0.1:PORT/...` or `http://[::1]:PORT/...` only. Hostnames, file URLs, and missing ports are rejected.
-- `observe` on Chromium reads CDP and does not call the page. It counts author open and closed shadow roots in a pierced DOM (`shadow_roots` section) and enters the open ones: `elements` is the number of elements inside them and `controls` lists the controls there with their addresses. Closed roots are counted only; Chromium user-agent shadow roots are reported separately as `user_agent`. Child frames are listed by name, URL, and origin in document order (`frames.items`); each frame whose document is in the same process is entered (`elements`, `controls`), and a control inside one is addressed as `frame:N>ADDRESS`, which `act` and `--step` accept. Firefox and WebKit report CDP unavailable instead of inventing a DOM. Storage is keys and SHA-256 fingerprints, never values. A missing section is not a claim that two captures match. `python -S tools/btk.py fetch --lock parts.lock.json --part node --dest DIR` checks one archive's integrity and extracts the named member. Playwright there is `>=1.64.1`, a lower bound with no upper bound. The Node package `@playwright/test` uses the same lower bound.
+- `observe` on Chromium reads CDP and does not call the page. It counts author open and closed shadow roots in a pierced DOM (`shadow_roots` section) and enters the open ones: `elements` is the number of elements inside them and `controls` lists the controls there with their addresses. Closed roots are counted only; Chromium user-agent shadow roots are reported separately as `user_agent`. Child frames are listed by name, URL, and origin in document order (`frames.items`); each frame whose document is in the same process is entered (`elements`, `controls`), and a control inside one is addressed as `frame:N>ADDRESS`, which `act` and `--step` accept. Firefox and WebKit report CDP unavailable instead of inventing a DOM. Storage is keys and SHA-256 fingerprints, never values. A missing section is not a claim that two captures match. `python -S btk.py fetch --lock parts.lock.json --part node --dest DIR` checks one archive's integrity and extracts the named member. Playwright there is `>=1.64.1`, a lower bound with no upper bound. The Node package `@playwright/test` uses the same lower bound.
 - iPhone and Pixel profiles are Playwright device emulation (`real_device: false`). `--viewport` is only a size. `--touch` sets `hasTouch` without naming a phone.
 - `act` runs one action from the same vocabulary. It re-queries the locator and rejects `h:N`. Dialogs are recorded and dismissed unless `--dialog-policy accept`.
-- From Node, run `btk.py` through the vendored `vendor/py_launch.cjs` CLI (Node 26 or later, no upper bound): `node vendor/py_launch.cjs --env-var BTK_PYTHON --site tools/btk.py ...`. `--site` keeps site-packages so Playwright is importable. `BTK_PYTHON` picks the interpreter; when it is set there is no fallback, and an interpreter that cannot run fails the launch with exit 2. Without it the launcher tries `PYTHON`, `python3`, then `python`. There is no per-tool `.cjs` wrapper: the former `tools/page_inspect.cjs` compatibility entry is gone (it ran exactly this command), as is the earlier `require()` API (`module.exports`, including JS helpers such as `similarity`). The former `tools/btk.cjs` and the `twin_parity.py` helper-parity design were removed; Python is the single implementation of score, loopback, fingerprint, and evidence comparison.
+- From Node, run `btk.py` through the vendored `vendor/py_launch.cjs` CLI (Node 26 or later, no upper bound): `node vendor/py_launch.cjs --env-var BTK_PYTHON --site btk.py ...`. `--site` keeps site-packages so Playwright is importable. `BTK_PYTHON` picks the interpreter; when it is set there is no fallback, and an interpreter that cannot run fails the launch with exit 2. Without it the launcher tries `PYTHON`, `python3`, then `python`. There is no per-tool `.cjs` wrapper: the former `tools/page_inspect.cjs` compatibility entry is gone (it ran exactly this command), as is the earlier `require()` API (`module.exports`, including JS helpers such as `similarity`). The former `tools/btk.cjs` and the `twin_parity.py` helper-parity design were removed; Python is the single implementation of score, loopback, fingerprint, and evidence comparison.
 - Ordered emoji routes are planned with `route_trail.py --registry ROUTES --path-routing --base URL --json`. Use the first planned URL as the `observe` target and each remaining URL as a repeated `--step goto:URL`. All runs use `btk-page-observe-run/1`; `act --action goto --routes --text` still supports a single emoji target.
 - Exit codes: `0` success; `1` no match or a shared top score; `2` usage, a bad snapshot, or launch/navigate/inspect/cleanup failure. Headless is the default.
 
@@ -313,10 +315,10 @@ It uses the same `btk-page-observe/1` envelope and Node `vendor/py_launch.cjs --
 launch without replacing `observe --step`, `act`, or `compare`.
 
 ```bash
-python tools/btk.py scenario http://127.0.0.1:8765/scenarios --case display --viewport 390x844 --color-scheme dark --reduced-motion reduce --locale ja-JP --timezone Asia/Tokyo --json
-python tools/btk.py scenario http://127.0.0.1:8765/scenarios --case offline --json
-python tools/btk.py scenario http://127.0.0.1:8765/scenarios --case permission --permission geolocation --permission-state grant --json
-node vendor/py_launch.cjs --env-var BTK_PYTHON --site tools/btk.py scenario http://127.0.0.1:8765/scenarios --case shortcut --json
+python -m btklib.page_inspect_scenarios http://127.0.0.1:8765/scenarios --case display --viewport 390x844 --color-scheme dark --reduced-motion reduce --locale ja-JP --timezone Asia/Tokyo --json
+python -m btklib.page_inspect_scenarios http://127.0.0.1:8765/scenarios --case offline --json
+python -m btklib.page_inspect_scenarios http://127.0.0.1:8765/scenarios --case permission --permission geolocation --permission-state grant --json
+node vendor/py_launch.cjs --env-var BTK_PYTHON --site btk.py scenario http://127.0.0.1:8765/scenarios --case shortcut --json
 ```
 
 The local test fixture is `fixtures/page_inspect_scenarios.html`, served with the
@@ -331,12 +333,12 @@ Only a complete section with an eligible digest can compare as `same`.
 Implemented:
 
 1. Documentation and evidence contract (`docs/`, `docs/evidence-events.md`).
-2. Shared local deterministic fixtures and artifact validators (`fixtures/`, `tools/evidence_board.py`).
+2. Shared local deterministic fixtures and artifact validators (`fixtures/`, `btklib/evidence_board.py`).
 3. Playwright Node matrix (`.github/workflows/ci.yml`, `platform-matrix.yml`).
-4. Playwright Python API and CLI matrix (`tools/platform_probe.py`).
+4. Playwright Python API and CLI matrix (`btklib/platform_probe.py`).
 5. Browser parity guards (Node `tests/node-unit/btk_playwright.test.mjs` runs observe, act, and scenario through `vendor/py_launch.cjs` in Chromium).
-7. terminal-browser quick CLI/TUI lane (`tools/terminal_browser.py`).
-10. Passive page observe, locate, and a fixed act vocabulary (`tools/btk.py`). Stagehand is still a separate, unimplemented lane.
+7. terminal-browser quick CLI/TUI lane (`btklib/terminal_browser.py`).
+10. Passive page observe, locate, and a fixed act vocabulary (`btk.py`). Stagehand is still a separate, unimplemented lane.
 
 Not yet implemented in this repository:
 
@@ -346,11 +348,11 @@ Not yet implemented in this repository:
 
 ### terminal-browser quick lane
 
-See [`docs/terminal-browser.md`](docs/terminal-browser.md). The stdlib-only wrapper uses the shared `tools/btk_events.py` module, keeps missing-tool failures explicit and passes upstream CLI arguments through unchanged:
+See [`docs/terminal-browser.md`](docs/terminal-browser.md). The stdlib-only wrapper uses the shared `btklib/btk_events.py` module, keeps missing-tool failures explicit and passes upstream CLI arguments through unchanged:
 
 ```sh
-python tools/terminal_browser.py --check        # verified: discovery + JSONL events
-python tools/terminal_browser.py -- <args...>   # passes args through unchanged
+python -m btklib.terminal_browser --check        # verified: discovery + JSONL events
+python -m btklib.terminal_browser -- <args...>   # passes args through unchanged
 ```
 
 Upstream [zenbu-labs/terminal-browser](https://github.com/zenbu-labs/terminal-browser) documents `open <url>`, `action`, `ls`, and `upgrade`, installed via its own install script or Homebrew -- not the npm `terminal-browser@1.0.2` package, which is an unrelated same-name project. This repo's CI does not exercise the real upstream tool, so the wrappers here remain unverified against it. Arguments are forwarded as-is; see "Non-interactive subcommand wrappers" in docs/terminal-browser.md.
@@ -358,16 +360,16 @@ Upstream [zenbu-labs/terminal-browser](https://github.com/zenbu-labs/terminal-br
 ### Evidence events (btk-event/1)
 
 See [`docs/evidence-events.md`](docs/evidence-events.md) for the shared JSONL
-event contract (schema `btk-event/1`) that `tools/terminal_browser.py`
-emits, that the opt-in `tools/pytest_btk_events.py` pytest plugin writes
-per test, and that `tools/evidence_board.py` aggregates into a Markdown
+event contract (schema `btk-event/1`) that `btklib/terminal_browser.py`
+emits, that the opt-in `btklib/pytest_btk_events.py` pytest plugin writes
+per test, and that `btklib/evidence_board.py` aggregates into a Markdown
 table, `--json`, or a GitHub Step Summary. Nothing here loads implicitly:
 there is no `conftest.py`, and the plugin only runs when a project opts in
-with `pytest -p pytest_btk_events --btk-events PATH`.
+with `pytest -p btklib.pytest_btk_events --btk-events PATH`.
 
 ### Shared bounded browser exploration
 
-`tools/browser_execution.mjs` owns resource-aware `workerBudget`, stateless
+`btklib/browser_execution.mjs` owns resource-aware `workerBudget`, stateless
 seeded `choice`, and bounded `explore` on an existing Playwright-compatible Page.
 Applications supply readiness, allowed button names and input values; the helper
 returns `browser-exploration/1` receipts and preserves partial receipts on errors.
@@ -407,8 +409,8 @@ Firefox and WebKit retain their own settings and still need their browsers insta
 paths remain relative to the original configuration directory.
 
 ```sh
-python tools/btk.py pw-test --root ../myon-bioinformatics.github.io tests/project-catalog.spec.js
-python tools/btk.py pw-test --root ../some-repo --dry-run          # the command and the browser, nothing run
+python btk.py pw-test --root ../myon-bioinformatics.github.io tests/project-catalog.spec.js
+python btk.py pw-test --root ../some-repo --dry-run          # the command and the browser, nothing run
 ```
 
 ## Optional nano environment

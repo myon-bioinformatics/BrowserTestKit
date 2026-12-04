@@ -75,7 +75,7 @@ def test_vendored_launcher_contract():
 
 class ScriptsDescribeThemselves(unittest.TestCase):
     def test_every_script_has_a_description_and_declared_arguments(self):
-        fleet.check_scripts(fleet.repo_root(__file__))
+        fleet.check_scripts(fleet.repo_root(__file__), patterns=("*.py", "*.mjs", "*.cjs", "scripts/*", "btklib/*", "examples/*"))
 
     def test_no_top_level_vendor_package_imports(self):
         # 📦 vendored modules load by path under a repo-unique name (cli_args README: Loading a vendored copy)
