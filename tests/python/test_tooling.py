@@ -144,9 +144,9 @@ def _assert_contract(workflow):
         "python-browser", "python-browser-optional", "python-result-parity", "actionlint",
         "stdlib", "development-floor", "follow-main",
     ]
-    assert collector["if"] == "${{ !cancelled() && (((github.event_name == 'schedule' && needs.follow-main.result == 'success' && (needs.follow-main.outputs.result-commit-sha != github.sha || needs.follow-main.outputs.result-tree-sha == '')) || (github.event_name != 'schedule' && needs.changes.result == 'success' && needs.changes.outputs.product_changed == 'true')) || contains(needs.*.result, 'failure')) }}"
-    assert collector["with"]["log-only"] == "${{ !((github.event_name == 'schedule' && needs.follow-main.result == 'success' && (needs.follow-main.outputs.result-commit-sha != github.sha || needs.follow-main.outputs.result-tree-sha == '')) || (github.event_name != 'schedule' && needs.changes.result == 'success' && needs.changes.outputs.product_changed == 'true')) }}"
-    assert collector["with"]["commit-sha"] == "${{ github.event_name != 'schedule' && (github.event.pull_request.head.sha || github.sha) || needs.follow-main.outputs.result-commit-sha }}"
+    assert collector["if"] == "${{ !cancelled() && ((github.event_name == 'schedule' && needs.follow-main.result == 'success' && (needs.follow-main.outputs.result-commit-sha != github.sha || needs.follow-main.outputs.result-tree-sha == '')) || (github.event_name != 'schedule' && needs.changes.result == 'success' && needs.changes.outputs.product_changed == 'true') || (github.event_name == 'schedule' && needs.follow-main.outputs.tested-commit-sha != '') || contains(needs.*.result, 'failure')) }}"
+    assert collector["with"]["log-only"] == "${{ !((github.event_name == 'schedule' && needs.follow-main.result == 'success' && (needs.follow-main.outputs.result-commit-sha != github.sha || needs.follow-main.outputs.result-tree-sha == '')) || (github.event_name != 'schedule' && needs.changes.result == 'success' && needs.changes.outputs.product_changed == 'true') || (github.event_name == 'schedule' && needs.follow-main.outputs.tested-commit-sha != '')) }}"
+    assert collector["with"]["commit-sha"] == "${{ github.event_name != 'schedule' && (github.event.pull_request.head.sha || github.sha) || needs.follow-main.outputs.result-commit-sha || needs.follow-main.outputs.tested-commit-sha }}"
     assert workflow["jobs"]["python-result-parity"]["steps"][-1]["with"]["case"] == '{"script":"btk.py","args":["check-png","fixtures/icons/favicon-32.png"]}'
     assert workflow["jobs"]["actionlint"]["uses"].endswith("/reusable-actionlint.yml@main")
     assert "workflow_changed" in workflow["jobs"]["actionlint"]["if"]
@@ -154,7 +154,7 @@ def _assert_contract(workflow):
     assert collector["permissions"] == {"contents": "read", "actions": "read"}
     assert collector.get("continue-on-error", False) is False
     assert collector["uses"] == COLLECTOR
-    assert collector["with"]["expected-reports"] == "${{ ((github.event_name == 'schedule' && needs.follow-main.result == 'success' && (needs.follow-main.outputs.result-commit-sha != github.sha || needs.follow-main.outputs.result-tree-sha == '')) || (github.event_name != 'schedule' && needs.changes.result == 'success' && needs.changes.outputs.product_changed == 'true')) && '[\"junit-python-3.15/python-3.15.xml\", \"junit-controlled-python-3.15/junit.xml\", \"junit-node-browserless/browserless-node.xml\", \"junit-python-browser-3.15/python-browser-3.15.xml\", \"junit-python-browser-optional-3.15/python-browser-optional-3.15.xml\"]' || '[]' }}"
+    assert collector["with"]["expected-reports"] == "${{ (github.event_name == 'schedule' && needs.follow-main.result == 'success' && (needs.follow-main.outputs.result-commit-sha != github.sha || needs.follow-main.outputs.result-tree-sha == '')) && format('[\"junit-python-3.15/python-3.15.xml\",\"junit-controlled-python-3.15/junit.xml\",\"junit-node-browserless/browserless-node.xml\",\"junit-python-browser-3.15/python-browser-3.15.xml\",\"junit-python-browser-optional-3.15/python-browser-optional-3.15.xml\",\"junit-follow-main-{0}/follow-main-junit.xml\"]', github.run_attempt) || (github.event_name != 'schedule' && needs.changes.result == 'success' && needs.changes.outputs.product_changed == 'true') && '[\"junit-python-3.15/python-3.15.xml\",\"junit-controlled-python-3.15/junit.xml\",\"junit-node-browserless/browserless-node.xml\",\"junit-python-browser-3.15/python-browser-3.15.xml\",\"junit-python-browser-optional-3.15/python-browser-optional-3.15.xml\"]' || (github.event_name == 'schedule' && needs.follow-main.outputs.tested-commit-sha != '') && format('[\"junit-follow-main-{0}/follow-main-junit.xml\"]', github.run_attempt) || '[]' }}"
     reports = json.loads("[\"junit-python-3.15/python-3.15.xml\", \"junit-controlled-python-3.15/junit.xml\", \"junit-node-browserless/browserless-node.xml\", \"junit-python-browser-3.15/python-browser-3.15.xml\", \"junit-python-browser-optional-3.15/python-browser-optional-3.15.xml\"]")
     assert isinstance(reports, list) and len(reports) == 5
     assert set(reports) == {
@@ -203,6 +203,12 @@ def test_failure_evidence_contract_rejects_unsafe_mutations():
         ("collector adds write permission", collector_path + ("permissions",),
          {"contents": "write", "actions": "read"}),
         ("collector missing report", collector_path + ("with", "expected-reports"), "[]"),
+        ("collector forgets successful candidate", collector_path + ("with", "expected-reports"),
+         workflow["jobs"]["failure-identity"]["with"]["expected-reports"].replace(
+             ',\"junit-follow-main-{0}/follow-main-junit.xml\"', "")),
+        ("collector loses failed candidate identity", collector_path + ("with", "commit-sha"),
+         workflow["jobs"]["failure-identity"]["with"]["commit-sha"].replace(
+             " || needs.follow-main.outputs.tested-commit-sha", "")),
         ("collector unexpected report", collector_path + ("with", "expected-reports"),
          json.dumps(["junit-python-3.15/python-3.15.xml",
                      "junit-controlled-python-3.15/junit.xml", "unexpected/report.xml"])),
