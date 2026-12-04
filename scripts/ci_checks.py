@@ -32,14 +32,23 @@ _cli_spec.loader.exec_module(_cli_args)
 
 
 def _run(argv: list[str], *, cwd: Path | None = None, env: dict[str, str] | None = None,
-         check: bool = True, capture: bool = False) -> subprocess.CompletedProcess[str]:
-    return _cli_args.run_command(
+         check: bool = True, capture: bool = False,
+         stdin: str | bytes | None = None) -> _cli_args.CommandResult:
+    res = _cli_args.run_command(
         _cli_args.Command(argv),
         cwd=cwd,
         env=env,
-        check=check,
-        capture=capture,
+        stdin=stdin,
+        capture=True if stdin is not None else capture,
     )
+    if check and res.returncode != 0:
+        raise subprocess.CalledProcessError(
+            res.returncode if res.returncode is not None else 1,
+            argv,
+            res.stdout,
+            res.stderr,
+        )
+    return res
 
 
 def prepare_nano_node() -> None:
@@ -185,12 +194,7 @@ def _cmd_install_playwright_deps(args: argparse.Namespace) -> int:
     (archives / "partial").mkdir(parents=True, exist_ok=True)
     before = _deb_digest(archives)
     apt_conf = f'Dir::Cache::Archives "{archives}/";\n'
-    _cli_args.run_command(
-        _cli_args.Command(["sudo", "tee", "/etc/apt/apt.conf.d/90-ci-archives"]),
-        stdin=apt_conf,
-        capture=True,
-        check=True,
-    )
+    _run(["sudo", "tee", "/etc/apt/apt.conf.d/90-ci-archives"], stdin=apt_conf, capture=True)
     env = dict(os.environ, DEBIAN_FRONTEND="noninteractive")
     _run(["sudo", "dpkg", "--configure", "-a"], env=env)
     if args.runner == "node":
