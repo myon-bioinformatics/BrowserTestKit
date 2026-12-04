@@ -13,8 +13,8 @@ It accepts legacy emoji → route JSON or Dart string maps, and a portable JSON 
 Use emoji or `@id` in a trail; they can be mixed:
 
 ```sh
-python -S tools/route_trail.py '🏠 ↔ 🌍' --registry pages.json --base https://example.test --run --json
-python -S tools/route_trail.py '🏠 ↔ @world' --registry pages.json --base https://example.test --run --json
+python -S -m btklib.route_trail '🏠 ↔ 🌍' --registry pages.json --base https://example.test --run --json
+python -S -m btklib.route_trail '🏠 ↔ @world' --registry pages.json --base https://example.test --run --json
 ```
 
 An emoji is matched as a complete registry identity, including ZWJ sequences,
@@ -45,16 +45,16 @@ Avoid non-unique readiness selectors. Title is metadata, not a document-title as
 Planning still works with `python -S`, without installed Playwright:
 
 ```sh
-python -S tools/route_trail.py '@home ↔ @world' --registry pages.json --base https://example.test --json
-python -S tools/route_trail.py '@home ↔ @world' --registry pages.json --base https://example.test --run --json
-python -S tools/route_trail.py '@home ↔ @world' --registry pages.json --base https://example.test --run --backend python-async --json
+python -S -m btklib.route_trail '@home ↔ @world' --registry pages.json --base https://example.test --json
+python -S -m btklib.route_trail '@home ↔ @world' --registry pages.json --base https://example.test --run --json
+python -S -m btklib.route_trail '@home ↔ @world' --registry pages.json --base https://example.test --run --backend python-async --json
 ```
 
 Execution starts **one worker, one browser and one Page for the entire trail**.
 Python workers use the same interpreter with site packages enabled; install the
 consumer's Playwright and browser binaries first. From Node, start the same CLI
 through the vendored launcher: `node vendor/py_launch.cjs --env-var BTK_PYTHON --site
-tools/route_trail.py … --run --json` (the former `--backend node` and its `.mjs`
+btklib/route_trail.py … --run --json` (the former `--backend node` and its `.mjs`
 helper are gone; Python is the one runtime).
 
 `--browser chromium|firefox|webkit`, `--timeout-ms` (per Playwright wait, default
@@ -75,7 +75,7 @@ Without `--json`, execution prints a compact PASS/FAIL line.
 ## Existing Page and resumable APIs
 
 ```python
-from route_trail import load_registry, walk, walk_steps, awalk, awalk_steps
+from btklib.route_trail import load_registry, walk, walk_steps, awalk, awalk_steps
 registry = load_registry(open("pages.json", encoding="utf-8").read())
 result = walk(page, "@home ↔ @world", registry, base=base)
 result = await awalk(page, "@home ↔ @world", registry, base=base)
@@ -145,11 +145,11 @@ const result = await walk(page, steps, {check: (p, s) => p.screenshot({path: `${
 A shell command using the Python API (install Playwright/browser binaries first):
 
 ```sh
-PYTHONPATH=tools python - pages.json https://example.test '🏠 ↔ 🌍' screenshots <<'PY'
+PYTHONPATH=. python - pages.json https://example.test '🏠 ↔ 🌍' screenshots <<'PY'
 import json, sys
 from pathlib import Path
 from playwright.sync_api import sync_playwright
-from route_trail import load_registry, walk
+from btklib.route_trail import load_registry, walk
 catalog, base, trail, output = sys.argv[1:]
 registry = load_registry(Path(catalog).read_text(encoding='utf-8'), name=catalog)
 shots = Path(output)
@@ -167,7 +167,7 @@ PY
 
 The built-in `--run` currently emits receipts; screenshot capture uses these
 API hooks, not a new CLI screenshot flag. For an installed kit, omit
-`PYTHONPATH=tools`. Existing sync/async Python browser matrix tests
+`PYTHONPATH=.`. Existing sync/async Python browser matrix tests
 capture each step and check that actual PNG files were produced.
 This validates capture, not visual-baseline comparison.
 

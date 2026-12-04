@@ -11,7 +11,7 @@ uv venv && uv pip install "git+https://github.com/myon-bioinformatics/browser-te
 python -m btk --help
 
 # inside a clone, without installing
-PYTHONPATH=tools python -S -m btk --help
+PYTHONPATH=. python -S -m btk --help
 ```
 
 Module names are the file names (`btk`, `route_trail`, ...), so install into an environment without other modules of the same names, such as a uv run or a virtualenv. `tests/python/test_tooling.py` runs `python -S -m NAME --help` for every script, and CI installs the repository and runs one module from outside the checkout.

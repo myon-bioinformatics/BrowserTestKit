@@ -9,10 +9,10 @@ and framework scroll adapters in the owning application.
 
 ## Existing implementation and limits
 
-📦 These validators are commands of the one stdlib file `tools/btk.py` (until 2026-11 they were separate files:
+📦 These validators are commands of the one stdlib file `btk.py` (until 2026-11 they were separate files:
 `check_png.py`, `check_evidence.py`, `check_capture_evidence.py`, `write_capture_evidence.py`,
 `probe_capture_rejections.py`). Arguments and exit codes are unchanged: a pinned consumer moving its pin replaces
-`tools/check_capture_evidence.py ARGS` with `tools/btk.py check-capture-evidence ARGS`, and so on.
+`tools/check_capture_evidence.py ARGS` with `btk.py check-capture-evidence ARGS`, and so on.
 
 - `btk.py check-png`: stdlib-only PNG signature, IHDR dimensions and terminal
   IEND checks. This is a structural check, not a full image decoder or visual review.
@@ -63,7 +63,7 @@ application assertions and visual review remain necessary.
 Use the existing single-capture validator where its receipt fits:
 
 ```sh
-python -S tools/btk.py check-evidence test-results \
+python -S btk.py check-evidence test-results \
   --pattern '**/evidence.json' \
   --expect chromium,firefox,webkit,mobile-webkit
 ```
@@ -74,7 +74,7 @@ installation, Playwright config and expected identities in parity.
 For multi-capture receipts such as Flutter's Home/Build diagnostics format:
 
 ```sh
-python -S tools/btk.py check-capture-evidence test-results \
+python -S btk.py check-capture-evidence test-results \
   --expect chromium,firefox,webkit,mobile-webkit \
   --captures home.png,build-diagnostics.png \
   --sha "$TESTED_SHA" --canonical build/metadata.json
@@ -172,16 +172,16 @@ and requires each to fail the same validator. It never modifies the actual evide
 Use the same expect/captures/SHA/run/attempt and receipt pattern as the real lane.
 A mixed-engine bundle must be named honestly; it is not an individual engine project.
 
-## README GIF evidence (`tools/evidence_gif.py`)
+## README GIF evidence (`btklib/evidence_gif.py`)
 
-A README wants one picture a reviewer can watch, not a bundle to download. `tools/evidence_gif.py`
+A README wants one picture a reviewer can watch, not a bundle to download. `btklib/evidence_gif.py`
 records a plan of shots (page × viewport × steps: `click`, `fill`, `select`, `press`, `scroll`, `wait`,
 `eval`, `layout`, ⏺ `record`, 🔍 `zoom`, 🔲 `frame`, 🎬 `overlay`, 👆 `pointer`) in Chromium, Firefox or WebKit (`--browser`) and writes
 `docs/evidence/browser.gif` plus `docs/evidence/browser.json`.
 
 ```
 uv run --project ../BrowserTestKit --group pages --group browser \
-  python ../BrowserTestKit/tools/evidence_gif.py docs/evidence/browser.gif --serve _site --plan docs/evidence/browser.json --force
+  python ../BrowserTestKit/btklib/evidence_gif.py docs/evidence/browser.gif --serve _site --plan docs/evidence/browser.json --force
 ```
 
 🔌 Where the bytes go — Python drives, the browser does the pixel work, nothing is shipped twice:
@@ -224,7 +224,7 @@ page ──📸 PNG──▶ Python ──(identical? ♻️ skip)──▶ enco
   🧾 The stills are also sealed as a capture bundle, `evidence-<engine>.json` next to them, in the format
   `btk.py check-capture-evidence` reads (`project` = the engine; `complete` only when every shot passed and `--sha` is a
   full commit, and only after that validator accepted it):
-  `python -S tools/btk.py check-capture-evidence DIR --pattern 'evidence-*.json' --expect chromium --captures A.png,B.png --sha SHA`.
+  `python -S btk.py check-capture-evidence DIR --pattern 'evidence-*.json' --expect chromium --captures A.png,B.png --sha SHA`.
 - 🪶 Nano environments: without PySaiyanWeBoo's `pysaiyanweboo` installed, `--stills` still records (stills and receipt, no
   GIF), so a Playwright-only environment needs no git dependency. 🧭 `--executable auto` (default) launches
   Playwright's own build, or — when that revision is not installed — the newest build of the same browser already on
@@ -377,7 +377,7 @@ timing and coverage fields when interpreting a passing checkpoint.
 Replay that fixture from a checkout (exit code 1 is expected for the injected fault):
 
 ```bash
-uv run --locked --no-dev --group browser-test --group pages python tools/evidence_gif.py \
+uv run --locked --no-dev --group browser-test --group pages python -m btklib.evidence_gif \
   test-results/layout-pulse.gif --serve fixtures --plan fixtures/layout-pulse-plan.json \
   --width 392 --height 848
 ```
@@ -388,7 +388,7 @@ Keep the recorder in BrowserTestKit and the encoder in PySaiyanWeBoo. Consumers
 keep their own plan, build/start commands, served directory and pinned CDN maps.
 The parent can coordinate these commands using its existing repository inventory;
 a second copy of the recorder or encoder is unnecessary. The recorder is also
-included by the existing `tools/` module packaging (`python -m evidence_gif` after
+included by the existing `tools/` module packaging (`python -m btklib.evidence_gif` after
 installation). Pin the kit checkout and use its committed lock, including both
 `pages` and `browser` groups; install the matching Playwright engine once in that
 environment. This branch's recorder must reach the chosen upstream ref before
@@ -406,7 +406,7 @@ set -euo pipefail
 tested_sha=$(git rev-parse HEAD)
 mkdir -p artifacts/evidence
 timeout 600 uv run --locked --project "$KIT" --group pages --group browser \
-  python "$KIT/tools/evidence_gif.py" artifacts/evidence/browser.gif \
+  python "$KIT/btklib/evidence_gif.py" artifacts/evidence/browser.gif \
   --plan docs/evidence/browser.json --serve _site --sha "$tested_sha" \
   2>&1 | tee artifacts/evidence/record.log | tail -2
 ```
