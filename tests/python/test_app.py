@@ -3,6 +3,7 @@
 import hashlib
 import importlib.util
 import json
+import random
 import sys
 from pathlib import Path
 
@@ -13,11 +14,12 @@ sys.path.insert(0, str(ROOT / 'tools'))
 
 import app_comparison as comparison
 import app_digest as digest
+import browser_matrix as bm
 import cli_args
 
 
 # ═══ · app comparison ════════════════════════════════════════════════════════════════════════════════════
-# Offline coverage and evidence interpretation; real codecs tested via explicit checkout.
+# Offline coverage and evidence interpretation with the canonical codec.
 
 spec = importlib.util.spec_from_file_location('app_comparison', ROOT / 'tools/app_comparison.py')
 app = importlib.util.module_from_spec(spec)
@@ -79,17 +81,6 @@ spec_app_digest = importlib.util.spec_from_file_location('app_digest', ROOT / 't
 digest_app_digest = importlib.util.module_from_spec(spec_app_digest)
 spec_app_digest.loader.exec_module(digest_app_digest)
 
-FAKE_IRONMATE = '''
-from pathlib import Path
-def find_shots(root, shot, *, pages=('*',), environments=('*',)):
-    return {(p.parent.parent.name, p.parent.name): p for p in Path(root).rglob(shot + '.png')}
-def build(shots, *, tile_w, tile_h, expected_pages=(), expected_envs=()):
-    return None, None, {key: (tile_w, tile_h, b'') for key in shots}
-def encode_png(w, h, rgba):
-    return bytes(w * h * 4)  # size grows with pixels, so halving the tile shrinks the page
-'''
-
-
 def record_app_digest(adapter, os_name, verdict='pass', failed=()):
     return {'schema': 'btk-platform-facts/1', 'verdict': verdict,
             'env': {'id': f'{os_name}-chromium-desktop-headless', 'os': os_name, 'browser': 'chromium',
@@ -105,10 +96,6 @@ ADAPTER = {'schema': 'btk-platform-adapter/1', 'id': 'flutter-home', 'url': 'htt
 
 @pytest.fixture
 def run(tmp_path):
-    ironmate = tmp_path / 'ironmate'
-    ironmate.mkdir()
-    (ironmate / 'browser_matrix.py').write_text(FAKE_IRONMATE, encoding='utf-8')
-    sys.modules.pop('browser_matrix', None)
     adapters = tmp_path / 'adapters'
     adapters.mkdir()
     for name in ('flutter-home', 'flutter-hub'):
@@ -119,18 +106,18 @@ def run(tmp_path):
         (results / 'x' / f'{n}.json').write_text(json.dumps(record_app_digest(adapter, 'Linux', verdict, failed)), encoding='utf-8')
         shot = results / 'x' / adapter / 'Linux-chromium-desktop' / 'width-384.png'
         shot.parent.mkdir(parents=True)
-        shot.write_bytes(b'png')
-    yield results, ironmate, adapters
-    sys.modules.pop('browser_matrix', None)
-    sys.path[:] = [p for p in sys.path if p != str(ironmate.resolve())]
+        # Real deterministic high-entropy PNGs exercise the size limit without a fake encoder.
+        rgba = random.Random(n).randbytes(64 * 128 * 4)
+        shot.write_bytes(bm.encode_png(64, 128, rgba))
+    return results, adapters
 
 
 def test_digest_fits_one_page_and_quarters_thumbnails_until_it_fits(run, tmp_path):
-    results, ironmate, adapters = run
-    big = digest_app_digest.generate(results, tmp_path / 'big', ironmate=ironmate, runners=['ubuntu-26.04'], adapter_dir=adapters,
+    results, adapters = run
+    big = digest_app_digest.generate(results, tmp_path / 'big', runners=['ubuntu-26.04'], adapter_dir=adapters,
                           max_bytes=1_000_000, run_url='https://example.test/run')
     assert big['tile'] == [64, 128] and big['fits'] and big['pages'] == 2 and big['envs'] == 5 and big['passed'] == 1
-    small = digest_app_digest.generate(results, tmp_path / 'small', ironmate=ironmate, runners=['ubuntu-26.04'],
+    small = digest_app_digest.generate(results, tmp_path / 'small', runners=['ubuntu-26.04'],
                             adapter_dir=adapters, max_bytes=50_000)
     assert small['tile'] == [32, 64] and small['fits'] and small['bytes'] <= 50_000  # a quarter of the pixels
     page = (tmp_path / 'big' / 'digest.html').read_text(encoding='utf-8')
@@ -140,16 +127,16 @@ def test_digest_fits_one_page_and_quarters_thumbnails_until_it_fits(run, tmp_pat
     assert md.startswith('<!-- platform-apps-digest -->') and '1/10 page x environment checks passed' in md
     assert '| flutter-hub | 0/5 | Linux-chromium-desktop (overlap:#a:#b);' in md
     with pytest.raises(ValueError, match='new or empty'):
-        digest_app_digest.generate(results, tmp_path / 'big', ironmate=ironmate, runners=['ubuntu-26.04'], adapter_dir=adapters)
+        digest_app_digest.generate(results, tmp_path / 'big', runners=['ubuntu-26.04'], adapter_dir=adapters)
     with pytest.raises(ValueError, match='max_bytes'):
-        digest_app_digest.generate(results, tmp_path / 'z', ironmate=ironmate, runners=['ubuntu-26.04'], adapter_dir=adapters,
+        digest_app_digest.generate(results, tmp_path / 'z', runners=['ubuntu-26.04'], adapter_dir=adapters,
                         max_bytes=10)
 
 
 def test_digest_counts_only_planned_cells_and_reports_each_build(run, tmp_path):
-    results, ironmate, adapters = run
+    results, adapters = run
     (results / 'x' / 'outside.json').write_text(json.dumps(record_app_digest('unplanned-page', 'OtherOS')), encoding='utf-8')
-    info = digest_app_digest.generate(results, tmp_path / 'out', ironmate=ironmate, runners=['ubuntu-26.04'], adapter_dir=adapters)
+    info = digest_app_digest.generate(results, tmp_path / 'out', runners=['ubuntu-26.04'], adapter_dir=adapters)
     assert info['passed'] == 1
     page = (tmp_path / 'out' / 'digest.html').read_text(encoding='utf-8')
     assert 'build cccccccccccc' in page
@@ -216,7 +203,7 @@ def test_records_are_selected_before_duplicate_detection():
 
 
 @pytest.mark.parametrize('module', [comparison, digest])
-def test_list_needs_no_ironmate_records_or_images(tmp_path, monkeypatch, capsys, module):
+def test_list_needs_no_records_or_images(tmp_path, monkeypatch, capsys, module):
     directory = adapters(tmp_path / 'adapters')
     (tmp_path / 'invalid.json').write_text('not records')
     def forbidden(*args, **kwargs):
@@ -229,6 +216,19 @@ def test_list_needs_no_ironmate_records_or_images(tmp_path, monkeypatch, capsys,
     with pytest.raises(SystemExit) as error:
         module.main(args + ['--out', str(tmp_path / 'out')])
     assert error.value.code == 2
+    with pytest.raises(SystemExit) as error:
+        module.main(args + ['--ironmate', str(tmp_path)])
+    assert error.value.code == 2
+
+
+def test_matrix_loader_rejects_shadow_copy(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    assert comparison.load_browser_matrix() is bm
+    monkeypatch.setitem(sys.modules, 'browser_matrix',
+                        SimpleNamespace(__file__=str(tmp_path / 'browser_matrix.py')))
+    with pytest.raises(ImportError, match='BrowserTestKit tools directory'):
+        comparison.load_browser_matrix()
 
 
 @pytest.mark.parametrize('script', ['app_comparison.py', 'app_digest.py'])
