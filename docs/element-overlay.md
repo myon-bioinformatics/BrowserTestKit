@@ -30,7 +30,7 @@ python -S -m btklib.element_overlay --file elements.json --format css --color "#
 python -m btklib.element_overlay --file elements.json --format tap
 
 # Python one-liner code snippet
-python -c "import element_overlay; print(element_overlay.build_highlight_css(['#submit-btn', '.btn-primary']))"
+python -S -c "from btklib import element_overlay; print(element_overlay.build_highlight_css(['#submit-btn', '.btn-primary']))"
 ```
 
 ## From Node
