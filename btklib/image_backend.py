@@ -5,6 +5,7 @@ or an arbitrary pillow_min module from sys.path.
 """
 from functools import cache
 import importlib.util
+import sys
 from importlib.metadata import PackageNotFoundError, distribution
 from pathlib import Path
 
@@ -45,5 +46,7 @@ def _load_path(path):
 
 
 def load_backend():
-    """Return the shared module instance; missing data fails closed."""
+    """Return the shared module instance; unsupported runtime and missing data fail closed."""
+    if sys.version_info < (3, 11):
+        raise ValueError("Python >=3.11 is required for image features")
     return _load_path(_backend_path())

@@ -2396,11 +2396,19 @@ def test_invalid_image_bytes_exit_two(tmp_path, in_zip):
 
 @pytest.mark.parametrize("version", [(3, 9), (3, 10)])
 def test_unsupported_python_fails_before_backend(monkeypatch, capsys, version):
-    monkeypatch.setattr(image_diff.sys, "version_info", version)
-    with pytest.raises(SystemExit) as error:
+    from btklib import browser_matrix
+    from unittest.mock import Mock
+
+    monkeypatch.setattr(image_backend.sys, "version_info", version)
+    resolve = Mock(side_effect=AssertionError("must not resolve backend"))
+    monkeypatch.setattr(image_backend, "_backend_path", resolve)
+    with pytest.raises(ValueError, match="Python >=3.11 is required"):
         image_diff.load("does-not-exist.png")
-    assert error.value.code == 2
+    with pytest.raises(ValueError, match="Python >=3.11 is required"):
+        browser_matrix.encode_png(1, 1, bytes(4))
+    assert image_diff.main(["does-not-exist.png", "does-not-exist.png"]) == 2
     assert "Python >=3.11 is required" in capsys.readouterr().err
+    resolve.assert_not_called()
 
 
 def test_vendored_pillow_min_matches_lock() -> None:
