@@ -1944,9 +1944,7 @@ def test_same_child_junit_xprobe_and_btk_bridge(tmp_path):
         data = (vendor / name).read_bytes()
         assert hashlib.sha1(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest() == entry["blob_sha"]
         assert hashlib.sha256(data).hexdigest() == entry["sha256"]
-    spec = importlib.util.spec_from_file_location("bridge_xprobe", vendor / "xprobe.py")
-    xprobe = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(xprobe)
+    xprobe = cli_args.load_vendored("btk_xprobe", vendor / "xprobe.py")
 
     # Synthetic sentinels prove raw diagnostics/parameter labels stay local.
     fixture = FIXTURE_TESTS.replace(

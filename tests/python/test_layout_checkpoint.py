@@ -346,3 +346,87 @@ def test_assert_in_view_requires_whole_box(box, expected):
         with pytest.raises(AssertionError):
             pa.assert_in_view(locator, page)
     assert calls == ["scroll"]
+
+
+@pytest.mark.browser
+def test_coordinated_dom_names_and_stale_references(checkpoint_page, record_property):
+    """Use real geometry and click observations, not textual matching as an oracle."""
+    import json
+    from cli_args import load_vendored
+
+    vendor = ROOT / "tests/vendor/xprobe/xprobe.py"
+    xp = load_vendored("btk_xprobe", vendor)
+    page = checkpoint_page
+    source = """<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+body{margin:0}
+.trigger{position:fixed;left:80px;top:32px;width:96px;height:48px;padding:0;border:0}
+</style>
+<button id="action" class="trigger" data-probe="action">A</button>
+<script>
+(() => {
+window.clicks = 0;
+const target = document.getElementById('action');
+window.bindingState = target ? 'ready' : 'missing-id';
+if (target) target.addEventListener('click', () => { window.clicks += 1; });
+})();
+</script>"""
+    selector = '[data-probe="action"]'
+    # Stable observer identity is a declared contract; only internal names change.
+    expected = {"binding": "ready", "clicks": 1,
+                "box": {**BOX, "selector": selector}}
+    factors = {
+        "dom-id": [('id="action"', 'id="probe_action"'),
+                   ("getElementById('action')", "getElementById('probe_action')")],
+        "css-class": [('class="trigger"', 'class="probe_trigger"'),
+                      (".trigger{", ".probe_trigger{")],
+    }
+    rules = [pair for pairs in factors.values() for pair in pairs]
+    assert all(source.count(current) == 1 for current, _ in rules)
+
+    def observe(candidate):
+        page.set_content(candidate, timeout=5000)
+        result = pa.layout_checkpoint(page, [selector], duration_ms=48)
+        # A failed observer, ambiguous element or incomplete frame window is
+        # not a detected fault in the target's explicit name binding.
+        assert result["complete"] and result["frames"] >= 1, result
+        assert result["ok"] and len(result["boxes"]) == 1, result
+        binding = page.evaluate("window.bindingState")
+        assert binding in ("ready", "missing-id"), binding
+        page.locator(selector).click(timeout=2000)
+        clicks = page.evaluate("window.clicks")
+        assert clicks == (1 if binding == "ready" else 0), clicks
+        return {"binding": binding, "clicks": clicks, "box": result["boxes"][0]}
+
+    assert observe(source) == expected
+    plan = xp.relocation_factor_cases(
+        list(factors), seed=42, max_order=2, combination_count=1)
+    assert plan["all_candidates_selected"]
+    assert plan["candidate_total"] == plan["selected_count"] == 3
+    for case in plan["cases"]:
+        candidate = source
+        for name in case["factors"]:
+            for current, replacement in factors[name]:
+                candidate = candidate.replace(current, replacement, 1)
+        assert candidate != source
+        assert observe(candidate) == expected, case
+
+    # Single-site faults leave one known reference stale. Inspect the actual
+    # failure witness independently of xprobe's report before classifying it.
+    for current, replacement in rules:
+        observed = observe(source.replace(current, replacement, 1))
+        if (current, replacement) in factors["dom-id"]:
+            assert observed == {**expected, "binding": "missing-id", "clicks": 0}
+        else:
+            assert observed["binding"] == "ready" and observed["clicks"] == 1
+            assert observed["box"] != expected["box"]
+    report = xp.probe_reference_mutations(
+        source, replacements=rules, check=lambda candidate: observe(candidate) == expected,
+        seed=42, count=len(rules))
+    record_property("dom_factor_plan", json.dumps(plan, sort_keys=True))
+    record_property("dom_reference_mutations", json.dumps(report, sort_keys=True))
+    assert report["candidate_total"] == report["selected_count"] == len(rules), report
+    assert report["baseline"]["accepted"] is True, report
+    assert report["detected"] == len(rules) and report["errors"] == 0, report
+    assert report["passed"], report
+    assert observe(source) == expected
