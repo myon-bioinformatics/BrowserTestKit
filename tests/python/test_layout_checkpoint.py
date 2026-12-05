@@ -423,6 +423,14 @@ if (target) target.addEventListener('click', () => { window.clicks += 1; });
     report = xp.probe_reference_mutations(
         source, replacements=rules, check=lambda candidate: observe(candidate) == expected,
         seed=42, count=len(rules))
+    # Bind the browser observations to the independent source and full plan.
+    context = {"source": source, "replacements": rules, "seed": 42, "count": len(rules)}
+    xp.verify_reference_mutation_receipt(report, context=context)
+    with pytest.raises(ValueError):
+        xp.verify_reference_mutation_receipt(report, context={**context, "count": len(rules) + 1})
+    with pytest.raises(ValueError):
+        xp.verify_reference_mutation_receipt(
+            {**report, "plan_sha256": "0" * 64}, context=context)
     record_property("dom_factor_plan", json.dumps(plan, sort_keys=True))
     record_property("dom_reference_mutations", json.dumps(report, sort_keys=True))
     assert report["candidate_total"] == report["selected_count"] == len(rules), report
