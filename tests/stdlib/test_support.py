@@ -1,13 +1,10 @@
 """Dependency-free support checks, run with python -S on Python 3.11+."""
-import base64, importlib, importlib.util, pathlib, sys, unittest
-
-_spec = importlib.util.spec_from_file_location("cli_args", pathlib.Path(__file__).resolve().parents[2] / "vendor" / "cli_args.py")
-cli_args = importlib.util.module_from_spec(_spec)
-sys.modules["cli_args"] = cli_args
-_spec.loader.exec_module(cli_args)
+import base64, importlib, pathlib, sys, unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT))
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+from scripts.btk_checkout import cli_args
 
 
 class StdlibSupport(unittest.TestCase):
@@ -35,6 +32,14 @@ class StdlibSupport(unittest.TestCase):
             '<p title="a&quot;b">&lt;unsafe&gt;&amp;</p>',
         )
         self.assertEqual(h("ul", h("li", "item")), "<ul><li>item</li></ul>")
+
+    def test_checkout_cli_helper_is_shared(self):
+        from scripts import ci_checks
+        import test_js_search
+
+        self.assertIs(ci_checks._cli_args, cli_args)
+        self.assertIs(test_js_search.cli_args, cli_args)
+        self.assertEqual(pathlib.Path(cli_args.__file__).resolve(), ROOT / "vendor/cli_args.py")
 
     def test_representative_cli_help(self):
         for name in ("btk", "page_text", "image_diff"):

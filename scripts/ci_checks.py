@@ -25,10 +25,9 @@ import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
 
-_cli_spec = importlib.util.spec_from_file_location("btk_ci_cli_args", ROOT / "vendor" / "cli_args.py")
-_cli_args = importlib.util.module_from_spec(_cli_spec)
-sys.modules[_cli_spec.name] = _cli_args
-_cli_spec.loader.exec_module(_cli_args)
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+from scripts.btk_checkout import cli_args as _cli_args
 
 
 def prepare_nano_node() -> None:

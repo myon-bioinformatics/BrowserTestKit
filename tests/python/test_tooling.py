@@ -23,7 +23,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
 import btk
-import cli_args
+from scripts.btk_checkout import cli_args
 import fleet_check
 
 
