@@ -2029,6 +2029,17 @@ def test_evidence_url_omits_values_and_keeps_path(url, expected):
     assert btk.strip_userinfo(url) == expected
 
 
+@pytest.mark.parametrize("suffix,omitted", [("", False), ("#fragment", False),
+    ("?q=" + QUERY, True), ("?q=" + QUERY + "#" + FRAGMENT, True)])
+def test_asset_url_evidence_records_query_omission_without_values(suffix, omitted):
+    url = "http://127.0.0.1:8765/asset"
+    evidence = btk._url_evidence(url + suffix)
+    assert evidence == {"url": url, "query_omitted": omitted}
+    assert_private_absent(json.dumps(evidence))
+    assert btk._url_evidence("http://[broken") == {
+        "url": "[invalid-url]", "query_omitted": None}
+
+
 def test_navigation_validation_and_step_parsing_preserve_values():
     url = "http://127.0.0.1:8765/path" + SUFFIX
     assert btk.loopback_target(url) == url
@@ -2064,18 +2075,26 @@ def private_site(tmp_path):
     html = f'''<!doctype html><title>pending</title><button id="ok">Ready</button>
     <script src="/asset.js{SUFFIX}"></script>
     <img src="http://localhost:9/fail.svg{SUFFIX}">
-    <iframe src="/frame.html{SUFFIX}"></iframe>'''
+    <iframe src="/frame.html{SUFFIX}"></iframe>
+    <img src="/variant.svg?q={QUERY}">
+    <img src="/variant.svg?q={QUERY}-other">
+    <img src="/variant.svg">'''
     for name in ("start.html", "result.html"):
         (tmp_path / name).write_text(html, encoding="utf-8")
     (tmp_path / "asset.js").write_text(
         f'document.title = location.search === "?q={QUERY}" && location.hash === "#{FRAGMENT}" '
         '? "navigation-preserved" : "navigation-broken";', encoding="utf-8")
     (tmp_path / "frame.html").write_text("<!doctype html><title>frame</title>", encoding="utf-8")
+    (tmp_path / "variant.svg").write_text(
+        '<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>', encoding="utf-8")
     received = []
 
     class Handler(SimpleHTTPRequestHandler):
         def do_GET(self):
             received.append(self.path)
+            if self.path == "/variant.svg?q=" + QUERY + "-other":
+                self.send_error(404)
+                return
             super().do_GET()
 
         def log_message(self, *_):
@@ -2117,7 +2136,16 @@ def test_initial_goto_network_steps_and_compare_hide_values(tmp_path, private_si
         assert any(row["url"] == base + "/frame.html" for row in snapshot["sections"]["frames"]["items"])
     network = initial["sections"]["network"]["items"]
     assert any(row["url"] == base + "/start.html" and row["status"] == 200 for row in network)
-    assert any(row["url"] == "http://localhost:9/fail.svg" and row.get("failure") for row in network)
+    assert any(row["url"] == "http://localhost:9/fail.svg" and row.get("failure")
+               and row["query_omitted"] is True for row in network)
+    variants = [row for row in network if row["url"] == base + "/variant.svg"]
+    # Three requests collapse to the same published path; two omitted
+    # queries have different actual HTTP outcomes. No query value or digest
+    # is published, and no exact identity can be inferred from the path.
+    assert sorted((row["status"], row["query_omitted"]) for row in variants) == [
+        (200, False), (200, True), (404, True)]
+    assert any(row["url"] == base + "/asset.js" and row["query_omitted"] is True
+               for row in initial["sections"]["resources"]["items"])
     assert final["step"]["url_before"] == base + "/start.html"
     assert final["step"]["url_after"] == base + "/result.html"
     assert "/start.html?q=" + QUERY in received

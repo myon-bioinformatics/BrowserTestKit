@@ -1962,21 +1962,28 @@ def context_options(devices: dict, browser_name: str, profile: str, headed: bool
     return args
 
 
-def strip_userinfo(url: str) -> str:
-    """Evidence URL only: omit credentials, query and fragment; never use for navigation."""
+def _url_evidence(url: str) -> dict:
+    """Project URL evidence, recording only whether a nonempty query was omitted."""
     try:
         parts = urllib.parse.urlsplit(url)
         if parts.scheme not in {"http", "https"}:
-            return urllib.parse.urlunsplit((parts.scheme, parts.netloc, parts.path, "", ""))
-        host = parts.hostname or ""
-        if ":" in host:
-            host = f"[{host}]"
-        netloc = host
-        if parts.port is not None:
-            netloc = f"{netloc}:{parts.port}"
-        return urllib.parse.urlunsplit((parts.scheme, netloc, parts.path, "", ""))
+            netloc = parts.netloc
+        else:
+            host = parts.hostname or ""
+            if ":" in host:
+                host = f"[{host}]"
+            netloc = host
+            if parts.port is not None:
+                netloc = f"{netloc}:{parts.port}"
+        return {"url": urllib.parse.urlunsplit((parts.scheme, netloc, parts.path, "", "")),
+                "query_omitted": bool(parts.query)}
     except ValueError:
-        return "[invalid-url]"
+        return {"url": "[invalid-url]", "query_omitted": None}
+
+
+def strip_userinfo(url: str) -> str:
+    """Evidence URL only: omit credentials, query and fragment; never use for navigation."""
+    return _url_evidence(url)["url"]
 
 
 def restrict_request(route):
@@ -2853,7 +2860,7 @@ def observe_page(*, url: str, browser_name: str, profile: str, headed: bool, cha
                 "status": response.status,
                 "mime": (response.headers.get("content-type") or "").split(";")[0].strip(),
                 "type": request.resource_type or "",
-                "url": strip_userinfo(response.url or ""),
+                **_url_evidence(response.url or ""),
             })
 
         def on_request_failed(request):
@@ -2865,7 +2872,7 @@ def observe_page(*, url: str, browser_name: str, profile: str, headed: bool, cha
                 "status": None,
                 "mime": "",
                 "type": request.resource_type or "",
-                "url": strip_userinfo(request.url or ""),
+                **_url_evidence(request.url or ""),
                 "failure": clip(request.failure or "", 200),
             })
 
@@ -2986,7 +2993,7 @@ def observe_page(*, url: str, browser_name: str, profile: str, headed: bool, cha
                 resource_rows.append({
                     "type": item.get("type") or "",
                     "mime": item.get("mimeType") if isinstance(item.get("mimeType"), str) else "",
-                    "url": strip_userinfo(item.get("url") or ""),
+                    **_url_evidence(item.get("url") or ""),
                 })
             document_url = strip_userinfo(((frames.get("frameTree") or {}).get("frame") or {}).get("url") or "")
             documents = frame_documents(pierced.get("root") or {})
