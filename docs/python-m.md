@@ -4,10 +4,10 @@ The root `btk.py` is the independently copyable stdlib tool. Specialist Python m
 
 ```sh
 # one-off: nothing cloned, uv caches the build
-uv run --no-project --with "git+https://github.com/myon-bioinformatics/browser-test-kit" python -m btk --help
+uv run --no-project --with "git+https://github.com/myon-bioinformatics/BrowserTestKit" python -m btk --help
 
 # or install once, then use it anywhere
-uv venv && uv pip install "git+https://github.com/myon-bioinformatics/browser-test-kit"
+uv venv && uv pip install "git+https://github.com/myon-bioinformatics/BrowserTestKit"
 python -m btk --help
 
 # inside a clone, without installing

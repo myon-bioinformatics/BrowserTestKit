@@ -52,7 +52,7 @@ nano = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(nano)
 source = work / 'source'
 for name, expected in nano.BTK_SOURCE_BLOBS.items():
-    data = fetch(f'https://raw.githubusercontent.com/myon-bioinformatics/browser-test-kit/{child}/{name}')
+    data = fetch(f'https://raw.githubusercontent.com/myon-bioinformatics/BrowserTestKit/{child}/{name}')
     if nano.git_blob(data) != expected:
         raise ValueError(f'child Git-blob mismatch: {name}')
     path = source / name
