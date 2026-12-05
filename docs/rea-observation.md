@@ -106,6 +106,16 @@ Navigation error call logs also omit URL values. Equal evidence URLs do not prov
 that no navigation occurred: query-only or fragment-only changes are intentionally
 indistinguishable in the URL evidence.
 
+Each new resource and network event row includes `query_omitted`: true when
+a nonempty parsed query was removed, false when no nonempty query was present,
+and null when URL parsing failed. Older rows without this field are unknown.
+This exposes only the presence of an omitted query, never its value or digest.
+A shared path is not an exact URL identity: two query variants can return
+different HTTP statuses. Downstream static asset observers (for example BlueProbe)
+must not join these rows to a full query-bearing URL as exact evidence. A false
+flag does not certify that other URL normalization or secret redaction did not occur.
+Network coverage remains attach-limited or truncated as before.
+
 New section digests are computed from sanitized URLs. Compare sanitizes legacy
 top-level URLs before emitting them, but preserves existing section digests rather
 than rewriting historical evidence; recapture both sides to compare under the new
