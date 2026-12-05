@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-import cli_args
+from scripts.btk_checkout import cli_args
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "btklib" / "mirror_check.py"

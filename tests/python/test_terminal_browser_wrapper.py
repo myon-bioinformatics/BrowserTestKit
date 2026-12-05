@@ -6,7 +6,7 @@ WRAPPER = ROOT / "btklib" / "terminal_browser.py"
 
 sys.path.insert(0, str(ROOT))
 from btklib import btk_events  # noqa: E402
-import cli_args  # noqa: E402
+from scripts.btk_checkout import cli_args  # noqa: E402
 
 
 def _fake_terminal_browser(tmp_path: Path, body: str) -> dict[str, str]:

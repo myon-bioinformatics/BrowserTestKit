@@ -352,10 +352,10 @@ def test_assert_in_view_requires_whole_box(box, expected):
 def test_coordinated_dom_names_and_stale_references(checkpoint_page, record_property):
     """Use real geometry and click observations, not textual matching as an oracle."""
     import json
-    from cli_args import load_vendored
+    from scripts.btk_checkout import cli_args
 
     vendor = ROOT / "tests/vendor/xprobe/xprobe.py"
-    xp = load_vendored("btk_xprobe", vendor)
+    xp = cli_args.load_vendored("btk_xprobe", vendor)
     page = checkpoint_page
     source = """<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
 <style>

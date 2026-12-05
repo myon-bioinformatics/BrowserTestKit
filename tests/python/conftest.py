@@ -8,12 +8,12 @@ import pytest
 
 OPTIONAL_ENGINES = ("firefox", "webkit")
 
-# Shared test helpers from vendor/, importable by name in every test module here:
-# cli_args.run_cli runs this repository's Python scripts, fleet_check.node finds Node.
-for _name in ("cli_args", "fleet_check"):
-    _spec = importlib.util.spec_from_file_location(_name, Path(__file__).resolve().parents[2] / "vendor" / f"{_name}.py")
-    sys.modules[_name] = importlib.util.module_from_spec(_spec)
-    _spec.loader.exec_module(sys.modules[_name])
+# Shared Node discovery from the checkout's vendor directory.
+_spec = importlib.util.spec_from_file_location(
+    "fleet_check", Path(__file__).resolve().parents[2] / "vendor/fleet_check.py"
+)
+sys.modules["fleet_check"] = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(sys.modules["fleet_check"])
 
 
 def _selected_engines() -> set[str]:

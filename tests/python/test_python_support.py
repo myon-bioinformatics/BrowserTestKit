@@ -5,7 +5,7 @@ import tomllib
 
 import pytest
 
-import cli_args
+from scripts.btk_checkout import cli_args
 import fleet_check
 
 ROOT = Path(__file__).resolve().parents[2]

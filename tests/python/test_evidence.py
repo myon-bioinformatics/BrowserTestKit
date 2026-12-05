@@ -20,7 +20,7 @@ from pathlib import Path
 
 import pytest
 
-import cli_args
+from scripts.btk_checkout import cli_args
 from btklib import btk_events
 from btklib import evidence_board
 
