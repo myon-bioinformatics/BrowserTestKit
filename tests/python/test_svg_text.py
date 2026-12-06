@@ -318,13 +318,18 @@ def test_browser_observes_declared_svg_rect_background(text_browser, width, dark
                                 [name, previous])
             assert svg.evaluate("e => e.outerHTML") == original
             assert read()["status"] == "pass"
+        # Preserve the exact childNodes position, including whitespace text nodes.
+        paper_index = paper.evaluate("e => [...e.parentNode.childNodes].indexOf(e)")
         paper.evaluate("e => e.parentElement.append(e)")
         try:
             measured = read()
             assert measured["status"] == "unsupported", measured
             assert "background_rect_not_before_text" in measured["items"][0]["unsupported"]
         finally:
-            paper.evaluate("e => e.parentElement.prepend(e)")
+            paper.evaluate("(e, index) => e.parentNode.insertBefore(e, e.parentNode.childNodes[index])",
+                           paper_index)
+        assert svg.evaluate("e => e.outerHTML") == original
+        assert read()["status"] == "pass"
         paper.evaluate("e => {const copy = e.cloneNode(); copy.id = 'other'; e.after(copy)}")
         try:
             measured = read("rect")
