@@ -1,0 +1,169 @@
+"""Observe SVG text size and solid paint without changing the document.
+
+The caller identifies an opaque background ancestor and chooses acceptance
+thresholds. Computed styles are paint evidence, not a raster/occlusion test;
+use ``platform_adapter.layout_checkpoint`` for overlap and clipping. This
+module does not infer labels, matrix relationships, or expected text.
+"""
+
+from __future__ import annotations
+
+import math
+import re
+
+from btklib.element_overlay import contrast_ratio, source_over
+
+
+_OBSERVE = r"""(elements, backgroundSelector) => {
+  const svg = 'http://www.w3.org/2000/svg';
+  const measure = element => {
+    const style = getComputedStyle(element), box = element.getBoundingClientRect();
+    const background = element.parentElement?.closest(backgroundSelector);
+    const unsupported = [];
+    const isText = element.namespaceURI === svg && ['text', 'tspan'].includes(element.localName);
+    const children = [...element.children];
+    const spans = children.filter(child => child.namespaceURI === svg && child.localName === 'tspan');
+    if (!isText) unsupported.push('not_svg_text');
+    if (children.length !== spans.length || (spans.length && [...element.childNodes].some(
+        child => child.nodeType === Node.TEXT_NODE && child.textContent.trim())))
+      unsupported.push('mixed_or_unsupported_text');
+    if (!background) unsupported.push('missing_background');
+    let opacity = 1, visible = style.visibility === 'visible';
+    for (let ancestor = element; ancestor; ancestor = ancestor.parentElement) {
+      const s = getComputedStyle(ancestor), alpha = Number(s.opacity);
+      if (ancestor.hasAttribute('textLength')) unsupported.push('text_length_adjustment');
+      if (ancestor.namespaceURI === svg && ancestor.localName === 'textPath') unsupported.push('text_path');
+      visible &&= s.display !== 'none' && alpha > 0 && s.contentVisibility !== 'hidden';
+      const atOrAboveBackground = background && ancestor.contains(background);
+      if (atOrAboveBackground) {
+        if (alpha !== 1) unsupported.push('background_group_opacity');
+      } else {
+        opacity *= alpha;
+        if (!['transparent', 'rgba(0, 0, 0, 0)'].includes(s.backgroundColor))
+          unsupported.push('intermediate_background');
+      }
+      if ((!atOrAboveBackground || ancestor === background) && s.backgroundImage !== 'none')
+        unsupported.push('background_image');
+      if (['filter', 'backdropFilter', 'maskImage', 'clipPath'].some(key => s[key] && s[key] !== 'none') ||
+          s.mixBlendMode !== 'normal') unsupported.push('complex_compositing');
+      if (s.transform.startsWith('matrix3d(')) unsupported.push('non_affine_transform');
+    }
+    if (typeof element.checkVisibility === 'function')
+      visible &&= element.checkVisibility({opacityProperty:true, visibilityProperty:true, contentVisibilityAuto:true});
+    if (style.stroke !== 'none' && parseFloat(style.strokeWidth) > 0 && Number(style.strokeOpacity) > 0)
+      unsupported.push('stroke');
+    if (style.textShadow !== 'none') unsupported.push('text_shadow');
+    const matrix = isText ? element.getScreenCTM() : null;
+    return {label:element.textContent, box:box.toJSON(), font_size:parseFloat(style.fontSize),
+      matrix:matrix ? [matrix.a, matrix.b, matrix.c, matrix.d] : null,
+      advance:isText ? element.getComputedTextLength() : null, visible,
+      fill:style.fill, fill_opacity:Number(style.fillOpacity), opacity,
+      background:background ? getComputedStyle(background).backgroundColor : null,
+      unsupported:[...new Set(unsupported)], lines:spans.map(measure)};
+  };
+  return elements.map(measure);
+}"""
+
+_RGB = re.compile(r"rgba?\((\d+(?:\.\d+)?),\s*(\d+(?:\.\d+)?),\s*(\d+(?:\.\d+)?)(?:,\s*(\d+(?:\.\d+)?))?\)")
+
+
+def _number(value):
+    return type(value) in (int, float) and math.isfinite(value)
+
+
+def _thresholds(minimum_css_px, minimum_contrast):
+    if not _number(minimum_css_px) or minimum_css_px <= 0:
+        raise ValueError("minimum_css_px must be positive and finite")
+    if not _number(minimum_contrast) or not 1 <= minimum_contrast <= 21:
+        raise ValueError("minimum_contrast must be between 1 and 21")
+
+
+def _rgba(value):
+    match = _RGB.fullmatch(value or "")
+    if not match:
+        return None
+    channels = tuple(float(part) if part is not None else 1.0 for part in match.groups())
+    return channels if all(0 <= part <= 255 for part in channels[:3]) and 0 <= channels[3] <= 1 else None
+
+
+def _scale(matrix):
+    """Minimum singular scale of a 2D affine transform, including shear."""
+    if not isinstance(matrix, list) or len(matrix) != 4 or not all(map(_number, matrix)):
+        return None
+    norm = max(map(abs, matrix))
+    if not norm:
+        return 0.0
+    a, b, c, d = (value / norm for value in matrix)
+    largest = (math.hypot(a + d, b - c) + math.hypot(a - d, b + c)) / 2
+    return norm * abs(a * d - b * c) / largest
+
+
+def _evaluate(observation, minimum_css_px, minimum_contrast):
+    result = dict(observation)
+    unsupported = list(result.get("unsupported", ()))
+    failed = []
+    lines = [_evaluate(line, minimum_css_px, minimum_contrast) for line in result.get("lines", ())]
+    scale, size = _scale(result.get("matrix")), result.get("font_size")
+    font = size * scale if _number(size) and scale is not None else None
+    ratio = alpha = None
+    box = result.get("box", {})
+    if any(not _number(value) or value <= 0 for value in (result.get("advance"), box.get("width"), box.get("height"))):
+        failed.append("empty_geometry")
+    if lines:
+        fonts = [line["font_css_px"] for line in lines]
+        ratios = [line["contrast_ratio"] for line in lines]
+        font = min(fonts) if all(map(_number, fonts)) else None
+        ratio = min(ratios) if all(map(_number, ratios)) else None
+        if any(line["status"] == "fail" for line in lines):
+            failed.append("line_failed")
+        if any(line["unsupported"] for line in lines):
+            unsupported.append("line_unsupported")
+    else:
+        if not _number(font) or font < minimum_css_px:
+            failed.append("font_css_px")
+        if not result.get("visible"):
+            failed.append("invisible")
+        background = _rgba(result.get("background"))
+        fill = (0.0, 0.0, 0.0, 0.0) if result.get("fill") == "none" else _rgba(result.get("fill"))
+        if background is None or background[3] != 1:
+            unsupported.append("opaque_srgb_background_required")
+        if fill is None:
+            unsupported.append("solid_srgb_fill_required")
+        if any(not _number(value) or not 0 <= value <= 1 for value in (result.get("fill_opacity"), result.get("opacity"))):
+            unsupported.append("invalid_opacity")
+        if not unsupported:
+            alpha = fill[3] * result["fill_opacity"] * result["opacity"]
+            ratio = contrast_ratio(source_over(fill[:3], alpha, background[:3]), background[:3])
+            if alpha == 0:
+                failed.append("unpainted")
+            if ratio < minimum_contrast:
+                failed.append("contrast_ratio")
+    result.update(font_css_px=font, contrast_ratio=ratio, effective_alpha=alpha, lines=lines,
+                  failed=failed, unsupported=list(dict.fromkeys(unsupported)),
+                  status="fail" if failed else "unsupported" if unsupported else "pass")
+    return result
+
+
+def evaluate_svg_text(observation, *, minimum_css_px, minimum_contrast):
+    """Evaluate one raw observation; retain nested line and unsupported evidence."""
+    _thresholds(minimum_css_px, minimum_contrast)
+    return _evaluate(observation, minimum_css_px, minimum_contrast)
+
+
+def observe_svg_text(locator, *, background_selector, minimum_css_px, minimum_contrast):
+    """Read selected SVG text/tspan nodes through a synchronous Playwright locator.
+
+    Pure tspan groups retain every line and report their minimum font size and
+    contrast. Unsupported paint/compositing never passes. ``font_css_px`` is a
+    conservative transformed em size, not glyph height or a legibility score.
+    Background containment and unobscured geometry belong to layout checks.
+    """
+    _thresholds(minimum_css_px, minimum_contrast)
+    if not isinstance(background_selector, str) or not background_selector.strip():
+        raise ValueError("background_selector must identify an opaque ancestor")
+    items = [_evaluate(item, minimum_css_px, minimum_contrast)
+             for item in locator.evaluate_all(_OBSERVE, background_selector)]
+    status = "fail" if not items or any(item["status"] == "fail" for item in items) else (
+        "unsupported" if any(item["status"] == "unsupported" for item in items) else "pass")
+    return {"status": status, "count": len(items), "minimum_css_px": minimum_css_px,
+            "minimum_contrast": minimum_contrast, "items": items}

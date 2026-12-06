@@ -268,6 +268,25 @@ uv run --group pages python -m btklib.platform_probe render platform-results --o
 - Adopted third-party JS (`js-adopt`, see the parent's `js_adopt.py`) is checked here too: the fixture loads every file in `js.lock.json` with its SRI, and an environment passes only if DOMPurify sanitizes, seedrandom returns the same first value as every other engine, and a tag with a deliberately wrong `integrity` is refused. `collect` serves the fixture over a local HTTP server because SRI with `crossorigin` does not apply to `file://` pages.
 - Only `collect` needs Playwright. Exit codes: 0 OK; 1 an environment failed; 2 input error.
 
+### Live SVG text readability (`btklib/svg_text.py`)
+
+`observe_svg_text(locator, background_selector=".ui-card", minimum_css_px=12,
+minimum_contrast=4.5)` observes selected SVG `text` / `tspan` nodes through a
+synchronous Playwright locator. The caller supplies the opaque solid background
+ancestor and acceptance thresholds. Results preserve exact text, browser boxes,
+computed paint, transform, per-line evidence, and `pass` / `fail` / `unsupported`
+status. Empty selections fail. Pure `tspan` groups report the smallest line font
+and contrast; a hidden, tiny, or faint line fails the group.
+
+The font measurement is a conservative transformed em size, including rotation,
+nonuniform scaling, and shear. Solid sRGB paint uses the existing
+`element_overlay.source_over` and `contrast_ratio`; unsupported backgrounds,
+gradients, strokes, clipping paths, masks, filters, and `textLength` compression
+never pass. This observes computed paint, not screenshot pixels or glyph quality.
+Keep overlap, viewport clipping, and occlusion in `platform_adapter.layout_checkpoint`,
+and expected content, identifiers, and semantic relationships in the consumer.
+No DOM mutation, rendering engine, or additional runtime dependency is involved.
+
 ### Element annotation overlay, DOM highlight CSS, and TAP assertions (`btklib/element_overlay.py`)
 
 Target coordinate calculation, SVG annotation overlays, DOM element highlight CSS, and Poku-style TAP element assertions: [element overlay](docs/element-overlay.md) (`btklib/element_overlay.py`). Absorbs patterns from SeleniumBase, Callstack agent-device, Midscene, Poku, and PuppetSharp.
