@@ -368,8 +368,36 @@ def _label_text(layout: _LabelLayout, x: float, y: float, ink: str) -> str:
     return f'<text x="{left}" y="{num(baseline)}" {font} {ink}>{content}</text>'
 
 
-def _overlaps(a: tuple, b: tuple) -> bool:
-    return a[0] < b[0] + b[2] and b[0] < a[0] + a[2] and a[1] < b[1] + b[3] and b[1] < a[1] + a[3]
+def _overlaps(a: tuple, b: tuple, slack: float = 0) -> bool:
+    return (min(a[0] + a[2], b[0] + b[2]) - max(a[0], b[0]) > slack
+            and min(a[1] + a[3], b[1] + b[3]) - max(a[1], b[1]) > slack)
+
+
+def overlay_collisions(groups, *, slack: float = 1) -> tuple[list[str], list]:
+    """Report intersecting flow siblings and the exact two boxes per finding.
+
+    Groups are sequences of (label, [x, y, width, height, fixed]) entries.
+    Labels are display text, not identifiers. Only compare members of the same
+    group, in input order; both intersection dimensions must exceed slack.
+    The original boxes are returned for drawing, without deduplication.
+    """
+    if not _finite_number(slack) or slack < 0:
+        raise ValueError("collision slack must be finite and nonnegative")
+    said, marks = [], []
+    for group in groups:
+        for label, box in group:
+            if (not isinstance(label, str) or not isinstance(box, (list, tuple))
+                    or len(box) != 5 or not all(_finite_number(v) for v in box[:4])
+                    or box[2] <= 0 or box[3] <= 0 or type(box[4]) is not bool
+                    or not _finite_number(box[0] + box[2])
+                    or not _finite_number(box[1] + box[3])):
+                raise ValueError("expected positive finite flow sibling box")
+        for i, (a, first) in enumerate(group):
+            for b, second in group[i + 1:]:
+                if _overlaps(first, second, slack):
+                    said.append(f"💥 ぶつかる {a} × {b}")
+                    marks.extend([[first, True], [second, True]])
+    return said, marks
 
 
 def _place_band_labels(items: list[tuple[str, float]], vw: float) -> tuple[list[tuple[_LabelLayout, float, float]], float]:

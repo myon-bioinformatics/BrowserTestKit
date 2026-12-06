@@ -443,3 +443,35 @@ def test_unlabelled_marks_in_the_corners_are_zones_too(tmp_path, browser_name):
     receipt = json.loads(out.with_suffix(".json").read_text(encoding="utf-8"))
     assert [(s["overlay"]["place"], s["overlay"]["clashes"]) for s in receipt["shots"]] == [
         ("top left", 0), ("top wide", 0), ("top right", 1), ("bottom wide", 1)]
+
+
+
+def test_flow_collisions_keep_exact_boxes_even_when_labels_repeat():
+    box = lambda x, y, w=100, h=20: [x, y, w, h, False]
+    a, earlier, actual = box(0, 0), box(0, 60), box(0, 10)
+    assert eo.overlay_collisions([[["a", a], ["duplicate", earlier], ["duplicate", actual]]]) == (
+        ["💥 ぶつかる a × duplicate"], [[a, True], [actual, True]])
+    assert eo.overlay_collisions([[["a", a]], [["a", actual]]]) == ([], [])
+    assert eo.overlay_collisions([[["a", a], ["b", box(0, 20)], ["c", box(100, 0)]]]) == ([], [])
+    assert eo.overlay_collisions([[["a", a], ["b", box(0, 19)]]]) == ([], [])
+    assert eo.overlay_collisions([[["a", a], ["b", box(0, 19.5)]]], slack=0) == (
+        ["💥 ぶつかる a × b"], [[a, True], [box(0, 19.5), True]])
+    assert eo.overlay_collisions([[["a", a], ["b", actual]], [["c", a], ["d", actual]]]) == (
+        ["💥 ぶつかる a × b", "💥 ぶつかる c × d"],
+        [[a, True], [actual, True], [a, True], [actual, True]])
+
+
+@pytest.mark.parametrize("slack", [-1, float("nan"), float("inf"), True])
+def test_flow_collisions_reject_invalid_tolerance(slack):
+    with pytest.raises(ValueError):
+        eo.overlay_collisions([], slack=slack)
+
+
+@pytest.mark.parametrize("bad", [
+    [0, 0, 0, 20, False], [0, 0, 20, -1, False],
+    [float("nan"), 0, 20, 20, False], [0, 0, True, 20, False],
+    [0, 0, 20, 20, 1], [0, 0, 20, 20],
+])
+def test_flow_collisions_reject_invalid_box_even_in_singleton(bad):
+    with pytest.raises(ValueError):
+        eo.overlay_collisions([[["bad", bad]]])
