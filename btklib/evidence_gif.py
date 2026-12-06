@@ -97,6 +97,7 @@ import json
 import mimetypes
 from pathlib import Path
 import re
+import runpy
 import shutil
 import subprocess
 import sys
@@ -121,13 +122,8 @@ def _load_cli_args():
     path = next((place for place in places if place.is_file()), None)
     if path is None:
         raise FileNotFoundError("locked cli_args.py is missing")
-    name = "_btklib_cli_args"
-    if name not in sys.modules:
-        spec = importlib.util.spec_from_file_location(name, path)
-        module = importlib.util.module_from_spec(spec)
-        sys.modules[name] = module
-        spec.loader.exec_module(module)
-    return sys.modules[name]
+    load = getattr(sys.modules.get("_btklib_cli_args"), "load_vendored", None) or runpy.run_path(str(path))["load_vendored"]
+    return load("_btklib_cli_args", path)  # cli_args loads and source-checks itself (its README bootstrap)
 
 
 cli_args = _load_cli_args()
