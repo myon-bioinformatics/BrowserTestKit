@@ -28,6 +28,14 @@ _OBSERVE = r"""(elements, backgroundSelector) => {
         child => child.nodeType === Node.TEXT_NODE && child.textContent.trim())))
       unsupported.push('mixed_or_unsupported_text');
     if (!background) unsupported.push('missing_background');
+    const backgroundStyle = background ? getComputedStyle(background) : null;
+    const backgroundBox = background ? background.getBoundingClientRect() : null;
+    let backgroundVisible = !!background && backgroundStyle.visibility === 'visible' &&
+      !['none', 'contents'].includes(backgroundStyle.display) &&
+      backgroundBox.width > 0 && backgroundBox.height > 0;
+    if (background && typeof background.checkVisibility === 'function')
+      backgroundVisible &&= background.checkVisibility({opacityProperty:true, visibilityProperty:true, contentVisibilityAuto:true});
+    if (background && !backgroundVisible) unsupported.push('background_not_painted');
     let opacity = 1, visible = style.visibility === 'visible';
     for (let ancestor = element; ancestor; ancestor = ancestor.parentElement) {
       const s = getComputedStyle(ancestor), alpha = Number(s.opacity);
@@ -58,7 +66,8 @@ _OBSERVE = r"""(elements, backgroundSelector) => {
       matrix:matrix ? [matrix.a, matrix.b, matrix.c, matrix.d] : null,
       advance:isText ? element.getComputedTextLength() : null, visible,
       fill:style.fill, fill_opacity:Number(style.fillOpacity), opacity,
-      background:background ? getComputedStyle(background).backgroundColor : null,
+      background:backgroundStyle ? backgroundStyle.backgroundColor : null,
+      background_visible:backgroundVisible, background_box:backgroundBox ? backgroundBox.toJSON() : null,
       unsupported:[...new Set(unsupported)], lines:spans.map(measure)};
   };
   return elements.map(measure);

@@ -158,6 +158,7 @@ def test_browser_observes_lines_and_rejects_size_paint_and_compositing_faults(te
             ("svg", "opacity:0", "fail"),
             ("#ground", "background-image:linear-gradient(white,black)", "unsupported"),
             ("#ground", "background-color:transparent", "unsupported"),
+            ("#ground", "display:contents", "unsupported"),
             ("#ground", "opacity:.5", "unsupported"),
             ("svg", "filter:blur(2px)", "unsupported"),
             ("#line", "stroke:red", "unsupported"),
@@ -174,6 +175,22 @@ def test_browser_observes_lines_and_rejects_size_paint_and_compositing_faults(te
             finally:
                 target.evaluate("(e, s) => s === null ? e.removeAttribute('style') : e.setAttribute('style', s)", previous)
             assert read()["status"] == "pass"
+
+        previous_ground = page.locator("#ground").get_attribute("style")
+        previous_svg = page.locator("svg").get_attribute("style")
+        page.locator("#ground").evaluate("e => e.style.visibility = 'hidden'")
+        page.locator("svg").evaluate("e => e.style.visibility = 'visible'")
+        try:
+            hidden_ground = read()
+            assert hidden_ground["status"] == "unsupported", hidden_ground
+            leaf = hidden_ground["items"][0]["lines"][0]
+            assert leaf["visible"] and not leaf["background_visible"], leaf
+            assert "background_not_painted" in leaf["unsupported"]
+            assert leaf["contrast_ratio"] is None
+        finally:
+            page.locator("#ground").evaluate("(e, s) => e.setAttribute('style', s)", previous_ground)
+            page.locator("svg").evaluate("(e, s) => e.setAttribute('style', s)", previous_svg)
+        assert read()["status"] == "pass"
 
         line = page.locator("#line")
         line.evaluate("e => {e.setAttribute('textLength','0.1'); e.setAttribute('lengthAdjust','spacingAndGlyphs')}")
