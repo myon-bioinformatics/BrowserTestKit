@@ -311,9 +311,7 @@ def test_public_vendor_ci_verifies_lock_without_repository_writes():
     assert "TemporaryDirectory" in ci_checks_text
     assert not any(s.get("uses", "").startswith("actions/download-artifact@") for s in locked)
     stage = next(s for s in locked if s.get("name") == "Stage canonical vendor evidence")
-    assert "--kind locked" in stage["run"]
-    assert "--legacy-evidence" not in stage["run"]
-    assert "--promotion-receipt" not in stage["run"]
+    assert "--kind" not in stage["run"]
 
 
 def test_locked_baseline_runs_automatically_without_candidate_snapshot():

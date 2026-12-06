@@ -60,7 +60,7 @@ def test_canonical_staging_preserves_locked_bytes():
     if not (ROOT / ".vendor-sync-tools/vendor_stage.py").is_file() and not os.environ.get("CI"):
         pytest.skip(".vendor-sync-tools not available locally (CI still requires it)")
     commands = fleet.vendor_staging(ROOT)
-    assert len(commands) == 2 and all("--kind locked" in command for command in commands), commands
+    assert len(commands) == 2 and all("--kind" not in command for command in commands), commands
 
 
 # Behavioral regressions for the source-identical shared parent launcher (discovery, sitecustomize, signals).

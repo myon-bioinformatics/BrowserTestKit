@@ -230,7 +230,7 @@ jobs:
         if: always()
         run: >-
           python -S .vendor-sync-tools/vendor_stage.py
-          --manifest vendor.lock.json --kind locked --output build/vendor-evidence-test
+          --manifest vendor.lock.json --output build/vendor-evidence-test
       - name: Preserve vendor lock used by this run
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -485,7 +485,7 @@ jobs:
       if: always()
       run: >-
         python -S .vendor-sync-tools/vendor_stage.py
-        --manifest vendor.lock.json --kind locked --output build/vendor-evidence-locked
+        --manifest vendor.lock.json --output build/vendor-evidence-locked
     - name: Preserve vendor lock used by this run
       if: always()
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
