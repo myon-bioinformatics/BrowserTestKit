@@ -42,6 +42,10 @@ There is one implementation, the Python file: Node runs it through the kit's lau
 node vendor/py_launch.cjs --env-var BTK_PYTHON --site btklib/element_overlay.py --file elements.json --format svg --shape rect
 ```
 
+## Flow sibling collision evidence
+
+`overlay_collisions(groups, slack=1)` accepts groups of `[label, [x, y, width, height, fixed]]` in page pixels and returns `(findings, marks)`. It compares only siblings in each group; an intersection must exceed the tolerance on both axes. Repeated labels remain distinct by input position and the exact overlapping boxes are returned for annotation. Invalid geometry or tolerance is rejected rather than counted as a clean result. PSWB/Portfolio may supply their own DOM group extraction; the geometry and marks belong here. No browser or UI library is required for this calculation.
+
 ## Evidence Schema (`btk-element-overlay/1`)
 
 The overlay accepts finite numeric coordinates, excluding booleans. Elements with
