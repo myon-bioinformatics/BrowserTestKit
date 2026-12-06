@@ -9,7 +9,7 @@ Library (the caller owns Playwright, the browser context and the Page; nothing i
     records = run(page, [{"contract": "tabs"},
                          {"gesture": "swipe:css:.row", "alternative": "click:role:button[name=削除]"}])
 
-Contracts (one `ui-contract/1` record each): dialog, drawer, tabs, gesture.
+Contracts (one `ui-contract/1` record each): dialog, drawer, disclosure, tabs, gesture.
 Each is judged on the state right after each action. Nothing waits for, samples, or
 compares transitions, so animations neither help nor hurt. A control that only
 appears on hover fails. Run every contract once per entry of VIEWPORTS.
@@ -295,6 +295,53 @@ def _modal(run: _Run, drawer: bool) -> None:
     closed("button", panel)
 
 
+def _disclosure(run: _Run) -> None:
+    """Verify native non-modal details/summary with real pointer and keyboard input."""
+    page, entry = run.page, run.entry
+    opener = run.usable("opener_usable", entry["opener"])
+    if opener is None:
+        return
+    panel = _locate(page, entry["panel"], hidden=True)
+    if not run.ok("panel_present", panel.count() == 1):
+        return
+    # The first summary child is the native activation target. The explicitly
+    # declared content must belong to the same details, outside the summary.
+    state_js = """([o, p]) => {
+      const d = o.parentElement;
+      const native = o.localName === 'summary' && d?.localName === 'details' &&
+        Array.from(d.children).find(n => n.localName === 'summary') === o &&
+        d.contains(p) && p !== d && !o.contains(p);
+      return {native, open: native && d.open};
+    }"""
+
+    def state():
+        return page.evaluate(state_js, [opener.element_handle(timeout=run.timeout_ms),
+                                       panel.element_handle(timeout=run.timeout_ms)])
+
+    def expect(name, opened):
+        observed = state()
+        # Playwright's native visibility assertion is used for the content;
+        # no simulated state changes or injected UI code.
+        return run.ok(name, observed["native"] and observed["open"] is opened
+                      and panel.is_visible() is opened)
+
+    if not run.ok("native_disclosure", state()["native"]):
+        return
+    if not expect("initially_closed", False):
+        return
+    opener.click(timeout=run.timeout_ms)
+    if not expect("opens_by_pointer", True):
+        return
+    opener.click(timeout=run.timeout_ms)
+    if not expect("closes_by_pointer", False):
+        return
+    opener.press("Enter", timeout=run.timeout_ms)
+    if not expect("opens_by_enter", True):
+        return
+    opener.press("Space", timeout=run.timeout_ms)
+    expect("closes_by_space", False)
+
+
 def _expanded_name(state: dict) -> str:
     return "open" if state["details"] else "aria-expanded"
 
@@ -374,6 +421,7 @@ def _gesture(run: _Run) -> None:
 CONTRACTS = {
     "dialog": lambda run: _modal(run, drawer=False),
     "drawer": lambda run: _modal(run, drawer=True),
+    "disclosure": _disclosure,
     "tabs": _tabs,
     "gesture": _gesture,
 }

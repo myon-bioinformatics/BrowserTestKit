@@ -342,6 +342,42 @@ def test_dialog_contract(browsers, browser_name, viewport):
         context.close()
 
 
+DISCLOSURE = {"contract": "disclosure", "opener": "css:#summary", "panel": "css:#content"}
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize("viewport", list(uc.VIEWPORTS))
+@pytest.mark.parametrize("browser_name", ENGINES)
+def test_native_disclosure_without_application_javascript(browsers, browser_name, viewport):
+    context, page = _page(browsers, browser_name, viewport)
+    try:
+        html = ('<meta name="viewport" content="width=device-width">'
+                '<details><summary id="summary">説明</summary>'
+                '<p id="content">内容</p></details>')
+        page.set_content(html)
+        record = uc.check(page, DISCLOSURE)
+        _assert_pass(record)
+        assert [c["name"] for c in record["checks"]] == [
+            "opener_usable", "panel_present", "native_disclosure",
+            "initially_closed", "opens_by_pointer", "closes_by_pointer",
+            "opens_by_enter", "closes_by_space"]
+        for bad, expected in (
+            (html.replace("<details>", "<details open>"), "initially_closed"),
+            (html.replace("<details>", "<div>").replace("</details>", "</div>"), "native_disclosure"),
+            (html.replace('<p id="content">', '<p id="content" hidden>'), "opens_by_pointer"),
+            (html.replace('<summary id="summary">', '<summary id="summary" onclick="event.preventDefault()">'),
+             "opens_by_pointer"),
+            (html.replace('<summary id="summary">', '<summary id="summary" onkeydown="event.preventDefault()">'),
+             "opens_by_enter"),
+            (html.replace('id="content"', 'id="other"'), "panel_present"),
+        ):
+            page.set_content(bad)
+            record = uc.check(page, DISCLOSURE)
+            assert record["status"] == "fail" and _failed(record) == {expected}, record
+    finally:
+        context.close()
+
+
 DRAWER = {"contract": "drawer", "opener": "css:#toggle"}
 DETAILS = {"contract": "drawer", "opener": "css:#menu-summary"}
 
