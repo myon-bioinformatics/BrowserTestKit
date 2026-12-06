@@ -431,6 +431,18 @@ if (target) target.addEventListener('click', () => { window.clicks += 1; });
     with pytest.raises(ValueError):
         xp.verify_reference_mutation_receipt(
             {**report, "plan_sha256": "0" * 64}, context=context)
+    # The real browser receipt must reject substituted, duplicate and missing
+    # trial evidence even when the aggregate counts have not been changed.
+    trials = report["mutations"]
+    for altered in (
+        [{**trials[0], "mutant_sha256": "0" * 64}, *trials[1:]],
+        [trials[0], trials[0], *trials[2:]],
+        trials[:-1],
+    ):
+        with pytest.raises(ValueError):
+            xp.verify_reference_mutation_receipt(
+                {**report, "mutations": altered}, context=context)
+    xp.verify_reference_mutation_receipt(report, context=context)
     record_property("dom_factor_plan", json.dumps(plan, sort_keys=True))
     record_property("dom_reference_mutations", json.dumps(report, sort_keys=True))
     assert report["candidate_total"] == report["selected_count"] == len(rules), report
