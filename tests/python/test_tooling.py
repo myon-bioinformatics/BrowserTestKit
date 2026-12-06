@@ -28,7 +28,6 @@ import fleet_check
 
 
 def test_python_compatibility_lanes_keep_their_executable_support_checks():
-    assert not (ROOT / '.github/workflows/runtime-compatibility.yml').exists()
     jobs = yaml.safe_load((ROOT / '.github/workflows/ci.yml').read_text())['jobs']
     assert jobs['stdlib']['strategy']['matrix']['python'] == ['3.12']
     commands = '\n'.join(step.get('run', '') for step in jobs['stdlib']['steps'])

@@ -67,7 +67,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '26'
-      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "latest"
           python-version: "3.15"
@@ -107,8 +107,8 @@ jobs:
           node-version: '26'
       - name: Prepare and install the fixed 30-package Node browser environment
         env:
-          NANO_PARENT_REV: bc6c6a37e144b3c95a88403f17ec65ed6b69adba
-          NANO_HELPER_SHA256: 56adf344043c59dd168cdb36951cea1b798975b4f2a632d022b125a1eca21fd2
+          NANO_PARENT_REV: b22a4a5a999a75290b0e29a787d10b3d0efd2a41
+          NANO_HELPER_SHA256: 1a516099fecdbe605d7c7c8327ae9ebd78ba2be5ad50cceaba8b9ba0c53fd87c
         run: python3 -I -B -S scripts/ci_checks.py prepare-nano-node
       - name: Check system libraries (dry run, no changes)
         id: deps_check
@@ -174,7 +174,7 @@ jobs:
         env:
           EXPECTED_TREE: ${{ needs.follow-main.outputs.result-tree-sha }}
         run: git diff --exit-code "$EXPECTED_TREE" 'HEAD^{tree}'
-      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "latest"
           python-version: "3.15"
@@ -260,7 +260,7 @@ jobs:
       - name: Reject missing or mismatched scheduled checkout
         if: github.event_name == 'schedule' && (needs.follow-main.outputs.result-commit-sha == '' || needs.follow-main.outputs.result-tree-sha == '' || steps.checkout.outputs.commit != needs.follow-main.outputs.result-commit-sha)
         run: exit 1
-      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "latest"
           python-version: "3.15"
@@ -344,7 +344,7 @@ jobs:
       - name: Reject missing or mismatched scheduled checkout
         if: github.event_name == 'schedule' && (needs.follow-main.outputs.result-commit-sha == '' || needs.follow-main.outputs.result-tree-sha == '' || steps.checkout.outputs.commit != needs.follow-main.outputs.result-commit-sha)
         run: exit 1
-      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "latest"
           python-version: "3.15"
@@ -444,7 +444,7 @@ jobs:
     - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       with:
         node-version: '26'
-    - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+    - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       with:
         version: "latest"
         python-version: "3.15"
@@ -537,7 +537,7 @@ jobs:
         env:
           EXPECTED_TREE: ${{ needs.follow-main.outputs.result-tree-sha }}
         run: git diff --exit-code "$EXPECTED_TREE" 'HEAD^{tree}'
-      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "latest"
           python-version: "${{ matrix.python }}"
@@ -579,7 +579,7 @@ jobs:
       - name: Reject missing or mismatched scheduled checkout
         if: github.event_name == 'schedule' && (needs.follow-main.outputs.result-commit-sha == '' || needs.follow-main.outputs.result-tree-sha == '' || steps.checkout.outputs.commit != needs.follow-main.outputs.result-commit-sha)
         run: exit 1
-      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "latest"
           python-version: "3.12"
