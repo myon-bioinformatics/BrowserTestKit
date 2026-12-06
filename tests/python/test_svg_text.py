@@ -233,3 +233,107 @@ def test_browser_observes_lines_and_rejects_size_paint_and_compositing_faults(te
         assert page.locator("#ground").evaluate("e => e.outerHTML") == markup
     finally:
         page.close()
+
+
+def test_invalid_background_kind_rejects_before_browser_access():
+    with pytest.raises(ValueError, match="background_kind"):
+        observe_svg_text(object(), background_selector="#ground", background_kind="guess",
+                         minimum_css_px=12, minimum_contrast=4.5)
+
+
+def test_svg_rect_evidence_can_be_reused_without_another_browser_call():
+    class Locator:
+        calls = 0
+
+        def evaluate_all(self, script, argument):
+            self.calls += 1
+            assert argument == {"backgroundSelector": "#paper", "backgroundKind": "svg_rect"}
+            return [observation(background_kind="svg_rect",
+                                background_box={"x": 0, "y": 0, "width": 120, "height": 20})]
+
+    locator = Locator()
+    receipt = observe_svg_text(locator, background_selector="#paper", background_kind="svg_rect",
+                               minimum_css_px=12, minimum_contrast=4.5)
+    assert receipt["status"] == "pass"
+    item = receipt["items"][0]
+    assert evaluate(item, minimum_css_px=15)["status"] == "fail"
+    assert evaluate(item, minimum_contrast=7)["status"] == "pass"
+    assert locator.calls == 1
+    assert item["status"] == "pass"
+    outside = dict(item, background_box={"x": 0, "y": 0, "width": 90, "height": 20})
+    assert evaluate(outside)["status"] == "unsupported"
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize("width", (320, 1280))
+@pytest.mark.parametrize("dark", (False, True))
+def test_browser_observes_declared_svg_rect_background(text_browser, width, dark):
+    page = text_browser.new_page(viewport={"width": width, "height": 720})
+    ink, ground = ("#f6f8fa", "#101820") if dark else ("#1f2328", "#f6f8fa")
+    # The HTML background intentionally has the opposite color from the SVG paper.
+    page.set_content(f"""<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
+      <div style="background:{ink}">
+        <svg width="288" height="144" viewBox="0 0 288 144">
+          <rect id="paper" width="288" height="144" fill="{ground}"/>
+          <text id="label" x="12" y="42" font-size="16" fill="{ink}">申請状態ABC123長い日本語</text>
+        </svg>
+      </div>""")
+    svg = page.locator("svg")
+    original = svg.evaluate("e => e.outerHTML")
+    paper = page.locator("#paper")
+    label = page.locator("#label")
+
+    def read(selector="#paper"):
+        return observe_svg_text(label, background_selector=selector, background_kind="svg_rect",
+                                minimum_css_px=12, minimum_contrast=4.5)
+
+    try:
+        baseline = read()
+        assert baseline["status"] == "pass", baseline
+        item = baseline["items"][0]
+        assert item["label"] == "申請状態ABC123長い日本語"
+        assert item["font_css_px"] == pytest.approx(16)
+        assert item["contrast_ratio"] >= 4.5
+        assert item["background"] != item["fill"]
+        faults = [
+            (paper, "fill", ink, "fail", "contrast_ratio"),
+            (paper, "fill-opacity", ".5", "unsupported", "background_rect_nonopaque"),
+            (paper, "width", "4", "unsupported", "background_rect_not_containing_text"),
+            (paper, "rx", "4", "unsupported", "background_rect_rounded"),
+            (paper, "transform", "rotate(10)", "unsupported", "background_rect_non_axis_aligned"),
+            (paper, "stroke", "red", "unsupported", "background_rect_stroke"),
+            (label, "font-size", "2", "fail", "font_css_px"),
+            (label, "fill", ground, "fail", "contrast_ratio"),
+        ]
+        for target, name, value, status, reason in faults:
+            previous = target.get_attribute(name)
+            target.evaluate("(e, a) => e.setAttribute(a[0], a[1])", [name, value])
+            try:
+                measured = read()
+                observed = measured["items"][0]
+                assert measured["status"] == status, (name, value, measured)
+                assert reason in observed["failed"] + observed["unsupported"], measured
+            finally:
+                target.evaluate("(e, a) => a[1] === null ? e.removeAttribute(a[0]) : e.setAttribute(a[0], a[1])",
+                                [name, previous])
+            assert svg.evaluate("e => e.outerHTML") == original
+            assert read()["status"] == "pass"
+        paper.evaluate("e => e.parentElement.append(e)")
+        try:
+            measured = read()
+            assert measured["status"] == "unsupported", measured
+            assert "background_rect_not_before_text" in measured["items"][0]["unsupported"]
+        finally:
+            paper.evaluate("e => e.parentElement.prepend(e)")
+        paper.evaluate("e => {const copy = e.cloneNode(); copy.id = 'other'; e.after(copy)}")
+        try:
+            measured = read("rect")
+            assert measured["status"] == "unsupported", measured
+            assert "background_rect_not_unique_direct_child" in measured["items"][0]["unsupported"]
+        finally:
+            page.locator("#other").evaluate("e => e.remove()")
+        assert read("#missing")["status"] == "unsupported"
+        assert read()["status"] == "pass"
+        assert svg.evaluate("e => e.outerHTML") == original
+    finally:
+        page.close()
