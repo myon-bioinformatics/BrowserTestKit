@@ -221,9 +221,6 @@ def test_browser_jobs_use_browser_test_dependencies():
     assert project['dependency-groups']['browser-test'] == [
         {'include-group': 'browser'}, 'pytest>=9.0.3', 'PyYAML>=6.0.3',
     ]
-    assert project['tool']['uv']['dependency-groups']['browser-test'] == {
-        'requires-python': '>=3.11',
-    }
     jobs = yaml.safe_load((ROOT / '.github/workflows/ci.yml').read_text())['jobs']
     for name in ('python-browser', 'python-browser-optional'):
         commands = '\n'.join(step.get('run', '') for step in jobs[name]['steps'])

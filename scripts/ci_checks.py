@@ -290,7 +290,7 @@ def _cmd_recreate_vendor_staging(_args: argparse.Namespace) -> int:
 
 def _cmd_verify_base_metadata(_args: argparse.Namespace) -> int:
     meta = importlib.metadata.metadata("browser-test-kit-tools")
-    assert meta["Requires-Python"] == ">=3.11", meta["Requires-Python"]
+    assert meta["Requires-Python"] == ">=3.12", meta["Requires-Python"]
     assert meta.get_all("Requires-Dist", []) == [], meta.get_all("Requires-Dist", [])
     return 0
 

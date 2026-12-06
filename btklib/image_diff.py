@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Compare two images (files or zip members) and print one line: size, changed pixels, bbox, max delta.
 
-Needs Python >=3.11 and the vendored pillow_min module (stdlib only). Optional --clip X,Y,W,H in CSS px,
+Needs Python >=3.12 and the vendored pillow_min module (stdlib only). Optional --clip X,Y,W,H in CSS px,
 scaled by image width / --viewport-width (screenshots taken at devicePixelRatio != 1).
 Source forms: PATH or ZIP::member. Exit 0 = identical (within --tolerance), 1 = differs, 2 = input error.
 

@@ -47,6 +47,6 @@ def _load_path(path):
 
 def load_backend():
     """Return the shared module instance; unsupported runtime and missing data fail closed."""
-    if sys.version_info < (3, 11):
-        raise ValueError("Python >=3.11 is required for image features")
+    if sys.version_info < (3, 12):
+        raise ValueError("Python >=3.12 is required for image features")
     return _load_path(_backend_path())

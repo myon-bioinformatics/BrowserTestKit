@@ -321,10 +321,10 @@ class RuntimeTests(TemporaryTests):
     def test_wrong_bun_version_or_old_python_is_rejected(self):
         with self.assertRaises(nano.Error):
             self.probe(bun_version="1.4.3")
-        for version in ([3, 8, 20], [3, 9, 25], [3, 10, 19]):
-            with self.subTest(version=version), self.assertRaisesRegex(nano.Error, "Python 3.11"):
+        for version in ([3, 9, 25], [3, 10, 19], [3, 11, 14]):
+            with self.subTest(version=version), self.assertRaisesRegex(nano.Error, "Python 3.12"):
                 self.probe(python=version)
-        self.assertEqual(self.probe(python=[3, 11, 0])["python_version"], [3, 11, 0])
+        self.assertEqual(self.probe(python=[3, 12, 0])["python_version"], [3, 12, 0])
 
     def test_wrong_bun_bytes_are_rejected_before_execution(self):
         with mock.patch.object(nano.platform, "system", return_value="Linux"), \

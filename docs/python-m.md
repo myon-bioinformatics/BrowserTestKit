@@ -20,7 +20,7 @@ The test suite exercises every public module with its canonical name, verifies t
 
 The stdlib alone can size up a checkout, a data file, or a running process from a single command line, no extra files or packages. `python -m zipfile -c sel.zip a b` zips only the files you name, narrowing what a reviewer or a scanning tool sees; `json.tool`/`pprint` make structured data readable at a glance; `tempfile` hands you a scratch directory when you don't want to touch the repo.
 
-BrowserTestKit itself requires Python 3.11+. The version column below records
+BrowserTestKit itself requires Python 3.12+. The version column below records
 historical compatibility of independent CPython standard-library commands, not
 the supported runtime floor for BrowserTestKit.
 

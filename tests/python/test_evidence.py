@@ -2392,7 +2392,7 @@ def test_invalid_image_bytes_exit_two(tmp_path, in_zip):
     assert "Traceback" not in proc.stderr
 
 
-@pytest.mark.parametrize("version", [(3, 9), (3, 10)])
+@pytest.mark.parametrize("version", [(3, 10), (3, 11)])
 def test_unsupported_python_fails_before_backend(monkeypatch, capsys, version):
     from btklib import browser_matrix
     from unittest.mock import Mock
@@ -2400,12 +2400,12 @@ def test_unsupported_python_fails_before_backend(monkeypatch, capsys, version):
     monkeypatch.setattr(image_backend.sys, "version_info", version)
     resolve = Mock(side_effect=AssertionError("must not resolve backend"))
     monkeypatch.setattr(image_backend, "_backend_path", resolve)
-    with pytest.raises(ValueError, match="Python >=3.11 is required"):
+    with pytest.raises(ValueError, match="Python >=3.12 is required"):
         image_diff.load("does-not-exist.png")
-    with pytest.raises(ValueError, match="Python >=3.11 is required"):
+    with pytest.raises(ValueError, match="Python >=3.12 is required"):
         browser_matrix.encode_png(1, 1, bytes(4))
     assert image_diff.main(["does-not-exist.png", "does-not-exist.png"]) == 2
-    assert "Python >=3.11 is required" in capsys.readouterr().err
+    assert "Python >=3.12 is required" in capsys.readouterr().err
     resolve.assert_not_called()
 
 

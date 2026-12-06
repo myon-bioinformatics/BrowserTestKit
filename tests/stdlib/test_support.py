@@ -1,4 +1,4 @@
-"""Dependency-free support checks, run with python -S on Python 3.11+."""
+"""Dependency-free support checks, run with python -S on Python 3.12+."""
 import base64, importlib, pathlib, sys, unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]

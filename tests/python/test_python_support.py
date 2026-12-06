@@ -13,12 +13,9 @@ ROOT = Path(__file__).resolve().parents[2]
 
 def test_metadata_has_one_runtime_floor():
     project = tomllib.loads((ROOT / 'pyproject.toml').read_text())
-    assert project['project']['requires-python'] == '>=3.11'
+    assert project['project']['requires-python'] == '>=3.12'
     assert project['project'].get('dependencies', []) == []
     assert project['project'].get('optional-dependencies', {}) == {}
-    assert "environments" not in project["tool"]["uv"]
-    for name in ('dev', 'browser', 'browser-test'):
-        assert project['tool']['uv']['dependency-groups'][name]['requires-python'] == '>=3.11'
     assert 'pillow' not in str(project['dependency-groups']['dev'])
     assert 'pytest>=9.0.3' in project['dependency-groups']['dev']
     # pyproject.toml's groups (resolved in uv.lock) are the only dependency list; no requirements-*.txt copies.
@@ -27,7 +24,7 @@ def test_metadata_has_one_runtime_floor():
 
 def test_lock_has_no_pillow():
     lock = tomllib.loads((ROOT / 'uv.lock').read_text())
-    assert lock["requires-python"] == ">=3.11"
+    assert lock["requires-python"] == ">=3.12"
     assert lock.get("supported-markers", []) == []
     names = {package['name'] for package in lock['package']}
     assert 'pillow' not in names
@@ -54,7 +51,7 @@ def test_built_wheel_metadata_when_present():
             license_path = backend.rsplit('/', 1)[0] + '/myon-bioinformatics-LICENSE'
             assert archive.read(backend) == (ROOT / 'vendor/pillow_min/pillow_min.py').read_bytes()
             assert archive.read(license_path) == (ROOT / 'vendor/pillow_min/myon-bioinformatics-LICENSE').read_bytes()
-        assert metadata['Requires-Python'] == '>=3.11'
+        assert metadata['Requires-Python'] == '>=3.12'
         assert metadata.get_all('Requires-Dist') is None
 
 

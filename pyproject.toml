@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "browser-test-kit-tools"
 version = "0.1.0"
 description = "Standalone btk and the btklib specialist package"
-requires-python = ">=3.11"
+requires-python = ">=3.12"
 
 # 🎞️ `uvx --from git+https://github.com/myon-bioinformatics/BrowserTestKit evidence-gif out.gif --guide` (Playwright and PySaiyanWeBoo: fetched when missing, links assembled)
 [project.scripts]
@@ -35,12 +35,6 @@ browser-test = [
     "pytest>=9.0.3",
     "PyYAML>=6.0.3",
 ]
-
-# Runtime, base package, and project environments share the Python 3.11 floor.
-[tool.uv.dependency-groups]
-dev = { requires-python = ">=3.11" }
-browser = { requires-python = ">=3.11" }
-browser-test = { requires-python = ">=3.11" }
 
 [tool.setuptools]
 py-modules = ["btk"]

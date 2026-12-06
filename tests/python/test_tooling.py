@@ -30,13 +30,13 @@ import fleet_check
 def test_python_compatibility_lanes_keep_their_executable_support_checks():
     assert not (ROOT / '.github/workflows/runtime-compatibility.yml').exists()
     jobs = yaml.safe_load((ROOT / '.github/workflows/ci.yml').read_text())['jobs']
-    assert jobs['stdlib']['strategy']['matrix']['python'] == ['3.11']
+    assert jobs['stdlib']['strategy']['matrix']['python'] == ['3.12']
     commands = '\n'.join(step.get('run', '') for step in jobs['stdlib']['steps'])
     assert 'python -S -m unittest discover -s tests/stdlib' in commands
     assert 'uv pip install --no-deps .' in commands
     assert 'python -S -m btklib.image_diff --help' in commands
     floor = jobs['development-floor']['steps']
-    assert next(step for step in floor if step.get('uses', '').startswith('astral-sh/setup-uv@'))['with']['python-version'] == '3.11'
+    assert next(step for step in floor if step.get('uses', '').startswith('astral-sh/setup-uv@'))['with']['python-version'] == '3.12'
     commands = [step['run'] for step in floor if 'run' in step]
     assert 'uv sync --locked' in commands
     test_command = "uv run --no-sync python -m pytest tests/python -q -m 'not browser'"

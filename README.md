@@ -93,14 +93,14 @@ Each run gets a fresh context. The callback receives the page before navigation,
 test execution's phase reduction and status counting with the actual evidence
 board. They do not certify browser rendering or screenshot pixels.
 
-- Stdlib-only modules and the base package: **Python 3.11+**, with no runtime dependencies.
+- Stdlib-only modules and the base package: **Python 3.12+**, with no runtime dependencies.
 - Versions: ✅ 3.12 confirmed by SHA comparison / 🧪 built and tested on the newest 3.x / ⭐ recommended: the newest 3.x.
   Run a source script with `python -S btk.py check-png --help`, or install the
   base package with `uv venv && uv pip install .` (an active virtual environment is required) and use `python -m btk --help`. Every tool lives
   in `btklib/`; only the standalone `btk.py` lives at the root. Import specialists through `btklib.*`.
-- Image diff (`btklib/image_diff.py` / `python -m btklib.image_diff`): **Python 3.11+**, using the vendored stdlib-only `pillow_min.py` backend. Compare two images, or `--compose` a labeled left-right still (default 前 / 後). See [image comparison](docs/image-diff.md).
+- Image diff (`btklib/image_diff.py` / `python -m btklib.image_diff`): **Python 3.12+**, using the vendored stdlib-only `pillow_min.py` backend. Compare two images, or `--compose` a labeled left-right still (default 前 / 後). See [image comparison](docs/image-diff.md).
 - Development, tests, browser integrations, and this repository's **uv project
-  environment/lockfile: Python 3.11+**. Use
+  environment/lockfile: Python 3.12+**. Use
   `uv run --locked --python 3.11 pytest tests/python -q -m "not browser"`. Add `--group browser` for browser
   integration dependencies; `--group pages` (included in `dev`) adds [PySaiyanWeBoo](https://github.com/myon-bioinformatics/PySaiyanWeBoo)'s
   `pysaiyanweboo`, pinned to a commit, which builds the platform-matrix and app-digest pages (`render` / `app_digest.py`;
