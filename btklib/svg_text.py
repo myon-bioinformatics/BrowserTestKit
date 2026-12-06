@@ -1,6 +1,6 @@
 """Observe SVG text size and solid paint without changing the document.
 
-The caller identifies an opaque background ancestor and chooses acceptance
+The caller identifies an opaque CSS ancestor or declared SVG rect and chooses acceptance
 thresholds. Computed styles are paint evidence, not a raster/occlusion test;
 use ``platform_adapter.layout_checkpoint`` for overlap and clipping. This
 module does not infer labels, matrix relationships, or expected text.
@@ -12,14 +12,29 @@ import math
 import re
 
 from btklib.element_overlay import contrast_ratio, source_over
+from btklib.platform_adapter import contains_box
 
 
-_OBSERVE = r"""(elements, backgroundSelector) => {
+_OBSERVE = r"""(elements, {backgroundSelector, backgroundKind}) => {
   const svg = 'http://www.w3.org/2000/svg';
   const measure = element => {
     const style = getComputedStyle(element), box = element.getBoundingClientRect();
-    const background = element.parentElement?.closest(backgroundSelector);
     const unsupported = [];
+    let background = null;
+    if (backgroundKind === 'svg_rect') {
+      const root = element.ownerSVGElement;
+      const matches = root ? [...root.querySelectorAll(backgroundSelector)] : [];
+      if (matches.length === 1 && matches[0].namespaceURI === svg &&
+          matches[0].localName === 'rect' && matches[0].parentElement === root) {
+        background = matches[0];
+        if (!(background.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING))
+          unsupported.push('background_rect_not_before_text');
+      } else if (matches.length) {
+        unsupported.push('background_rect_not_unique_direct_child');
+      }
+    } else {
+      background = element.parentElement?.closest(backgroundSelector);
+    }
     const isText = element.namespaceURI === svg && ['text', 'tspan'].includes(element.localName);
     const children = [...element.children];
     const spans = children.filter(child => child.namespaceURI === svg && child.localName === 'tspan');
@@ -36,6 +51,25 @@ _OBSERVE = r"""(elements, backgroundSelector) => {
     if (background && typeof background.checkVisibility === 'function')
       backgroundVisible &&= background.checkVisibility({opacityProperty:true, visibilityProperty:true, contentVisibilityAuto:true});
     if (background && !backgroundVisible) unsupported.push('background_not_painted');
+    if (background && backgroundKind === 'svg_rect') {
+      const m = background.getScreenCTM();
+      if (!m || m.is2D === false || m.b !== 0 || m.c !== 0 || !m.a || !m.d)
+        unsupported.push('background_rect_non_axis_aligned');
+      const rounded = ['rx', 'ry'].some(key => {
+        const value = backgroundStyle.getPropertyValue(key).trim() || background.getAttribute(key) || '0';
+        return !/^(?:auto|0(?:\.0+)?(?:px|%)?)$/.test(value);
+      });
+      if (rounded) unsupported.push('background_rect_rounded');
+      if (Number(backgroundStyle.opacity) !== 1 || Number(backgroundStyle.fillOpacity) !== 1)
+        unsupported.push('background_rect_nonopaque');
+      if (backgroundStyle.stroke !== 'none' && parseFloat(backgroundStyle.strokeWidth) > 0 &&
+          Number(backgroundStyle.strokeOpacity) > 0)
+        unsupported.push('background_rect_stroke');
+      if (['filter', 'backdropFilter', 'maskImage', 'clipPath'].some(key =>
+          backgroundStyle[key] && backgroundStyle[key] !== 'none') ||
+          backgroundStyle.mixBlendMode !== 'normal' || backgroundStyle.backgroundImage !== 'none')
+        unsupported.push('background_rect_complex_compositing');
+    }
     let opacity = 1, visible = style.visibility === 'visible';
     for (let ancestor = element; ancestor; ancestor = ancestor.parentElement) {
       const s = getComputedStyle(ancestor), alpha = Number(s.opacity);
@@ -66,7 +100,8 @@ _OBSERVE = r"""(elements, backgroundSelector) => {
       matrix:matrix ? [matrix.a, matrix.b, matrix.c, matrix.d] : null,
       advance:isText ? element.getComputedTextLength() : null, visible,
       fill:style.fill, fill_opacity:Number(style.fillOpacity), opacity,
-      background:backgroundStyle ? backgroundStyle.backgroundColor : null,
+      background_kind:backgroundKind,
+      background:backgroundStyle ? (backgroundKind === 'svg_rect' ? backgroundStyle.fill : backgroundStyle.backgroundColor) : null,
       background_visible:backgroundVisible, background_box:backgroundBox ? backgroundBox.toJSON() : null,
       unsupported:[...new Set(unsupported)], lines:spans.map(measure)};
   };
@@ -116,6 +151,9 @@ def _evaluate(observation, minimum_css_px, minimum_contrast):
     font = size * scale if _number(size) and scale is not None else None
     ratio = alpha = None
     box = result.get("box", {})
+    if result.get("background_kind") == "svg_rect" and not contains_box(
+            result.get("background_box"), box, tolerance=0):
+        unsupported.append("background_rect_not_containing_text")
     if any(not _number(value) or value <= 0 for value in (result.get("advance"), box.get("width"), box.get("height"))):
         failed.append("empty_geometry")
     if lines:
@@ -159,20 +197,29 @@ def evaluate_svg_text(observation, *, minimum_css_px, minimum_contrast):
     return _evaluate(observation, minimum_css_px, minimum_contrast)
 
 
-def observe_svg_text(locator, *, background_selector, minimum_css_px, minimum_contrast):
+def observe_svg_text(locator, *, background_selector, minimum_css_px, minimum_contrast,
+                     background_kind="css_ancestor"):
     """Read selected SVG text/tspan nodes through a synchronous Playwright locator.
 
     Pure tspan groups retain every line and report their minimum font size and
     contrast. Unsupported paint/compositing never passes. ``font_css_px`` is a
     conservative transformed em size, not glyph height or a legibility score.
-    Background containment and unobscured geometry belong to layout checks.
+    For background_kind="svg_rect", the selector must identify a single
+    preceding, axis-aligned, unrounded, opaque direct rect child of the nearest
+    SVG containing the text box. This checks the declared surface only; other
+    paint layers, overlap, clipping and occlusion need separate layout evidence.
+    CSS ancestor background containment remains with layout checks.
     """
     _thresholds(minimum_css_px, minimum_contrast)
     if not isinstance(background_selector, str) or not background_selector.strip():
-        raise ValueError("background_selector must identify an opaque ancestor")
+        raise ValueError("background_selector must identify an opaque background")
+    if background_kind not in ("css_ancestor", "svg_rect"):
+        raise ValueError("background_kind must be css_ancestor or svg_rect")
     items = [_evaluate(item, minimum_css_px, minimum_contrast)
-             for item in locator.evaluate_all(_OBSERVE, background_selector)]
+             for item in locator.evaluate_all(_OBSERVE, {
+                 "backgroundSelector": background_selector, "backgroundKind": background_kind})]
     status = "fail" if not items or any(item["status"] == "fail" for item in items) else (
         "unsupported" if any(item["status"] == "unsupported" for item in items) else "pass")
-    return {"status": status, "count": len(items), "minimum_css_px": minimum_css_px,
+    return {"status": status, "count": len(items), "background_kind": background_kind,
+            "minimum_css_px": minimum_css_px,
             "minimum_contrast": minimum_contrast, "items": items}

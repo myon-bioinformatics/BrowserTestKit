@@ -285,6 +285,18 @@ gradients, strokes, clipping paths, masks, filters, and `textLength` compression
 never pass. This observes computed paint, not screenshot pixels or glyph quality.
 Keep overlap, viewport clipping, and occlusion in `platform_adapter.layout_checkpoint`,
 and expected content, identifiers, and semantic relationships in the consumer.
+
+For SVG renderers with an explicit paper/plot rectangle, specify
+`background_kind="svg_rect"` and a selector identifying one direct rect child
+of the nearest SVG. The rect must precede the text, have opaque solid fill,
+have no rounded corners or visible stroke, and its axis-aligned screen box
+must contain the text. Ambiguous or unsupported surfaces do not pass. The
+computed fill of the declared rectangle (not the HTML background color) is
+used. This does not infer the topmost paint layer or certify clipping,
+occlusion, or raster glyph quality. The caller still owns surface selection.
+A recorded observation can be re-evaluated with `evaluate_svg_text` without
+another browser call.
+
 No DOM mutation, rendering engine, or additional runtime dependency is involved.
 
 ### Element annotation overlay, DOM highlight CSS, and TAP assertions (`btklib/element_overlay.py`)
