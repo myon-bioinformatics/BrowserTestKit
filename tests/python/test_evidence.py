@@ -7,12 +7,10 @@ import io
 import json
 import os
 import re
-import signal
 import struct
 import subprocess
 import sys
 import textwrap
-import time
 import xml.etree.ElementTree as ET
 import zipfile
 import zlib
@@ -1847,28 +1845,6 @@ def _read_events(path: Path):
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
 
 
-def _wait_for_session_start(path: Path, timeout: float) -> None:
-    """Poll ``path`` until it contains a ``session_start`` line.
-
-    Replaces a fixed ``time.sleep()`` before sending SIGINT: a flat sleep is
-    flaky under load (the subprocess interpreter/pytest startup can easily
-    take longer than the sleep on a busy CI runner), and sending SIGINT
-    before ``pytest_sessionstart`` has even run makes the test race the
-    plugin's own startup instead of testing its interrupt handling.
-    """
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        if path.is_file():
-            try:
-                for line in path.read_text(encoding="utf-8").splitlines():
-                    if line.strip() and json.loads(line).get("event") == "session_start":
-                        return
-            except (OSError, json.JSONDecodeError):
-                pass  # file may be mid-write; keep polling
-        time.sleep(0.02)
-    raise AssertionError(f"{path}: no session_start event within {timeout}s")
-
-
 def test_opt_in_writes_nothing_without_the_flag(tmp_path):
     test_file = tmp_path / "test_fixture.py"
     test_file.write_text(FIXTURE_TESTS, encoding="utf-8")
@@ -2113,46 +2089,36 @@ def test_no_tests_collected_reports_session_summary_failed(tmp_path):
     assert summary["returncode"] == 5
 
 
-def test_keyboard_interrupt_is_reported_as_interrupted_at_session_finish(tmp_path):
-    test_file = tmp_path / "test_slow.py"
-    test_file.write_text(
-        "import time\n\ndef test_slow():\n    time.sleep(5)\n",
-        encoding="utf-8",
-    )
+@pytest.mark.parametrize("interrupt", [
+    pytest.param("raise KeyboardInterrupt", id="exception"),
+    pytest.param(
+        "import signal\n"
+        "    signal.signal(signal.SIGINT, signal.default_int_handler)\n"
+        "    signal.raise_signal(signal.SIGINT)",
+        id="sigint",
+    ),
+])
+def test_keyboard_interrupt_is_reported_as_interrupted_at_session_finish(tmp_path, interrupt):
+    # Interrupt inside the running test, not from a racing parent after
+    # session_start. This exercises pytest's actual hook and exit status.
+    test_file = tmp_path / "test_interrupt.py"
+    test_file.write_text("def test_interrupt():\n    " + interrupt + "\n", encoding="utf-8")
     events_path = tmp_path / "btk-events.jsonl"
     env = _env_with_scripts_on_path()
 
-    proc = subprocess.Popen(
-        [
-            sys.executable,
-            "-m",
-            "pytest",
-            str(test_file),
-            "-p",
-            "btklib.pytest_btk_events",
-            "--btk-events",
-            str(events_path),
-            "-q",
-        ],
-        env=env,
-        text=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-    )
-    try:
-        _wait_for_session_start(events_path, timeout=10)
-        os.kill(proc.pid, signal.SIGINT)
-        proc.communicate(timeout=15)
-    finally:
-        if proc.poll() is None:
-            proc.kill()
-            proc.wait()
+    result = cli_args.run_command(cli_args.pytest_command(
+        [str(test_file)], quiet=True,
+        extra=("-p", "btklib.pytest_btk_events", "--btk-events", str(events_path))),
+        cwd=tmp_path, env=env, timeout=15)
 
+    assert result.returncode == 2, result.stdout + result.stderr
     events = _read_events(events_path)
+    assert events[0]["event"] == "session_start"
     summaries = [event for event in events if event["event"] == "session_summary"]
     assert len(summaries) == 1
     assert summaries[0]["status"] == "interrupted"
     assert summaries[0]["returncode"] == 2
+    assert not any(event.get("status") == "passed" for event in events)
 
 
 # ═══ · browser test kit image diff ═══════════════════════════════════════════════════════════════════════
