@@ -96,7 +96,7 @@ Start with Python. Keep it optional. It should operate against the same determin
 
 ## Research provenance
 
-The initial documentation was distilled from working patterns in this GitHub organization, especially `mcp-toolcall-lab`, `flutter_navigation_basic`, `web-ui`, `markdown`, and `Ironmate`.
+The initial documentation was distilled from working patterns in this GitHub organization, especially `MAKIMONO`, `flutter_navigation_basic`, `web-ui`, `markdown`, and `Ironmate`.
 
 The repository should continue this cycle:
 

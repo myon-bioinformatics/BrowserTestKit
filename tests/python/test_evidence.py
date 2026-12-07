@@ -1543,7 +1543,7 @@ RPC_EVENTS = [
     {"jsonrpc": "2.0", "method": "progress", "params": {"progress": 2}},
 ]
 
-# mcp-toolcall-lab MCP_TOOLCALL_LOG-shaped rows: "jev" judgment-model events plus real JSON-RPC
+# MAKIMONO MAKIMONO_LOG-shaped rows: "jev" judgment-model events plus real JSON-RPC
 # traffic in the same file, "at" timestamps with a "+00:00" offset, a dotted "answer.*" path, one
 # row missing "backend"/"kind", and one boolean "noul" that --num must ignore.
 TRACE_EVENTS = [
@@ -1736,7 +1736,7 @@ def test_cli_pairs_on_stdin_without_site_packages() -> None:
     assert "[0->1] tools/call name=search_web" in done.stdout
 
 
-# -- mcp-toolcall-lab trace format: "at", --where, --count, --num --------------------------------
+# -- MAKIMONO trace format: "at", --where, --count, --num --------------------------------
 
 
 def test_at_is_a_time_key() -> None:

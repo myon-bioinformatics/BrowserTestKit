@@ -7,7 +7,7 @@ This report consolidates browser-test and anti-pattern knowledge already proven 
 | Repository | Evidence inspected | What it contributes |
 | --- | --- | --- |
 | `markdown` | `docs/antipatterns.md`, `tests/frontend/test_markdown_html_playwright_cli.py`, real-chat UI tests/workflows | incident-driven anti-pattern IDs; pytest fixture ordering; failure screenshots; Playwright Python CLI for static HTML; heavy browser lanes kept optional |
-| `mcp-toolcall-lab` | `docs/antipatterns.md`, `tests/test_browser_fetch_protocol.py`, stub/browser docs, `frontends.py`, Docker smoke workflows | browser-as-protocol-client tests; optional `browser-test` extra; selector contracts; UI/MCP failure taxonomy; JSONL anti-pattern observations |
+| `MAKIMONO` | `docs/antipatterns.md`, `tests/test_browser_fetch_protocol.py`, stub/browser docs, `frontends.py`, Docker smoke workflows | browser-as-protocol-client tests; optional `browser-test` extra; selector contracts; UI/MCP failure taxonomy; JSONL anti-pattern observations |
 | `flutter_navigation_basic` | Playwright config, Python CLI wrapper tests, browser parity test, E2E docs/Docker | Chromium/Firefox/WebKit parity; exact argv regression tests; install/config drift guard; failure trace/screenshot/video policy; manual heavy E2E split |
 | `web-ui` | `TOOLING.md` | deterministic Playwright vs optional Stagehand v4 separation; tooling/SHA evidence; live agent tests opt-in |
 | `Ironmate` | repository search for browser/Playwright workflow patterns (weaker evidence; needs direct workflow/file follow-up) | parameterized Playwright/browser workflow precedent; portability lead only, not yet treated as a proven pytest/browser contract |
@@ -19,7 +19,7 @@ This report consolidates browser-test and anti-pattern knowledge already proven 
 There are at least four distinct browser lanes in the sibling repositories; they should not be collapsed into one “E2E” bucket.
 
 1. **Static render evidence** — `markdown` writes deterministic HTML to a temporary file and invokes Playwright's own Python CLI against `file://`. No app server or custom browser script is introduced when a screenshot/PDF is the contract.
-2. **Browser protocol client** — `mcp-toolcall-lab` uses `page.evaluate(fetch(...))` against a same-origin MCP endpoint. There is deliberately no clicking or screenshot because the contract is browser HTTP behavior, not UI.
+2. **Browser protocol client** — `MAKIMONO` uses `page.evaluate(fetch(...))` against a same-origin MCP endpoint. There is deliberately no clicking or screenshot because the contract is browser HTTP behavior, not UI.
 3. **Product UI interaction** — Open WebUI/LibreChat lanes drive the actual composer and response surface. Selectors/auth/composer/MCP wiring are centralized as product contracts instead of copied ad hoc into each test.
 4. **Application E2E / visual lane** — `flutter_navigation_basic` drives the built app, keeps visual snapshots explicit, and separates lightweight PR smoke/listing from heavier full E2E.
 
@@ -77,10 +77,10 @@ These are candidates for the kit catalog. Existing kit IDs should be reused inst
 | markdown: framework replaces DOM node while code polls captured element | stale element handle wait | already `STALE_ELEMENT_HANDLE_WAIT` |
 | markdown: product DOM is not conventional HTML expected by test | standard DOM assumption | candidate `STANDARD_DOM_ASSUMPTION` |
 | markdown: substring-only assertions accept structurally wrong output | substring-only assertion | candidate `SUBSTRING_ONLY_ASSERTION` |
-| mcp-toolcall-lab: input/send succeeds but MCP is never called | UI action equals backend success | candidate `UI_ACTION_EQUALS_BACKEND_CALL`; preserve layer taxonomy |
-| mcp-toolcall-lab: advertised tool treated as invoked tool | advertised equals called | candidate `TOOL_ADVERTISED_EQUALS_TOOL_CALLED` |
-| mcp-toolcall-lab: selector/auth/send/timeout/MCP/render failures flattened together | failure-layer flattening | already `FAILURE_LAYER_FLATTENING` |
-| mcp-toolcall-lab: one SDK is treated as full protocol proof | SDK-only probe | candidate `SDK_ONLY_PROBE` |
+| MAKIMONO: input/send succeeds but MCP is never called | UI action equals backend success | candidate `UI_ACTION_EQUALS_BACKEND_CALL`; preserve layer taxonomy |
+| MAKIMONO: advertised tool treated as invoked tool | advertised equals called | candidate `TOOL_ADVERTISED_EQUALS_TOOL_CALLED` |
+| MAKIMONO: selector/auth/send/timeout/MCP/render failures flattened together | failure-layer flattening | already `FAILURE_LAYER_FLATTENING` |
+| MAKIMONO: one SDK is treated as full protocol proof | SDK-only probe | candidate `SDK_ONLY_PROBE` |
 | flutter: `--project chromium` absorbs following argv | CLI argument greediness | already `CLI_ARG_GREEDINESS` |
 | flutter: configured engines differ from installed engines | browser matrix drift | already `BROWSER_MATRIX_DRIFT` |
 | flutter: only one browser assumed representative | one-engine assumption | already `ONE_ENGINE_ASSUMPTION` |

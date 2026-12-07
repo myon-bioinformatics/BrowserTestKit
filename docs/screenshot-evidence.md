@@ -144,7 +144,7 @@ expire, so an artifact URL alone is not durable knowledge.
 | browser-test-kit | Node/Python matrix and single-capture validator | Shared reference and future portable fixtures. |
 | flutter_navigation_basic | PR #128 focused Home/Build diagnostics lane, four projects, local multi-capture receipts | Keep Flutter scrolling/bootstrap local; resolve and measure the current incident before claiming portable interaction. |
 | Ironmate | CLI captures of stub and consumer examples | Map named scenarios and metadata to receipts if adopting the stronger contract. |
-| mcp-toolcall-lab | Stub/Pages and frontend evidence lanes | Apply the same success/failure/provenance rules to each actual capture lane. |
+| MAKIMONO | Stub/Pages and frontend evidence lanes | Apply the same success/failure/provenance rules to each actual capture lane. |
 
 This table identifies integration points; it does not claim those repositories already
 consume this guide or the same receipt schema.
