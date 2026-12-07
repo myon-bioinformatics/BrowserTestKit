@@ -47,6 +47,9 @@ def test_effective_size_accounts_for_rotation_stretch_shear_and_flattening(matri
     ({"label": ""}, "fail", "blank_label"),
     ({"label": "   "}, "fail", "blank_label"),
     ({"label": "\u00a0\u3000"}, "fail", "blank_label"),
+    ({"label": "\u00a0\u200b\u3000"}, "fail", "blank_label"),
+    ({"label": "\u00a0\u2060\u00a0"}, "fail", "blank_label"),
+    ({"label": "\u00a0\u200c\u200d\ufeff"}, "fail", "blank_label"),
     ({"box": {"width": 0, "height": 15}}, "fail", "empty_geometry"),
     ({"fill": "url(#gradient)"}, "unsupported", "solid_srgb_fill_required"),
     ({"fill": "color(display-p3 0 0 0)"}, "unsupported", "solid_srgb_fill_required"),
@@ -57,6 +60,12 @@ def test_measured_failures_and_unsupported_paint_are_distinct(changes, status, r
     result = evaluate(observation(**changes))
     assert result["status"] == status
     assert reason in result["failed"] + result["unsupported"]
+
+
+def test_format_controls_with_visible_content_keep_raw_label():
+    label = "日本語\u200dABC"
+    result = evaluate(observation(label=label))
+    assert result["status"] == "pass" and result["label"] == label
 
 
 def test_pure_tspan_groups_keep_the_worst_line_and_all_raw_evidence():
@@ -225,12 +234,21 @@ def test_browser_observes_lines_and_rejects_size_paint_and_compositing_faults(te
         # Nonbreaking spaces have advance but do not paint a readable label.
         target = page.locator("#single")
         original_text = target.text_content()
-        target.evaluate("(e, value) => e.textContent = value", "\u00a0" * 4)
+        for label in ("\u00a0" * 4, "\u00a0\u200b\u3000", "\u00a0\u2060\u00a0"):
+            target.evaluate("(e, value) => e.textContent = value", label)
+            try:
+                blank = read("#single")["items"][0]
+                assert blank["label"] == label and blank["advance"] > 0, blank
+                assert blank["status"] == "fail" and "blank_label" in blank["failed"], blank
+                assert evaluate(blank, minimum_contrast=1)["status"] == "fail"
+            finally:
+                target.evaluate("(e, value) => e.textContent = value", original_text)
+            assert read()["status"] == "pass"
+        visible_label = "日本語\u200dABC"
+        target.evaluate("(e, value) => e.textContent = value", visible_label)
         try:
-            blank = read("#single")["items"][0]
-            assert blank["advance"] > 0, blank
-            assert blank["status"] == "fail" and "blank_label" in blank["failed"], blank
-            assert evaluate(blank, minimum_contrast=1)["status"] == "fail"
+            visible = read("#single")["items"][0]
+            assert visible["status"] == "pass" and visible["label"] == visible_label, visible
         finally:
             target.evaluate("(e, value) => e.textContent = value", original_text)
         assert read()["status"] == "pass"
