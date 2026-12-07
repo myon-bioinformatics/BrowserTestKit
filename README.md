@@ -285,6 +285,12 @@ gradients, strokes, clipping paths, masks, filters, and `textLength` compression
 never pass. This observes computed paint, not screenshot pixels or glyph quality.
 Keep overlap, viewport clipping, and occlusion in `platform_adapter.layout_checkpoint`,
 and expected content, identifiers, and semantic relationships in the consumer.
+For consumers that intentionally permit overlapping labels,
+`platform_adapter.evaluate_layout_checkpoint(receipt, allow_overlap=True)`
+evaluates the existing receipt without another browser call. The strict default
+rejects overlap; permitting overlap accepts only witnessed pairwise overlaps.
+The original geometry and failure evidence stay intact, and clipping,
+missing elements, incomplete sampling and requested occlusion checks still fail.
 
 For SVG renderers with an explicit paper/plot rectangle, specify
 `background_kind="svg_rect"` and a selector identifying one direct rect child

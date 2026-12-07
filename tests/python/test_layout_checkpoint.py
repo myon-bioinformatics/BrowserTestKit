@@ -300,6 +300,51 @@ def test_scaled_svg_text_uses_viewport_geometry_not_css_scroll_boxes(checkpoint_
 
 
 @pytest.mark.browser
+def test_overlap_policy_reuses_real_receipt_without_waiving_clipping(checkpoint_page):
+    from copy import deepcopy
+
+    page = checkpoint_page
+    page.set_content("""<!doctype html><style>body{margin:0}</style>
+        <svg width="280" height="112" style="overflow:hidden">
+          <text id="a" x="24" y="40" font-size="16">ABC123</text>
+          <text id="b" x="24" y="40" font-size="16">関係ABC</text>
+        </svg>""")
+    receipt = pa.layout_checkpoint(page, ["#a", "#b"], targets=[], duration_ms=48)
+    assert receipt["complete"] and receipt["failed"] == ["overlap:#a:#b"], receipt
+    original = deepcopy(receipt)
+    strict = pa.evaluate_layout_checkpoint(receipt)
+    allowed = pa.evaluate_layout_checkpoint(receipt, allow_overlap=True)
+    assert not strict["ok"] and strict["failed"] == receipt["failed"]
+    assert allowed["ok"] and allowed["accepted"] == receipt["failed"]
+    assert not allowed["failed"] and receipt == original
+    assert receipt["overlaps"] and not receipt["ok"]
+
+    page.locator("svg").evaluate("e => e.setAttribute('width', '40')")
+    clipped = pa.layout_checkpoint(page, ["#a", "#b"], targets=[], duration_ms=48)
+    result = pa.evaluate_layout_checkpoint(clipped, allow_overlap=True)
+    assert clipped["complete"] and not result["ok"], clipped
+    assert result["accepted"] == ["overlap:#a:#b"]
+    assert {"clipped:#a", "clipped:#b"} <= set(result["failed"])
+
+
+def test_overlap_policy_never_passes_incomplete_or_inconsistent_receipts():
+    incomplete = {"complete": False, "ok": False, "failed": ["sampling_timeout"],
+                  "events": [{"reason": "sampling_timeout", "overlaps": []}], "overlaps": []}
+    assert not pa.evaluate_layout_checkpoint(incomplete, allow_overlap=True)["ok"]
+    missing = {"complete": True, "ok": False, "failed": ["missing_or_ambiguous:#a"],
+               "events": [{"reason": "missing_or_ambiguous:#a", "overlaps": []}], "overlaps": []}
+    assert not pa.evaluate_layout_checkpoint(missing, allow_overlap=True)["ok"]
+    unsupported = {"complete": True, "ok": False, "failed": ["overlap:#a:#b"],
+                   "events": [{"reason": "overlap:#a:#b", "overlaps": []}], "overlaps": []}
+    assert not pa.evaluate_layout_checkpoint(unsupported, allow_overlap=True)["ok"]
+    for invalid in ({}, {**incomplete, "ok": True}, {**missing, "events": []}):
+        with pytest.raises(ValueError):
+            pa.evaluate_layout_checkpoint(invalid, allow_overlap=True)
+    with pytest.raises(ValueError, match="allow_overlap"):
+        pa.evaluate_layout_checkpoint(missing, allow_overlap=1)
+
+
+@pytest.mark.browser
 def test_html_scroll_clipping_still_fails(checkpoint_page):
     page = checkpoint_page
     page.set_content("""<!doctype html><style>body{margin:0}</style>

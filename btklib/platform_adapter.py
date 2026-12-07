@@ -231,6 +231,51 @@ def layout_checkpoint(page, selectors, *, duration_ms=250, reference=None, targe
     return page.evaluate(FRAME_LAYOUT_JS, {**options, "elements": options["selectors"], "six_points": True})
 
 
+def evaluate_layout_checkpoint(receipt, *, allow_overlap=False) -> dict:
+    """Apply an overlap acceptance policy to an existing layout checkpoint.
+
+    The receipt is never mutated; accepted overlaps retain their original
+    witnesses. Incomplete sampling, missing elements and all other failures
+    still fail, including occlusion when hit testing is requested.
+    """
+    if type(allow_overlap) is not bool:
+        raise ValueError("allow_overlap must be true or false")
+    if (not isinstance(receipt, dict)
+            or type(receipt.get("complete")) is not bool
+            or type(receipt.get("ok")) is not bool
+            or not isinstance(receipt.get("failed"), list)
+            or not all(isinstance(reason, str) and reason for reason in receipt["failed"])
+            or not isinstance(receipt.get("events"), list)
+            or not all(isinstance(event, dict) for event in receipt["events"])
+            or not isinstance(receipt.get("overlaps"), list)):
+        raise ValueError("expected a layout checkpoint receipt")
+    failed = receipt["failed"]
+    if (len(failed) != len(set(failed))
+            or [event.get("reason") for event in receipt["events"]] != failed
+            or receipt["ok"] != (receipt["complete"] and not failed)):
+        raise ValueError("inconsistent layout checkpoint receipt")
+    accepted = []
+    remaining = []
+    for event in receipt["events"]:
+        reason = event["reason"]
+        witnesses = event.get("overlaps", [])
+        # Only a reason with an actual pairwise witness can be waived.
+        if (allow_overlap and reason.startswith("overlap:")
+                and isinstance(witnesses, list) and witnesses
+                and all(isinstance(w, dict)
+                        and isinstance(w.get("selectors"), list)
+                        and len(w["selectors"]) == 2
+                        and all(isinstance(s, str) and s for s in w["selectors"])
+                        and reason == "overlap:" + ":".join(w["selectors"])
+                        for w in witnesses)):
+            accepted.append(reason)
+        else:
+            remaining.append(reason)
+    return {"ok": receipt["complete"] and not remaining,
+            "complete": receipt["complete"], "allow_overlap": allow_overlap,
+            "failed": remaining, "accepted": accepted}
+
+
 def load_adapters(path: str | Path) -> dict[str, dict]:
     """Every adapter in one JSON file, by id: a single ``btk-platform-adapter/1`` object, or a set.
 
