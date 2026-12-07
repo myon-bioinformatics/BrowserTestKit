@@ -106,7 +106,7 @@ def browser_matrix_html(report: dict) -> str:
         body.append('<tr>' + ''.join(row) + '</tr>')
     return (
         '<!doctype html><meta charset="utf-8"><title>Browser matrix</title><style>'
-        'body{font:13px system-ui,sans-serif;margin:16px}table{border-collapse:collapse}'
+        'body{font:13px Meiryo,メイリオ,sans-serif;margin:16px}table{border-collapse:collapse}'
         'th,td{border:1px solid #ccc;padding:4px;vertical-align:top;text-align:center}'
         '.missing{background:#eee;color:#666}</style>'
         f'<p>Reference: {esc(report["reference"])}. Differences are tile-level hints.</p>'

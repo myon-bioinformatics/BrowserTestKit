@@ -559,7 +559,7 @@ def render_svg_overlay(
 
     lines = [
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {_svg_number(width)} {_svg_number(height)}" width="{_svg_number(width)}" height="{_svg_number(height)}">',
-        f'  <style>.btk-badge {{ font-family: sans-serif; font-size: 12px; font-weight: bold; fill: #ffffff; }}</style>',
+        f'  <style>.btk-badge {{ font-family: Meiryo, メイリオ, sans-serif; font-size: 12px; font-weight: bold; fill: #ffffff; }}</style>',
     ]
 
     for item in items:
