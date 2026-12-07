@@ -167,7 +167,9 @@ def _evaluate(observation, minimum_css_px, minimum_contrast):
             unsupported.append("line_unsupported")
     else:
         label = result.get("label")
-        if not isinstance(label, str) or not label.strip():
+        # These zero-width format controls alone cannot supply a visible label.
+        if not isinstance(label, str) or not any(
+                not char.isspace() and char not in "\u200b\u200c\u200d\u2060\ufeff" for char in label):
             failed.append("blank_label")
         if not _number(font) or font < minimum_css_px:
             failed.append("font_css_px")
@@ -205,7 +207,8 @@ def observe_svg_text(locator, *, background_selector, minimum_css_px, minimum_co
     """Read selected SVG text/tspan nodes through a synchronous Playwright locator.
 
     Pure tspan groups retain every line and report their minimum font size and
-    contrast. Empty and whitespace-only leaves fail even with positive advance.
+    contrast. Leaves containing only whitespace and selected zero-width format
+    controls fail even with positive advance. This is not glyph coverage.
     Unsupported paint/compositing never passes. ``font_css_px`` is a
     conservative transformed em size, not glyph height or a legibility score.
     For background_kind="svg_rect", the selector must identify a single
