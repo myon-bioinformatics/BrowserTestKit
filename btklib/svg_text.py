@@ -166,6 +166,9 @@ def _evaluate(observation, minimum_css_px, minimum_contrast):
         if any(line["unsupported"] for line in lines):
             unsupported.append("line_unsupported")
     else:
+        label = result.get("label")
+        if not isinstance(label, str) or not label.strip():
+            failed.append("blank_label")
         if not _number(font) or font < minimum_css_px:
             failed.append("font_css_px")
         if not result.get("visible"):
@@ -202,7 +205,8 @@ def observe_svg_text(locator, *, background_selector, minimum_css_px, minimum_co
     """Read selected SVG text/tspan nodes through a synchronous Playwright locator.
 
     Pure tspan groups retain every line and report their minimum font size and
-    contrast. Unsupported paint/compositing never passes. ``font_css_px`` is a
+    contrast. Empty and whitespace-only leaves fail even with positive advance.
+    Unsupported paint/compositing never passes. ``font_css_px`` is a
     conservative transformed em size, not glyph height or a legibility score.
     For background_kind="svg_rect", the selector must identify a single
     preceding, axis-aligned, unrounded, opaque direct rect child of the nearest
