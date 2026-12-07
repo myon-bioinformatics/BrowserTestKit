@@ -107,8 +107,8 @@ jobs:
           node-version: '26'
       - name: Prepare and install the fixed 30-package Node browser environment
         env:
-          NANO_PARENT_REV: b22a4a5a999a75290b0e29a787d10b3d0efd2a41
-          NANO_HELPER_SHA256: 1a516099fecdbe605d7c7c8327ae9ebd78ba2be5ad50cceaba8b9ba0c53fd87c
+          NANO_PARENT_REV: 595c53c41637be44ff848684af82f11e279ed60c
+          NANO_HELPER_SHA256: fe5d9cf1249ed9b1a49c1a97d7ccc6558b36c605a292a5414a3acc76ca5ee62b
         run: python3 -I -B -S scripts/ci_checks.py prepare-nano-node
       - name: Check system libraries (dry run, no changes)
         id: deps_check
