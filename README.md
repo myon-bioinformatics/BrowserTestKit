@@ -177,7 +177,7 @@ repair status; the first record covers flutter_navigation_basic PR #128 (merged)
 
 ### Provenance
 
-The initial rules were distilled from working patterns and incidents in `mcp-toolcall-lab`, `flutter_navigation_basic`, `PySaiyanWeBoo`, `markdown`, and `Ironmate`.
+The initial rules were distilled from working patterns and incidents in `MAKIMONO`, `flutter_navigation_basic`, `PySaiyanWeBoo`, `markdown`, and `Ironmate`.
 
 Notable portable lessons include WebKit producing a PNG before a non-zero shutdown, browser-config/install parity tests, exact Playwright CLI argv regression tests, staged visual-regression rollout, `python -m playwright screenshot` for simple Python CLI capture, and keeping Stagehand separate from deterministic Playwright.
 
