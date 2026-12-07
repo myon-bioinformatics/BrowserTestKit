@@ -54,12 +54,12 @@ def test_refuses_module_outside_the_direct_btklib_package(tmp_path, module):
     step = {"label": "CLI", "argv": ["python", "-S", "-m", module],
             "expect_stdout_contains": "usage:"}
     with pytest.raises(ValueError, match="direct btklib"):
-        capture.execute(tmp_path, step, njs_launch=None, timeout=5)
+        capture.execute(tmp_path, step, timeout=5)
 
 
 def test_render_reuses_pswb_terminal_document(tmp_path):
     plan, gif = prepare(tmp_path)
-    record = capture.execute(tmp_path, capture.load_plan(plan)[0], njs_launch=None, timeout=5)
+    record = capture.execute(tmp_path, capture.load_plan(plan)[0], timeout=5)
     shots = capture.render([record], tmp_path)
     document = (tmp_path / "step-01.html").read_text()
     assert shots == [{"label": "実行", "url": "/step-01.html",
@@ -104,18 +104,23 @@ def test_refuses_arbitrary_shell_and_missing_assertion(tmp_path):
         capture.load_plan(plan)
 
 
-def test_real_node_requires_shared_launcher_not_a_parallel_runner(tmp_path):
+def test_real_node_runs_through_the_locked_cli_args(tmp_path):
+    from btklib import evidence_gif
+    try:
+        evidence_gif.cli_args.resolve_node()
+    except FileNotFoundError:
+        pytest.skip("Node 26+ not available")
     (tmp_path / "real.mjs").write_text('console.log("REAL JS")\n')
     step = {"label": "JS", "argv": ["node", "real.mjs"],
             "expect_stdout_contains": "REAL JS"}
-    with pytest.raises(ValueError, match="njs_launch"):
-        capture.execute(tmp_path, step, njs_launch=None, timeout=5)
+    record = capture.execute(tmp_path, step, timeout=10)
+    assert record["exit_code"] == 0 and record["passed"]
 
 
 def test_python_failure_preserves_exit_and_stderr(tmp_path):
     plan, _ = prepare(tmp_path, script='import sys\nprint("error", file=sys.stderr)\nsys.exit(7)\n',
                       fragment="REAL RESULT")
-    step = capture.execute(tmp_path, capture.load_plan(plan)[0], njs_launch=None, timeout=5)
+    step = capture.execute(tmp_path, capture.load_plan(plan)[0], timeout=5)
     assert step["exit_code"] == 7 and step["stderr"].strip() == "error"
     assert step["passed"] is False
 
@@ -123,4 +128,4 @@ def test_python_failure_preserves_exit_and_stderr(tmp_path):
 def test_timeout_rejects_stuck_program(tmp_path):
     plan, _ = prepare(tmp_path, script='import time\ntime.sleep(4)\n')
     with pytest.raises(__import__("subprocess").TimeoutExpired):
-        capture.execute(tmp_path, capture.load_plan(plan)[0], njs_launch=None, timeout=1)
+        capture.execute(tmp_path, capture.load_plan(plan)[0], timeout=1)

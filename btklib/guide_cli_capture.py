@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Record real repository CLI runs as a PSWB guide terminal GIF.
 
-Execution is CPython or the parent's njs_launch.py (no shell, no fake terminal).
+Execution is CPython or Node 26+ through the locked cli_args (no shell, no fake terminal).
 PSWB renders the captured stdout/stderr; BrowserTestKit evidence_gif records it.
 The resulting page is a recording, not an interactive OS shell or Pyodide session.
 """
@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-import importlib.util
 import json
 from pathlib import Path
 import shlex
@@ -58,7 +57,7 @@ def load_plan(file: Path) -> list[dict]:
     return data["steps"]
 
 
-def execute(root: Path, step: dict, *, njs_launch: Path | None, timeout: int) -> dict:
+def execute(root: Path, step: dict, *, timeout: int) -> dict:
     argv = step["argv"]
     python = argv[0] == "python"
     flags = 2 if python and argv[1] == "-S" else 1
@@ -81,19 +80,10 @@ def execute(root: Path, step: dict, *, njs_launch: Path | None, timeout: int) ->
             command.extend([str(target), *argv[flags + 1:]])
     else:
         target = source(root, argv[flags], (".js", ".mjs", ".cjs"))
-        if njs_launch is None:
-            raise ValueError("Node demos require the existing parent njs_launch.py (--njs-launch)")
-        launcher = njs_launch.resolve()
-        if launcher.is_symlink() or not launcher.is_file() or launcher.name != "njs_launch.py":
-            raise ValueError("expected a regular parent njs_launch.py")
-        spec = importlib.util.spec_from_file_location("_btk_njs_launch", launcher)
-        if spec is None or spec.loader is None:
-            raise ValueError("cannot load parent njs_launch.py")
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        # Delegate Node 26+ discovery/validation to the canonical parent launcher.
-        # Execute in the caller checkout so relative file access matches Python CLI runs.
-        command = module.node_command(str(target), *argv[flags + 1:])
+        from btklib import evidence_gif
+        # Node 26+ discovery/validation belongs to the locked cli_args; run in the caller checkout
+        # so relative file access matches Python CLI runs.
+        command = list(evidence_gif.cli_args.node_command(str(target), *argv[flags + 1:]).argv)
     result = subprocess.run(command, cwd=root, input=b"", stdout=subprocess.PIPE,
                             stderr=subprocess.PIPE, timeout=timeout, check=False, shell=False)
     stdout, stderr = result.stdout, result.stderr
@@ -129,13 +119,12 @@ def render(records: list[dict], site: Path) -> list[dict]:
     return shots
 
 
-def capture(root: Path, plan: Path, out: Path, *, njs_launch: Path | None = None,
-            timeout: int = 20, prepare_only: bool = False) -> bool:
+def capture(root: Path, plan: Path, out: Path, *, timeout: int = 20, prepare_only: bool = False) -> bool:
     steps = load_plan(plan)
     root = root.resolve()
     if not root.is_dir() or out.is_symlink():
         raise ValueError("invalid repository or output")
-    records = [execute(root, step, njs_launch=njs_launch, timeout=timeout) for step in steps]
+    records = [execute(root, step, timeout=timeout) for step in steps]
     out.parent.mkdir(parents=True, exist_ok=True)
     receipt = out.with_name(out.stem + "-cli.json")
     receipt.write_text(json.dumps({"schema": SCHEMA, "steps": records}, ensure_ascii=False, indent=2) + "\n",
@@ -160,14 +149,13 @@ def main(argv=None) -> int:
     parser.add_argument("--plan", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--root", type=Path, default=Path("."))
-    parser.add_argument("--njs-launch", type=Path, help="existing parent njs_launch.py for Node CLI steps")
     parser.add_argument("--timeout", type=int, default=20)
     parser.add_argument("--prepare-only", action="store_true", help="validate genuine commands without Chromium")
     args = parser.parse_args(argv)
     if not 1 <= args.timeout <= 60:
         parser.error("--timeout must be 1-60 seconds")
     try:
-        return 0 if capture(args.root, args.plan, args.out, njs_launch=args.njs_launch,
+        return 0 if capture(args.root, args.plan, args.out,
                             timeout=args.timeout, prepare_only=args.prepare_only) else 1
     except (OSError, ValueError, subprocess.TimeoutExpired, subprocess.SubprocessError) as error:
         print(f"guide CLI capture: {error}", file=sys.stderr)
