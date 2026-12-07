@@ -3,7 +3,7 @@ requires = ["setuptools>=64"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "browser-test-kit-tools"
+name = "browsertestkit"
 version = "0.1.0"
 description = "Standalone btk and the btklib specialist package"
 requires-python = ">=3.12"
@@ -45,6 +45,6 @@ btklib = ["*.mjs", "*.js"]
 
 [tool.setuptools.data-files]
 
-"share/browser-test-kit/pillow_min" = ["vendor/pillow_min/pillow_min.py", "vendor/pillow_min/myon-bioinformatics-LICENSE"]
+"share/browsertestkit/pillow_min" = ["vendor/pillow_min/pillow_min.py", "vendor/pillow_min/myon-bioinformatics-LICENSE"]
 # 🔗 evidence_gif's links (cli_args.github_links / remote_repository / ls_remote), found by evidence_gif._sibling when installed.
-"share/browser-test-kit/cli_args" = ["vendor/cli_args.py", "vendor/cli_args-LICENSE"]
+"share/browsertestkit/cli_args" = ["vendor/cli_args.py", "vendor/cli_args-LICENSE"]

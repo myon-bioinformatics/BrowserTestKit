@@ -10,7 +10,7 @@ from importlib.metadata import PackageNotFoundError, distribution
 from pathlib import Path
 
 _ROOT = Path(__file__).resolve().parent.parent
-_DATA = "share/browser-test-kit/pillow_min/pillow_min.py"
+_DATA = "share/browsertestkit/pillow_min/pillow_min.py"
 _CHECKOUT = _ROOT / "vendor/pillow_min/pillow_min.py"
 
 
@@ -20,7 +20,7 @@ def _backend_path():
         return _CHECKOUT
     # Wheel RECORD locates data for normal, virtualenv and --prefix installs.
     try:
-        installed = distribution("browser-test-kit-tools")
+        installed = distribution("browsertestkit")
     except PackageNotFoundError:
         return _CHECKOUT
     for entry in installed.files or ():

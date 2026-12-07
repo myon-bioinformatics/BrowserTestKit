@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Thin, dependency-free launcher for terminal-browser.
 
-Keeps terminal-browser optional: browser-test-kit can validate the integration
+Keeps terminal-browser optional: BrowserTestKit can validate the integration
 without requiring a graphical/kitty-capable terminal in every CI runner.
 
 The shared stdlib-only btk_events module is required for JSONL evidence.

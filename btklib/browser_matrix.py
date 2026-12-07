@@ -4,7 +4,7 @@ Transferred from Ironmate's ``browser_matrix.py`` so BrowserTestKit owns the
 cross-browser screenshot matrix, tiling, and RGB MAE/RMSE tile comparison
 directly using its vendored ``pillow_min`` (stdlib only).
 
-Reads a browser-test-kit ``platform-apps`` result tree (any depth), where each
+Reads a BrowserTestKit ``platform-apps`` result tree (any depth), where each
 screenshot sits at ``.../<page>/<OS>-<browser>-<profile>/<shot>.png``, and writes:
 
 - ``sheet.png``: rows = pages, columns = environments, one tile each (empty = gray);
@@ -14,7 +14,7 @@ screenshot sits at ``.../<page>/<OS>-<browser>-<profile>/<shot>.png``, and write
 
 Tiles are area-sampled to a common width and cropped or padded (white) to a common
 height, because device pixel ratios differ (iPhone 3x, Pixel 2.625x). Tile size and gap
-default to 8 px multiples, like browser-test-kit's default width grid; any size in
+default to 8 px multiples, like BrowserTestKit's default width grid; any size in
 range works when another value fits the question better (``--tile``, ``--gap``). The difference
 is RGB MAE/RMSE between tiles, a screen-level hint for "this engine draws the page
 differently", not a pixel-exact regression gate. Standard library only.
@@ -263,7 +263,7 @@ def write(out, report, sheet, tiles):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument('root', type=Path, help='browser-test-kit app-results tree')
+    parser.add_argument('root', type=Path, help='BrowserTestKit app-results tree')
     parser.add_argument('--out', '-o', '--output', type=Path, dest='out',
                         help='new directory for the sheet, tiles and report (required unless --list)')
     parser.add_argument('--page', action='append', help='page-name glob; repeat for OR')

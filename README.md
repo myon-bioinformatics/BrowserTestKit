@@ -14,7 +14,7 @@ Cross-browser testing reference kit for Playwright Node/Python, screenshots, mob
 
 ## Name origin
 
-The name says what it is: a kit of tools for testing and observing with a browser. It was formerly named browser-test-kit, and the `btk` abbreviation is kept for the CLI and environment variables.
+The name says what it is: a kit of tools for testing and observing with a browser. `btk` is the short name of the CLI and environment variables; the Python distribution is `browsertestkit`.
 
 ## Scope
 

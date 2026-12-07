@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""btk: browser-test-kit's stdlib-only operations in one file.
+"""btk: BrowserTestKit's stdlib-only operations in one file.
 
 Commands:
   js-search inventory JavaScript files and locate literal imports in JS and HTML

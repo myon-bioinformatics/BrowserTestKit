@@ -289,7 +289,7 @@ def _cmd_recreate_vendor_staging(_args: argparse.Namespace) -> int:
 
 
 def _cmd_verify_base_metadata(_args: argparse.Namespace) -> int:
-    meta = importlib.metadata.metadata("browser-test-kit-tools")
+    meta = importlib.metadata.metadata("browsertestkit")
     assert meta["Requires-Python"] == ">=3.12", meta["Requires-Python"]
     assert meta.get_all("Requires-Dist", []) == [], meta.get_all("Requires-Dist", [])
     return 0
@@ -445,7 +445,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("recreate-vendor-staging", help="Recreate locked vendor files in a staging dir and replace atomically.")
     p.set_defaults(func=_cmd_recreate_vendor_staging)
 
-    p = sub.add_parser("verify-base-metadata", help="Verify browser-test-kit-tools has no runtime dependencies.")
+    p = sub.add_parser("verify-base-metadata", help="Verify the browsertestkit distribution has no runtime dependencies.")
     p.set_defaults(func=_cmd_verify_base_metadata)
 
     p = sub.add_parser("sync-pages-marks", help="Sync CaChereCyCle marks into _site/marks for GitHub Pages.")

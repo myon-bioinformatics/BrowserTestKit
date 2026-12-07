@@ -6,7 +6,7 @@ This does **nothing** unless explicitly loaded and given ``--btk-events``:
     pytest -p btklib.pytest_btk_events --btk-events test-results/btk-events.jsonl
 
 There is deliberately no ``conftest.py`` anywhere in this kit that would load
-this plugin implicitly -- browser-test-kit is used across projects, and a
+this plugin implicitly -- BrowserTestKit is used across projects, and a
 pytest plugin that starts writing files just because it is importable would
 surprise every one of them. Loading it with ``-p`` and PYTHONPATH pointing at
 ``tools/`` (or installing it) is the only way it activates; without

@@ -114,11 +114,11 @@ import btk
 def _load_cli_args():
     """Load the locked CLI dependency from checkout or wheel data."""
     root = PACKAGE.parent
-    places = [root / "vendor/cli_args.py", root / "share/browser-test-kit/cli_args/cli_args.py"]
+    places = [root / "vendor/cli_args.py", root / "share/browsertestkit/cli_args/cli_args.py"]
     with contextlib.suppress(importlib.metadata.PackageNotFoundError):
-        installed = importlib.metadata.distribution("browser-test-kit-tools")
+        installed = importlib.metadata.distribution("browsertestkit")
         places += [Path(installed.locate_file(f)) for f in installed.files or ()
-                   if f.as_posix().endswith("share/browser-test-kit/cli_args/cli_args.py")]
+                   if f.as_posix().endswith("share/browsertestkit/cli_args/cli_args.py")]
     path = next((place for place in places if place.is_file()), None)
     if path is None:
         raise FileNotFoundError("locked cli_args.py is missing")
@@ -1061,7 +1061,7 @@ def link(module: str, root: Path | str = ".") -> str:
     repository (cli_args.ls_remote), else ``module`` itself (PyPI)."""
     owners = []
     with contextlib.suppress(Exception):
-        source = json.loads(importlib.metadata.distribution("browser-test-kit-tools").read_text("direct_url.json"))["url"]
+        source = json.loads(importlib.metadata.distribution("browsertestkit").read_text("direct_url.json"))["url"]
         owners += re.findall(r"github\.com[/:]([^/]+)/", source)
     owners += [found.partition("/")[0] for found in (cli_args.remote_repository(PACKAGE), cli_args.remote_repository(root)) if found]
     for owner in dict.fromkeys(owners):
