@@ -9,7 +9,7 @@ workflow definitions remain unchanged.
 
 The common helper is pinned to the [merged parent source](https://github.com/myon-bioinformatics/myon-bioinformatics/blob/3128b4019b9949a6ccc80c686cd84c93f04af119/tools/nano_node.py).
 The exact child snapshot is
-[`111f6d78befae28acfb198a45b72e5aa0e59dcde`](https://github.com/myon-bioinformatics/browser-test-kit/tree/111f6d78befae28acfb198a45b72e5aa0e59dcde).
+[`111f6d78befae28acfb198a45b72e5aa0e59dcde`](https://github.com/myon-bioinformatics/BrowserTestKit/tree/111f6d78befae28acfb198a45b72e5aa0e59dcde).
 Its 221 non-root lock records project to **30**, including the existing test
 runner; this is not the smaller 27-record reader-only analysis. All 30 complete
 records and the uuid/minimatch overrides remain unchanged. Only linkedom's

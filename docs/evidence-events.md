@@ -230,7 +230,7 @@ The two schemas stay separate.
 
 This is the small follow-up to shared Issue
 [myon-bioinformatics#22](https://github.com/myon-bioinformatics/myon-bioinformatics/issues/22)
-and [PR #36's follow-up](https://github.com/myon-bioinformatics/browser-test-kit/pull/36#issuecomment-5947650447).
+and [PR #36's follow-up](https://github.com/myon-bioinformatics/BrowserTestKit/pull/36#issuecomment-5947650447).
 It provides a regression guard against failure-layer flattening and evidence
 masking the original failure. A reusable learning/incident record still
 requires explicit review of provenance, failure layer, fix and regression
