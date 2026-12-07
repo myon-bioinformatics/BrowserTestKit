@@ -328,16 +328,21 @@ def test_overlap_policy_reuses_real_receipt_without_waiving_clipping(checkpoint_
 
 
 def test_overlap_policy_never_passes_incomplete_or_inconsistent_receipts():
-    incomplete = {"complete": False, "ok": False, "failed": ["sampling_timeout"],
-                  "events": [{"reason": "sampling_timeout", "overlaps": []}], "overlaps": []}
+    sample = {"selectors": ["#a"], "frames": 2, "boxes": [BOX],
+              "complete": True, "ok": True, "failed": [], "events": [], "overlaps": []}
+    assert pa.evaluate_layout_checkpoint(sample)["ok"]
+    incomplete = {**sample, "complete": False, "frames": 0, "boxes": [],
+                  "ok": False, "failed": ["sampling_timeout"],
+                  "events": [{"reason": "sampling_timeout", "overlaps": []}]}
     assert not pa.evaluate_layout_checkpoint(incomplete, allow_overlap=True)["ok"]
-    missing = {"complete": True, "ok": False, "failed": ["missing_or_ambiguous:#a"],
-               "events": [{"reason": "missing_or_ambiguous:#a", "overlaps": []}], "overlaps": []}
+    missing = {**sample, "boxes": [], "ok": False, "failed": ["missing_or_ambiguous:#a"],
+               "events": [{"reason": "missing_or_ambiguous:#a", "overlaps": []}]}
     assert not pa.evaluate_layout_checkpoint(missing, allow_overlap=True)["ok"]
-    unsupported = {"complete": True, "ok": False, "failed": ["overlap:#a:#b"],
-                   "events": [{"reason": "overlap:#a:#b", "overlaps": []}], "overlaps": []}
+    unsupported = {**sample, "ok": False, "failed": ["overlap:#a:#b"],
+                   "events": [{"reason": "overlap:#a:#b", "overlaps": []}]}
     assert not pa.evaluate_layout_checkpoint(unsupported, allow_overlap=True)["ok"]
-    for invalid in ({}, {**incomplete, "ok": True}, {**missing, "events": []}):
+    for invalid in ({}, {**incomplete, "ok": True}, {**missing, "events": []},
+                    {**sample, "selectors": []}, {**sample, "frames": 0}, {**sample, "boxes": []}):
         with pytest.raises(ValueError):
             pa.evaluate_layout_checkpoint(invalid, allow_overlap=True)
     with pytest.raises(ValueError, match="allow_overlap"):

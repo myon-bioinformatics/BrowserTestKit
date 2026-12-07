@@ -247,12 +247,21 @@ def evaluate_layout_checkpoint(receipt, *, allow_overlap=False) -> dict:
             or not all(isinstance(reason, str) and reason for reason in receipt["failed"])
             or not isinstance(receipt.get("events"), list)
             or not all(isinstance(event, dict) for event in receipt["events"])
-            or not isinstance(receipt.get("overlaps"), list)):
+            or not isinstance(receipt.get("overlaps"), list)
+            or not isinstance(receipt.get("selectors"), list)
+            or not receipt["selectors"]
+            or not all(isinstance(selector, str) and selector.strip() for selector in receipt["selectors"])
+            or len(set(receipt["selectors"])) != len(receipt["selectors"])
+            or type(receipt.get("frames")) is not int or receipt["frames"] < 0
+            or not isinstance(receipt.get("boxes"), list)
+            or not all(isinstance(box, dict) and isinstance(box.get("selector"), str)
+                       for box in receipt["boxes"])):
         raise ValueError("expected a layout checkpoint receipt")
     failed = receipt["failed"]
     if (len(failed) != len(set(failed))
             or [event.get("reason") for event in receipt["events"]] != failed
-            or receipt["ok"] != (receipt["complete"] and not failed)):
+            or receipt["ok"] != (receipt["complete"] and not failed)
+            or (receipt["complete"] and receipt["frames"] == 0)):
         raise ValueError("inconsistent layout checkpoint receipt")
     accepted = []
     remaining = []
@@ -271,6 +280,10 @@ def evaluate_layout_checkpoint(receipt, *, allow_overlap=False) -> dict:
             accepted.append(reason)
         else:
             remaining.append(reason)
+    if receipt["complete"] and not remaining:
+        observed = [box["selector"] for box in receipt["boxes"]]
+        if observed != receipt["selectors"]:
+            raise ValueError("passing layout needs a box for every declared selector")
     return {"ok": receipt["complete"] and not remaining,
             "complete": receipt["complete"], "allow_overlap": allow_overlap,
             "failed": remaining, "accepted": accepted}
