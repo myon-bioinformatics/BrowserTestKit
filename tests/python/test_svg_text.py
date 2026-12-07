@@ -44,6 +44,9 @@ def test_effective_size_accounts_for_rotation_stretch_shear_and_flattening(matri
     ({"font_size": .05}, "fail", "font_css_px"),
     ({"matrix": None}, "fail", "font_css_px"),
     ({"advance": 0}, "fail", "empty_geometry"),
+    ({"label": ""}, "fail", "blank_label"),
+    ({"label": "   "}, "fail", "blank_label"),
+    ({"label": "\u00a0\u3000"}, "fail", "blank_label"),
     ({"box": {"width": 0, "height": 15}}, "fail", "empty_geometry"),
     ({"fill": "url(#gradient)"}, "unsupported", "solid_srgb_fill_required"),
     ({"fill": "color(display-p3 0 0 0)"}, "unsupported", "solid_srgb_fill_required"),
@@ -219,6 +222,18 @@ def test_browser_observes_lines_and_rejects_size_paint_and_compositing_faults(te
             page.locator("#single").evaluate("e => e.removeAttribute('transform')")
         assert read()["status"] == "pass"
 
+        # Nonbreaking spaces have advance but do not paint a readable label.
+        target = page.locator("#single")
+        original_text = target.text_content()
+        target.evaluate("(e, value) => e.textContent = value", "\u00a0" * 4)
+        try:
+            blank = read("#single")["items"][0]
+            assert blank["advance"] > 0, blank
+            assert blank["status"] == "fail" and "blank_label" in blank["failed"], blank
+            assert evaluate(blank, minimum_contrast=1)["status"] == "fail"
+        finally:
+            target.evaluate("(e, value) => e.textContent = value", original_text)
+        assert read()["status"] == "pass"
         assert read("#missing")["status"] == "fail"
         assert read(background_selector="#missing")["status"] == "unsupported"
         assert read("#ground")["status"] != "pass"
