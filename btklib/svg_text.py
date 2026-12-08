@@ -123,7 +123,7 @@ def _thresholds(minimum_css_px, minimum_contrast):
 
 
 def _rgba(value):
-    match = _RGB.fullmatch(value or "")
+    match = _RGB.fullmatch(value) if isinstance(value, str) else None
     if not match:
         return None
     channels = tuple(float(part) if part is not None else 1.0 for part in match.groups())
@@ -164,11 +164,17 @@ def _evaluate(observation, minimum_css_px, minimum_contrast):
     scale, size = _scale(result.get("matrix")), result.get("font_size")
     font = size * scale if _number(size) and scale is not None else None
     ratio = alpha = None
-    box = result.get("box", {})
+    box = result.get("box")
+    if not isinstance(box, dict) or not all(_number(box.get(key)) for key in ("x", "y", "width", "height")):
+        unsupported.append("invalid_box_evidence")
     if result.get("background_kind") == "svg_rect" and not contains_box(
             result.get("background_box"), box, tolerance=0):
         unsupported.append("background_rect_not_containing_text")
-    if any(not _number(value) or value <= 0 for value in (result.get("advance"), box.get("width"), box.get("height"))):
+    advance = result.get("advance")
+    if not _number(advance):
+        unsupported.append("invalid_advance_evidence")
+    dimensions = (box.get("width"), box.get("height")) if isinstance(box, dict) else ()
+    if any(_number(value) and value <= 0 for value in (advance, *dimensions)):
         failed.append("empty_geometry")
     if lines:
         fonts = [line["font_css_px"] for line in lines]

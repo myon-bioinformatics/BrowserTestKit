@@ -98,6 +98,30 @@ def test_raw_svg_evidence_cannot_pass_when_required_fields_are_missing(field, re
     assert field not in raw
 
 
+
+@pytest.mark.parametrize("changes, reason", [
+    ({"box": None}, "invalid_box_evidence"),
+    ({"box": []}, "invalid_box_evidence"),
+    ({"box": {"width": 100, "height": 15}}, "invalid_box_evidence"),
+    ({"box": {"x": math.nan, "y": 0, "width": 100, "height": 15}}, "invalid_box_evidence"),
+    ({"advance": None}, "invalid_advance_evidence"),
+    ({"advance": True}, "invalid_advance_evidence"),
+    ({"fill": 123}, "solid_srgb_fill_required"),
+    ({"background": []}, "opaque_srgb_background_required"),
+])
+def test_malformed_geometry_and_paint_receipts_are_unsupported(changes, reason):
+    raw = observation(**changes)
+    result = evaluate(raw)
+    assert result["status"] == "unsupported"
+    assert reason in result["unsupported"]
+    assert result["contrast_ratio"] is None
+    assert "status" not in raw
+    group = evaluate(observation(lines=[raw]))
+    assert group["status"] == "unsupported"
+    assert "line_unsupported" in group["unsupported"]
+
+
+
 def test_format_controls_with_visible_content_keep_raw_label():
     label = "日本語\u200dABC"
     result = evaluate(observation(label=label))
@@ -202,6 +226,11 @@ def test_browser_observes_lines_and_rejects_size_paint_and_compositing_faults(te
                 assert field in original
             altered = dict(original, background_visible=False)
             assert evaluate(altered)["status"] == "unsupported"
+            for altered in (dict(original, box=None),
+                            dict(original, box={"width": 100, "height": 15}),
+                            dict(original, advance=None),
+                            dict(original, fill=123)):
+                assert evaluate(altered)["status"] == "unsupported"
             assert evaluate(original)["status"] == "pass"
         assert page.locator("#ground").evaluate("e => e.outerHTML") == markup
 
