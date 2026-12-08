@@ -319,6 +319,21 @@ def test_overlap_policy_reuses_real_receipt_without_waiving_clipping(checkpoint_
     assert not allowed["failed"] and receipt == original
     assert receipt["overlaps"] and not receipt["ok"]
 
+    # Mutate only copies of the native receipt; no additional browser sampling.
+    for altered in ({**receipt, "final_boxes": receipt["final_boxes"][:-1]},
+                    {**receipt, "overlaps": []},
+                    {**receipt, "events": [{**receipt["events"][0], "overlaps": []}]}):
+        with pytest.raises(ValueError):
+            pa.evaluate_layout_checkpoint(altered, allow_overlap=True)
+    for changes in ({"width": 0}, {"height": float("nan")}, {"selectors": ["#a", "#a"]},
+                    {"selectors": ["#a", "#missing"]}):
+        witness = {**receipt["overlaps"][0], **changes}
+        reason = "overlap:" + ":".join(witness["selectors"])
+        altered = {**receipt, "overlaps": [witness], "failed": [reason],
+                   "events": [{**receipt["events"][0], "reason": reason, "overlaps": [witness]}]}
+        assert not pa.evaluate_layout_checkpoint(altered, allow_overlap=True)["ok"]
+    assert receipt == original
+
     page.locator("svg").evaluate("e => e.setAttribute('width', '40')")
     clipped = pa.layout_checkpoint(page, ["#a", "#b"], targets=[], duration_ms=48)
     result = pa.evaluate_layout_checkpoint(clipped, allow_overlap=True)
@@ -328,7 +343,7 @@ def test_overlap_policy_reuses_real_receipt_without_waiving_clipping(checkpoint_
 
 
 def test_overlap_policy_never_passes_incomplete_or_inconsistent_receipts():
-    sample = {"selectors": ["#a"], "frames": 2, "boxes": [BOX],
+    sample = {"selectors": ["#a"], "frames": 2, "boxes": [BOX], "final_boxes": [BOX],
               "complete": True, "ok": True, "failed": [], "events": [], "overlaps": []}
     assert pa.evaluate_layout_checkpoint(sample)["ok"]
     incomplete = {**sample, "complete": False, "frames": 0, "boxes": [],
@@ -342,7 +357,8 @@ def test_overlap_policy_never_passes_incomplete_or_inconsistent_receipts():
                    "events": [{"reason": "overlap:#a:#b", "overlaps": []}]}
     assert not pa.evaluate_layout_checkpoint(unsupported, allow_overlap=True)["ok"]
     for invalid in ({}, {**incomplete, "ok": True}, {**missing, "events": []},
-                    {**sample, "selectors": []}, {**sample, "frames": 0}, {**sample, "boxes": []}):
+                    {**sample, "selectors": []}, {**sample, "frames": 0}, {**sample, "boxes": []},
+                    {**sample, "final_boxes": []}):
         with pytest.raises(ValueError):
             pa.evaluate_layout_checkpoint(invalid, allow_overlap=True)
     with pytest.raises(ValueError, match="allow_overlap"):
