@@ -1271,6 +1271,16 @@ def test_plotly_json_spec_needs_layout_font_family():
     assert scan(json.dumps({"rows": []}), ".json") == (0, [])  # not a figure
 
 
+def test_json_family_counts_only_inside_a_font_object():
+    # 🏷️ a "family" outside a font object is data (word classes, taxonomies), not a typeface
+    rows = {"rows": [{"family": "abbrev"}, {"family": "spatial", "tags": [{"family": "conj"}]}]}
+    assert scan(json.dumps(rows), ".json") == (0, [])
+    nested = {"data": [{"type": "bar", "hoverlabel": {"font": {"family": "Arial"}}, "textfont": {"family": MEIRYO}}],
+              "layout": {"font": {"family": MEIRYO}, "xaxis": {"tickfont": {"family": "Arial"}}}}
+    seen, problems = scan(json.dumps(nested), ".json")
+    assert seen == 4 and [why for _, why in problems] == ["plotly family: Arial (starts with 'arial', not Meiryo)"] * 2
+
+
 def test_inlined_plotly_bundle_is_skipped_but_the_page_around_it_is_checked():
     bundle = "/**\n* plotly.js v4.1.2\n*/\nvar css='font-family:\"Open Sans\",verdana,arial,sans-serif';\nvar f={family:'Open Sans'};"
     page = f"<script>{bundle}</script>\n<style>body{{font-family:{MEIRYO}}}</style>\n<script>Plotly.newPlot('a',[],{{font:{{family:'{MEIRYO}'}}}})</script>"

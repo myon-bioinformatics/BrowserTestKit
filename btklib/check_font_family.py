@@ -68,19 +68,21 @@ def scan(text: str, suffix: str) -> tuple[int, list[tuple[int, str]]]:
         else:
             seen, problems = 0, []
 
-            def visit(value):
+            def visit(value, parent=""):
+                # Plotly keeps a family only inside a font object (font, textfont, tickfont, hoverlabel.font, …);
+                # a "family" anywhere else is ordinary data (a word class, a taxonomy) and not a typeface.
                 nonlocal seen
                 if isinstance(value, dict):
                     for key, child in value.items():
-                        if key == "family" and isinstance(child, str):
+                        if key == "family" and isinstance(child, str) and parent.lower().endswith("font"):
                             seen += 1
                             why = reason(child)
                             if why:
                                 problems.append((1, f"plotly family: {child.strip()[:80]} ({why})"))
-                        visit(child)
+                        visit(child, key)
                 elif isinstance(value, list):
                     for child in value:
-                        visit(child)
+                        visit(child, parent)
 
             visit(spec)
             if isinstance(spec, dict) and isinstance(spec.get("data"), list):
