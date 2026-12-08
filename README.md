@@ -101,13 +101,13 @@ board. They do not certify browser rendering or screenshot pixels.
 - Image diff (`btklib/image_diff.py` / `python -m btklib.image_diff`): **Python 3.12+**, using the vendored stdlib-only `pillow_min.py` backend. Compare two images, or `--compose` a labeled left-right still (default 前 / 後). See [image comparison](docs/image-diff.md).
 - Development, tests, browser integrations, and this repository's **uv project
   environment/lockfile: Python 3.12+**. Use
-  `uv run --locked --python 3.11 pytest tests/python -q -m "not browser"`. Add `--group browser` for browser
+  `uv run --locked --python 3.12 pytest tests/python -q -m "not browser"`. Add `--group browser` for browser
   integration dependencies; `--group pages` (included in `dev`) adds [PySaiyanWeBoo](https://github.com/myon-bioinformatics/PySaiyanWeBoo)'s
   `pysaiyanweboo`, pinned to a commit, which builds the platform-matrix and app-digest pages (`render` / `app_digest.py`;
   `collect` / `merge` / `summary` stay stdlib-only).
 
-The Python support CI checks actual 3.11 stdlib execution and base wheel
-installation without test dependencies, and the complete browserless test suite at the 3.11 floor. Existing browser CI
+The Python support CI checks actual 3.12 stdlib execution and base wheel
+installation without test dependencies, and the complete browserless test suite at the 3.12 floor. Existing browser CI
 continues on its configured newer Python version.
 
 ## Find JavaScript files and loading references
@@ -215,7 +215,7 @@ python -S -m btklib.hit_probe factorize test-results/hit-probe/map.json --rank 3
 ```
 
 - Python is the one implementation. From Node, call it through the vendored launcher: `node vendor/py_launch.cjs --env-var BTK_PYTHON btklib/hit_probe.py factorize map.json --rank 3` (the Node twin `hit_probe.mjs` is gone).
-- Scale accumulation follows Python 3.12+ compensated `sum` (the reference CI uses Python 3.15), then Python's six-decimal rounding. Python 3.11 uses an older summation method, so arbitrary non-dyadic scores can differ at a six-decimal rounding boundary; quarter-step browser scores have identical results on both. A regression covers the modern summation boundary and importing from stdin/eval without running the CLI.
+- Scale accumulation follows Python's compensated `sum` (3.12+; the reference CI uses Python 3.15), then Python's six-decimal rounding. A regression covers the summation boundary and importing from stdin/eval without running the CLI.
 - `tests/python/test_platform.py` maps four targets in `fixtures/hit_probe.html` (plain, rounded, covered by a blocker plus a `pointer-events:none` ghost, rotated) on Chromium, Firefox, and WebKit. It asserts that the map equals an exhaustive probe, uses under half the probes, and that real clicks on cells either side of the boundary match the map. Evidence goes to `test-results/hit-probe/<browser>.json`.
 - Assumption: no feature thinner than the starting stride; the exhaustive comparison is what guards it. Only the computation is borrowed; there is no model or special runtime.
 - Lessons from the first CI runs (PR #57), kept as regression tests:
@@ -247,7 +247,7 @@ Measured mouse/touch `press` for canvas-painted UIs (Flutter Web) and a `watch` 
 
 Browserless mirror tests — several independent implementations (markdown-it / marked, ExcelJS / SheetJS / a stdlib OOXML reader, your own code) must agree on one artifact: [mirror tests](docs/mirror-tests.md) (`btklib/mirror_facts.mjs` / `btklib/mirror_check.py`).
 
-Run these existing comparisons without downloading browsers: `npm ci --ignore-scripts && npm run test:browserless`. Python rules use `uv run --locked pytest -m "not browser"` (3.11+ uv environment; see **Python support** above); real browser tests use `uv run --locked --group browser pytest -m browser`. See [separate execution](docs/mirror-tests.md#separate-browserless-execution).
+Run these existing comparisons without downloading browsers: `npm ci --ignore-scripts && npm run test:browserless`. Python rules use `uv run --locked pytest -m "not browser"` (3.12+ uv environment; see **Python support** above); real browser tests use `uv run --locked --group browser pytest -m browser`. See [separate execution](docs/mirror-tests.md#separate-browserless-execution).
 The same JSON catalog supports stable `@id` names and readiness markers; Python
 sync/async execution reuse one Page for the whole trail.
 

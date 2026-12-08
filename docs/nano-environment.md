@@ -133,7 +133,7 @@ unrelated tests pass; use the unchanged full environment for those tests.
 ## 3. Run both readers and the two original browserless cases
 
 The unchanged test file invokes `python` for its stdlib comparator, so an existing
-Python 3.11+ must also be available under that command name. `python3` above was
+Python 3.12+ must also be available under that command name. `python3` above was
 used for the parent helper. Do not let either command resolve to an unrelated
 environment. No pytest package is needed for these two Node-runner cases.
 
@@ -175,7 +175,7 @@ do not imply faster algorithm execution under Node or a Bun runtime migration.
 
 The reviewed adapter currently supports Linux x86_64 and the official
 `bun-linux-x64` **1.4.4** executable (its bytes are verified), existing Node 26+
-and a Python 3.11+ comparator. Historical Node 24.22.1 measurements predate
+and a Python 3.12+ comparator. Historical Node 24.22.1 measurements predate
 the Node 26 floor; they do not establish Node 26 performance. Node versions
 are separated by cache key.
 The adapter downloads or upgrades **no runtime**. Use the preparation from
@@ -261,7 +261,7 @@ paths follow.
 PR #159 consolidates #152, #156 and #163. The two dispatch-only workflows,
 fanout/experiment/Docker tools and their obsolete guides are removed.
 The retained path is `btklib/nano_bun.py`: Bun installs the pinned snapshot,
-then real Node 26+ executes the unchanged tests. Python 3.11+ is required.
+then real Node 26+ executes the unchanged tests. Python 3.12+ is required.
 No dependency or new workflow is added. CI cache saves remain main-only.
 
 #### Run

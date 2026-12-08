@@ -12,7 +12,7 @@ class StdlibSupport(unittest.TestCase):
         importlib.import_module("btk")
         for source in sorted((ROOT / "btklib").glob("*.py")):
             if source.name == "pytest_btk_events.py":
-                continue  # Explicit pytest plugin belongs to the 3.11+ dev lane.
+                continue  # Explicit pytest plugin belongs to the 3.12+ dev lane.
             with self.subTest(module=source.stem):
                 importlib.import_module("btklib." + source.stem)
 
