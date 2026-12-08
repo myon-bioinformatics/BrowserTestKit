@@ -367,6 +367,57 @@ def test_receipt_replay_accepts_complete_and_failed_prefix_without_navigation():
     assert (plan, receipt) == before
 
 
+def test_empty_exception_message_preserves_failed_prefix_in_replay_and_bridge(monkeypatch):
+    page = Page()
+    plan = m.resolve('🏠 ↔ 🗺', LEGACY)
+
+    def check(page, step):
+        if step['index'] == 1:
+            raise AssertionError()
+
+    with pytest.raises(m.TrailExecutionError) as caught:
+        m.walk(page, '🏠 ↔ 🗺', LEGACY, check=check)
+    receipt = caught.value.receipt
+    assert receipt['completed'] == 1 and not receipt['ok']
+    assert receipt['error'] == {'index': 1, 'route': '/hub', 'phase': 'verify',
+                                'message': '', 'type': 'AssertionError'}
+    assert m.validate_receipt(plan, receipt) is receipt
+    monkeypatch.setattr(subprocess, 'run', lambda *a, **kw: SimpleNamespace(
+        stdout=json.dumps(receipt), stderr='', returncode=1))
+    assert m.run_plan(plan) == {**receipt, 'backend': 'python', 'browser': 'chromium', 'exit_code': 1}
+    assert page.visits == [step['url'] for step in plan[:2]]
+
+
+def test_empty_cleanup_message_preserves_completed_steps_in_failed_receipt():
+    plan = m.resolve('🏠 ↔ 🗺', LEGACY)
+    receipt = m.walk(Page(), '🏠 ↔ 🗺', LEGACY)
+    verified = copy.deepcopy(receipt['steps'])
+
+    def close():
+        raise RuntimeError()
+
+    m._close_result(receipt, close)
+    assert m.validate_receipt(plan, receipt) is receipt
+    assert not receipt['ok'] and receipt['completed'] == len(plan)
+    assert receipt['steps'] == verified
+    assert receipt['error'] == {'phase': 'cleanup', 'message': ''}
+
+
+@pytest.mark.parametrize('error', [
+    {'message': ''},
+    {'phase': '', 'message': ''},
+    {'phase': None, 'message': ''},
+    {'phase': False, 'message': ''},
+    {'phase': 'verify'},
+    {'phase': 'verify', 'message': None},
+    {'phase': 'verify', 'message': False},
+])
+def test_failure_receipt_requires_nonempty_phase_and_string_message(error):
+    plan = m.resolve('🏠 ↔ 🗺', LEGACY)
+    with pytest.raises(ValueError, match='phase and message'):
+        m.validate_receipt(plan, m._receipt([], len(plan), error))
+
+
 @pytest.mark.parametrize('mutate', [
     lambda r: r.update(total=True),
     lambda r: r.update(completed=True),
