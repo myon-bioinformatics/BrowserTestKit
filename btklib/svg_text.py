@@ -144,9 +144,23 @@ def _scale(matrix):
 
 def _evaluate(observation, minimum_css_px, minimum_contrast):
     result = dict(observation)
-    unsupported = list(result.get("unsupported", ()))
+    raw_unsupported, raw_lines = result.get("unsupported"), result.get("lines")
+    unsupported = (list(raw_unsupported) if isinstance(raw_unsupported, list)
+                   and all(isinstance(reason, str) and reason for reason in raw_unsupported)
+                   else ["invalid_unsupported_evidence"])
     failed = []
-    lines = [_evaluate(line, minimum_css_px, minimum_contrast) for line in result.get("lines", ())]
+    if not isinstance(raw_lines, list) or not all(isinstance(line, dict) for line in raw_lines):
+        unsupported.append("invalid_line_evidence")
+        raw_lines = []
+    if result.get("background_kind") not in ("css_ancestor", "svg_rect"):
+        unsupported.append("invalid_background_kind")
+    if result.get("background_visible") is False:
+        unsupported.append("background_not_painted")
+    elif result.get("background_visible") is not True:
+        unsupported.append("background_visibility_unverified")
+    if type(result.get("visible")) is not bool:
+        unsupported.append("invalid_visibility_evidence")
+    lines = [_evaluate(line, minimum_css_px, minimum_contrast) for line in raw_lines]
     scale, size = _scale(result.get("matrix")), result.get("font_size")
     font = size * scale if _number(size) and scale is not None else None
     ratio = alpha = None
@@ -173,7 +187,7 @@ def _evaluate(observation, minimum_css_px, minimum_contrast):
             failed.append("blank_label")
         if not _number(font) or font < minimum_css_px:
             failed.append("font_css_px")
-        if not result.get("visible"):
+        if result.get("visible") is False:
             failed.append("invisible")
         background = _rgba(result.get("background"))
         fill = (0.0, 0.0, 0.0, 0.0) if result.get("fill") == "none" else _rgba(result.get("fill"))

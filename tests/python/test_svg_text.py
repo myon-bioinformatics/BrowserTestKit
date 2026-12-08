@@ -16,7 +16,8 @@ def observation(**changes):
     return {"label": "状態ABC123", "font_size": 1, "matrix": [14.4, 0, 0, 14.4],
             "box": {"x": 0, "y": 0, "width": 100, "height": 15}, "advance": 7,
             "visible": True, "fill": "rgb(0, 0, 0)", "fill_opacity": 1, "opacity": 1,
-            "background": "rgb(255, 255, 255)", "unsupported": [], "lines": [], **changes}
+            "background": "rgb(255, 255, 255)", "background_visible": True,
+            "background_kind": "css_ancestor", "unsupported": [], "lines": [], **changes}
 
 
 def evaluate(value, **thresholds):
@@ -60,6 +61,41 @@ def test_measured_failures_and_unsupported_paint_are_distinct(changes, status, r
     result = evaluate(observation(**changes))
     assert result["status"] == status
     assert reason in result["failed"] + result["unsupported"]
+
+
+@pytest.mark.parametrize("field, value, reason", [
+    ("background_visible", False, "background_not_painted"),
+    ("background_visible", None, "background_visibility_unverified"),
+    ("background_visible", 1, "background_visibility_unverified"),
+    ("background_kind", "guess", "invalid_background_kind"),
+    ("visible", "true", "invalid_visibility_evidence"),
+    ("unsupported", None, "invalid_unsupported_evidence"),
+    ("lines", None, "invalid_line_evidence"),
+    ("lines", [None], "invalid_line_evidence"),
+])
+def test_raw_svg_evidence_cannot_pass_when_required_fields_are_invalid(field, value, reason):
+    raw = observation(**{field: value})
+    result = evaluate(raw)
+    assert result["status"] == "unsupported"
+    assert reason in result["unsupported"]
+    assert result["contrast_ratio"] is None
+    assert "status" not in raw
+
+
+@pytest.mark.parametrize("field, reason", [
+    ("background_visible", "background_visibility_unverified"),
+    ("background_kind", "invalid_background_kind"),
+    ("visible", "invalid_visibility_evidence"),
+    ("unsupported", "invalid_unsupported_evidence"),
+    ("lines", "invalid_line_evidence"),
+])
+def test_raw_svg_evidence_cannot_pass_when_required_fields_are_missing(field, reason):
+    raw = observation()
+    del raw[field]
+    result = evaluate(raw)
+    assert result["status"] == "unsupported"
+    assert reason in result["unsupported"]
+    assert field not in raw
 
 
 def test_format_controls_with_visible_content_keep_raw_label():
@@ -157,6 +193,16 @@ def test_browser_observes_lines_and_rejects_size_paint_and_compositing_faults(te
         assert [line["label"] for line in group["lines"]] == ["日本語ABC123", "混合XYZ789"]
         assert single["label"] == "状態ABé"
         assert all(line["contrast_ratio"] >= 4.5 for line in group["lines"])
+        # Re-evaluate only the existing browser receipt; no new locator read.
+        for original in (single, group["lines"][0]):
+            for field in ("background_visible", "background_kind", "visible", "unsupported", "lines"):
+                altered = dict(original)
+                del altered[field]
+                assert evaluate(altered)["status"] == "unsupported", (field, altered)
+                assert field in original
+            altered = dict(original, background_visible=False)
+            assert evaluate(altered)["status"] == "unsupported"
+            assert evaluate(original)["status"] == "pass"
         assert page.locator("#ground").evaluate("e => e.outerHTML") == markup
 
         faults = [
