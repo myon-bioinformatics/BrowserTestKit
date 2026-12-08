@@ -72,6 +72,15 @@ phase, message). Execution stops at the first failure. Only the completed prefix
 is successful; a cleanup error does not replace the primary error.
 Without `--json`, execution prints a compact PASS/FAIL line.
 
+For evidence replay, `validate_receipt(plan, receipt)` checks the independently
+resolved plan against the recorded prefix, including page IDs, ready markers,
+exact observed URLs, step order and integer counts. It accepts structurally
+consistent failure receipts without turning them into successes. The Python
+subprocess bridge uses the same validator. No additional browser execution is
+needed; a consumer may evaluate domain-specific propositions on the validated
+evidence. This verifies consistency, not the authenticity of arbitrary JSON.
+
+
 ## Existing Page and resumable APIs
 
 ```python
