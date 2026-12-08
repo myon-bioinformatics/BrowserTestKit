@@ -248,6 +248,10 @@ def evaluate_layout_checkpoint(receipt, *, allow_overlap=False) -> dict:
             or not isinstance(receipt.get("events"), list)
             or not all(isinstance(event, dict) for event in receipt["events"])
             or not isinstance(receipt.get("overlaps"), list)
+            or not all(isinstance(event.get("overlaps"), list) for event in receipt["events"])
+            or not isinstance(receipt.get("final_boxes"), list)
+            or not all(isinstance(box, dict) and isinstance(box.get("selector"), str)
+                       for box in receipt["final_boxes"])
             or not isinstance(receipt.get("selectors"), list)
             or not receipt["selectors"]
             or not all(isinstance(selector, str) and selector.strip() for selector in receipt["selectors"])
@@ -260,6 +264,7 @@ def evaluate_layout_checkpoint(receipt, *, allow_overlap=False) -> dict:
     failed = receipt["failed"]
     if (len(failed) != len(set(failed))
             or [event.get("reason") for event in receipt["events"]] != failed
+            or receipt["overlaps"] != [w for event in receipt["events"] for w in event["overlaps"]]
             or receipt["ok"] != (receipt["complete"] and not failed)
             or (receipt["complete"] and receipt["frames"] == 0)):
         raise ValueError("inconsistent layout checkpoint receipt")
@@ -274,16 +279,20 @@ def evaluate_layout_checkpoint(receipt, *, allow_overlap=False) -> dict:
                 and all(isinstance(w, dict)
                         and isinstance(w.get("selectors"), list)
                         and len(w["selectors"]) == 2
-                        and all(isinstance(s, str) and s for s in w["selectors"])
+                        and all(isinstance(s, str) and s in receipt["selectors"] for s in w["selectors"])
+                        and w["selectors"][0] != w["selectors"][1]
+                        and all(type(w.get(k)) in (int, float) and math.isfinite(w[k])
+                                for k in ("x", "y", "width", "height"))
+                        and w["width"] > 0 and w["height"] > 0
                         and reason == "overlap:" + ":".join(w["selectors"])
                         for w in witnesses)):
             accepted.append(reason)
         else:
             remaining.append(reason)
     if receipt["complete"] and not remaining:
-        observed = [box["selector"] for box in receipt["boxes"]]
-        if observed != receipt["selectors"]:
-            raise ValueError("passing layout needs a box for every declared selector")
+        for key in ("boxes", "final_boxes"):
+            if [box["selector"] for box in receipt[key]] != receipt["selectors"]:
+                raise ValueError("passing layout needs a box for every declared selector at both endpoints")
     return {"ok": receipt["complete"] and not remaining,
             "complete": receipt["complete"], "allow_overlap": allow_overlap,
             "failed": remaining, "accepted": accepted}
