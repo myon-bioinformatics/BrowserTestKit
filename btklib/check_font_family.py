@@ -97,12 +97,14 @@ def scan(text: str, suffix: str) -> tuple[int, list[tuple[int, str]]]:
     seen, problems = 0, []
     for pattern, kind in ((CSS_FAMILY, "font-family"), (CSS_SHORTHAND, "font"), (PLOTLY_FAMILY, "plotly family")):
         for m in pattern.finditer(text):
-            seen += 1
             value = m.group(2) if pattern is PLOTLY_FAMILY else m.group(1)
+            if pattern is PLOTLY_FAMILY and value.strip().startswith("+"):
+                continue  # "… family: "+name+"…": a closing quote then concatenation, not a family value
+            seen += 1
             why = reason(value)
             if why:
                 problems.append((line_of(text, m.start()), f"{kind}: {value.strip()[:80]} ({why})"))
-    plotly_families = len(PLOTLY_FAMILY.findall(text))
+    plotly_families = sum(1 for m in PLOTLY_FAMILY.finditer(text) if not m.group(2).strip().startswith("+"))
     if suffix in {".html", ".htm", ".js"} and PLOTLY_CALL.search(text) and not plotly_families:
         problems.append((1, "Plotly is used but no figure font family is set (Plotly's default is Open Sans)"))
     return seen, problems

@@ -1271,6 +1271,13 @@ def test_plotly_json_spec_needs_layout_font_family():
     assert scan(json.dumps({"rows": []}), ".json") == (0, [])  # not a figure
 
 
+def test_a_family_word_before_string_concatenation_is_not_a_declaration():
+    # 🧵 "unknown pattern family: "+pyRepr(family)+"…" closes a string literal; the + fragment is code, not a typeface
+    js = 'need(ok, "unknown pattern family: "+pyRepr(family)+"; one of native, screen");'
+    assert scan(js, ".js") == (0, [])
+    assert scan(js + "\nvar f={family:'Arial'};", ".js")[1][0][1].startswith("plotly family: Arial")
+
+
 def test_json_family_counts_only_inside_a_font_object():
     # 🏷️ a "family" outside a font object is data (word classes, taxonomies), not a typeface
     rows = {"rows": [{"family": "abbrev"}, {"family": "spatial", "tags": [{"family": "conj"}]}]}
