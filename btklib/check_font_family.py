@@ -2,6 +2,7 @@
 """Check that generated pages and Plotly figures ask for Meiryo first.
 
     python -S -m btklib.check_font_family FILE_OR_DIR [...]    # .html .css .js .json (a directory is searched)
+    python -S -m btklib.check_font_family artifact.tar          # 📦 a Pages artifact, read in place
 
 It reads the text, not a browser: every CSS `font-family` / `font:` shorthand and every Plotly
 `family` must start with Meiryo, `inherit`, `var(...)` or be a monospace stack (code, pre, kbd).
@@ -13,7 +14,7 @@ declaration at all; 2 input error.
 """
 from __future__ import annotations
 
-import argparse, json, re, sys
+import argparse, json, re, sys, tarfile
 from pathlib import Path
 
 SUFFIXES = {".html", ".htm", ".css", ".js", ".json"}
@@ -107,14 +108,33 @@ def scan(text: str, suffix: str) -> tuple[int, list[tuple[int, str]]]:
     return seen, problems
 
 
-def files(args: list[str]) -> list[Path]:
+def _read(path: Path) -> str:
+    if path.stat().st_size > MAX_BYTES:
+        raise ValueError(f"{path}: larger than {MAX_BYTES // 1024 // 1024} MB")
+    return path.read_text(encoding="utf-8", errors="replace")
+
+
+def files(args: list[str]) -> list[tuple[str, str, object]]:
+    """(label, suffix, read) for every file to check: a directory is searched, and a .tar (a Pages artifact as
+    upload-pages-artifact makes it) is read in place, member by member, without extracting."""
     out = []
     for raw in args:
         path = Path(raw)
         if path.is_dir():
-            out += sorted(p for p in path.rglob("*") if p.is_file() and p.suffix.lower() in SUFFIXES)
+            out += [(str(p), p.suffix.lower(), lambda p=p: _read(p))
+                    for p in sorted(path.rglob("*")) if p.is_file() and p.suffix.lower() in SUFFIXES]
+        elif path.is_file() and path.suffix.lower() == ".tar":
+            with tarfile.open(path) as archive:
+                for member in archive.getmembers():
+                    suffix = Path(member.name).suffix.lower()
+                    if not member.isfile() or suffix not in SUFFIXES:
+                        continue
+                    if member.size > MAX_BYTES:
+                        raise ValueError(f"{raw}:{member.name}: larger than {MAX_BYTES // 1024 // 1024} MB")
+                    text = archive.extractfile(member).read().decode("utf-8", errors="replace")
+                    out.append((f"{raw}:{member.name}", suffix, lambda text=text: text))
         elif path.is_file():
-            out.append(path)
+            out.append((str(path), path.suffix.lower(), lambda path=path: _read(path)))
         else:
             raise ValueError(f"{raw}: no such file or directory")
     if not out:
@@ -125,7 +145,7 @@ def files(args: list[str]) -> list[Path]:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="check_font_family.py", description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("paths", nargs="+", metavar="FILE_OR_DIR", help=".html .css .js .json, or a directory to search")
+    parser.add_argument("paths", nargs="+", metavar="FILE_OR_DIR", help=".html .css .js .json, a directory to search, or a .tar Pages artifact")
     try:
         args = parser.parse_args(argv)
     except SystemExit as stop:          # keep "return the exit code": 0 for --help, 2 for no input
@@ -133,13 +153,11 @@ def main(argv: list[str] | None = None) -> int:
     try:
         paths = files(args.paths)
         total, found = 0, []
-        for path in paths:
-            if path.stat().st_size > MAX_BYTES:
-                raise ValueError(f"{path}: larger than {MAX_BYTES // 1024 // 1024} MB")
-            seen, problems = scan(path.read_text(encoding="utf-8", errors="replace"), path.suffix.lower())
+        for label, suffix, read in paths:
+            seen, problems = scan(read(), suffix)
             total += seen
-            found += [(path, line, why) for line, why in problems]
-    except (OSError, ValueError) as error:
+            found += [(label, line, why) for line, why in problems]
+    except (OSError, ValueError, tarfile.TarError) as error:
         print(f"check_font_family: {error}", file=sys.stderr)
         return 2
     for path, line, why in found[:MAX_SHOWN]:

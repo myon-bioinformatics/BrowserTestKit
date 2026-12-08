@@ -1310,6 +1310,24 @@ def test_nothing_declared_is_a_failure_and_bad_input_is_exit_2(tmp_path, capsys)
     assert cf.main([]) == 2
     assert cf.main([str(tmp_path / "missing.html")]) == 2 and "no such file" in capsys.readouterr().err
     assert cf.main([str(tmp_path / "sub")]) == 2
+
+
+def test_a_pages_artifact_tar_is_read_in_place(tmp_path, capsys):
+    import io, tarfile
+    def artifact(name, members):
+        path = tmp_path / name
+        with tarfile.open(path, "w") as archive:
+            for member, text in members.items():
+                data = text.encode()
+                info = tarfile.TarInfo(member); info.size = len(data)
+                archive.addfile(info, io.BytesIO(data))
+        return str(path)
+    good = artifact("good.tar", {"./index.html": f"<style>body{{font-family:{MEIRYO}}}</style>", "./logo.png": "x"})
+    assert cf.main([good]) == 0 and "pass 1 files, 1 font declarations, 0 problems" in capsys.readouterr().out
+    bad = artifact("bad.tar", {"./guide/index.html": "<style>body{font:16px system-ui,sans-serif}</style>"})
+    assert cf.main([bad]) == 1 and f"{bad}:./guide/index.html:1: font: system-ui" in capsys.readouterr().out
+    (tmp_path / "broken.tar").write_bytes(b"not a tar archive")
+    assert cf.main([str(tmp_path / "broken.tar")]) == 2
     assert cf.main(["--help"]) == 0
 
 
