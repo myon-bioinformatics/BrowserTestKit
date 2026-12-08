@@ -103,7 +103,7 @@ _OBSERVE = r"""(elements, {backgroundSelector, backgroundKind}) => {
       background_kind:backgroundKind,
       background:backgroundStyle ? (backgroundKind === 'svg_rect' ? backgroundStyle.fill : backgroundStyle.backgroundColor) : null,
       background_visible:backgroundVisible, background_box:backgroundBox ? backgroundBox.toJSON() : null,
-      unsupported:[...new Set(unsupported)], lines:spans.map(measure)};
+      unsupported:[...new Set(unsupported)], line_count:spans.length, lines:spans.map(measure)};
   };
   return elements.map(measure);
 }"""
@@ -152,6 +152,9 @@ def _evaluate(observation, minimum_css_px, minimum_contrast):
     if not isinstance(raw_lines, list) or not all(isinstance(line, dict) for line in raw_lines):
         unsupported.append("invalid_line_evidence")
         raw_lines = []
+    line_count = result.get("line_count")
+    if type(line_count) is not int or line_count != len(raw_lines):
+        unsupported.append("invalid_line_count_evidence")
     if result.get("background_kind") not in ("css_ancestor", "svg_rect"):
         unsupported.append("invalid_background_kind")
     if result.get("background_visible") is False:
@@ -226,7 +229,7 @@ def observe_svg_text(locator, *, background_selector, minimum_css_px, minimum_co
                      background_kind="css_ancestor"):
     """Read selected SVG text/tspan nodes through a synchronous Playwright locator.
 
-    Pure tspan groups retain every line and report their minimum font size and
+    Pure tspan groups retain their observed line count and every line, and report their minimum font size and
     contrast. Leaves containing only whitespace and selected zero-width format
     controls fail even with positive advance. This is not glyph coverage.
     Unsupported paint/compositing never passes. ``font_css_px`` is a

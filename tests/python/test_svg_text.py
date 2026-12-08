@@ -17,7 +17,9 @@ def observation(**changes):
             "box": {"x": 0, "y": 0, "width": 100, "height": 15}, "advance": 7,
             "visible": True, "fill": "rgb(0, 0, 0)", "fill_opacity": 1, "opacity": 1,
             "background": "rgb(255, 255, 255)", "background_visible": True,
-            "background_kind": "css_ancestor", "unsupported": [], "lines": [], **changes}
+            "background_kind": "css_ancestor", "unsupported": [],
+            "line_count": len(changes["lines"]) if isinstance(changes.get("lines"), list) else 0,
+            "lines": [], **changes}
 
 
 def evaluate(value, **thresholds):
@@ -72,6 +74,10 @@ def test_measured_failures_and_unsupported_paint_are_distinct(changes, status, r
     ("unsupported", None, "invalid_unsupported_evidence"),
     ("lines", None, "invalid_line_evidence"),
     ("lines", [None], "invalid_line_evidence"),
+    ("line_count", None, "invalid_line_count_evidence"),
+    ("line_count", False, "invalid_line_count_evidence"),
+    ("line_count", -1, "invalid_line_count_evidence"),
+    ("line_count", 1, "invalid_line_count_evidence"),
 ])
 def test_raw_svg_evidence_cannot_pass_when_required_fields_are_invalid(field, value, reason):
     raw = observation(**{field: value})
@@ -88,6 +94,7 @@ def test_raw_svg_evidence_cannot_pass_when_required_fields_are_invalid(field, va
     ("visible", "invalid_visibility_evidence"),
     ("unsupported", "invalid_unsupported_evidence"),
     ("lines", "invalid_line_evidence"),
+    ("line_count", "invalid_line_count_evidence"),
 ])
 def test_raw_svg_evidence_cannot_pass_when_required_fields_are_missing(field, reason):
     raw = observation()
@@ -136,6 +143,19 @@ def test_pure_tspan_groups_keep_the_worst_line_and_all_raw_evidence():
     assert result["contrast_ratio"] == 21
     assert result["lines"][1]["label"] == "細い行123"
     assert value["lines"][1]["font_size"] == .05 and "status" not in value
+
+
+def test_truncated_group_receipt_cannot_hide_a_failed_line():
+    raw = observation(lines=[observation(label="日本語ABC"),
+                             observation(label="細い行123", font_size=.05)])
+    assert evaluate(raw)["status"] == "fail"
+    for remaining in (raw["lines"][:1], []):
+        altered = dict(raw, lines=remaining)
+        result = evaluate(altered)
+        assert result["status"] == "unsupported"
+        assert "invalid_line_count_evidence" in result["unsupported"]
+    assert len(raw["lines"]) == raw["line_count"] == 2
+    assert "status" not in raw
 
 
 @pytest.mark.parametrize("changes", [{"fill": "none"}, {"fill": "rgba(0, 0, 0, 0)"}, {"fill_opacity": 0}])
@@ -217,6 +237,13 @@ def test_browser_observes_lines_and_rejects_size_paint_and_compositing_faults(te
         assert [line["label"] for line in group["lines"]] == ["日本語ABC123", "混合XYZ789"]
         assert single["label"] == "状態ABé"
         assert all(line["contrast_ratio"] >= 4.5 for line in group["lines"])
+        assert group["line_count"] == 2 and single["line_count"] == 0
+        # Detached receipt mutations must not silently turn a group into a leaf.
+        for remaining in (group["lines"][:1], []):
+            truncated = evaluate(dict(group, lines=remaining))
+            assert truncated["status"] == "unsupported", truncated
+            assert "invalid_line_count_evidence" in truncated["unsupported"]
+        assert evaluate(group)["status"] == "pass"
         # Re-evaluate only the existing browser receipt; no new locator read.
         for original in (single, group["lines"][0]):
             for field in ("background_visible", "background_kind", "visible", "unsupported", "lines"):
