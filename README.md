@@ -302,7 +302,10 @@ used. This does not infer the topmost paint layer or certify clipping,
 occlusion, or raster glyph quality. The caller still owns surface selection.
 A recorded observation can be re-evaluated with `evaluate_svg_text` without
 another browser call. Missing or invalid visibility, background-kind, unsupported
-paint or line evidence cannot pass re-evaluation; an unpainted background
+paint or line evidence cannot pass re-evaluation. The observed `line_count` must
+match the retained `lines` list, so deleting a line from a detached receipt cannot
+silently pass; this is a consistency check, not cryptographic authentication.
+Older receipts without the count remain unverified. An unpainted background
 remains unsupported even if its computed color is available.
 
 No DOM mutation, rendering engine, or additional runtime dependency is involved.
