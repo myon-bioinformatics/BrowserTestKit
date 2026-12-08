@@ -203,6 +203,7 @@ def test_async_walk(browser_name, device_name, tmp_path):
                     await page.screenshot(path=str(tmp_path / f"{step['index']:03}.png"), full_page=True)
                 result = await route_trail.awalk(page, "🏠 ↔ 🗺️", registry(), base=BASE, check=check)
                 assert result["ok"] and result["completed"] == 3
+                route_trail.validate_receipt(route_trail.resolve("🏠 ↔ 🗺️", registry(), base=BASE), result)
                 assert [s["route"] for s in result["steps"]] == ["/", "/hub", "/"]
                 assert all(s["verification"] == "url+marker" for s in result["steps"])
                 shots = sorted(tmp_path.glob("*.png"))
@@ -234,6 +235,7 @@ def test_cli_run_from_stdlib_parent(backend):
                              "--run", "--backend", backend, "--json", python_options=("-S",), timeout=30)
     assert child.returncode == 0, child.stdout + child.stderr
     result = json.loads(child.stdout)
+    route_trail.validate_receipt(route_trail.resolve("🏠 ↔ 🌍", registry(), base=BASE), result)
     assert result["ok"] and result["completed"] == 3
     assert all(s["verification"] == "url+marker" for s in result["steps"])
 
@@ -337,12 +339,66 @@ def test_cleanup_failure_does_not_hide_primary_failure():
 def test_bridge_is_one_process_and_checks_receipt(monkeypatch):
     steps=m.resolve('🏠 ↔ 🗺',LEGACY);calls=[]
     def run(cmd,**kw):
-        calls.append((cmd,kw));request=json.loads(kw['input']);rows=[{**s,'index':i,'status':'passed','observed_url':s['url']} for i,s in enumerate(request['steps'])]
+        calls.append((cmd,kw));request=json.loads(kw['input']);rows=[{**s,'index':i,'status':'passed','verification':'url','observed_url':s['url']} for i,s in enumerate(request['steps'])]
         return SimpleNamespace(stdout=json.dumps(m._receipt(rows,len(rows))),stderr='',returncode=0)
     monkeypatch.setattr(subprocess,'run',run)
     result=m.run_plan(steps)
     assert result['ok'] and len(calls)==1 and calls[0][0][0]==sys.executable and 'cwd' not in calls[0][1]
     assert calls[0][1]['timeout']==120 and 'shell' not in calls[0][1]
+
+
+def _verified_receipt(plan):
+    return m._receipt([{**step, 'index': i, 'status': 'passed',
+                        'verification': 'url+marker' if step.get('ready') else 'url',
+                        'observed_url': step['url']}
+                       for i, step in enumerate(copy.deepcopy(plan))], len(plan))
+
+
+def test_receipt_replay_accepts_complete_and_failed_prefix_without_navigation():
+    plan = m.resolve('@home ↔ @hub', REG)
+    receipt = _verified_receipt(plan)
+    before = copy.deepcopy((plan, receipt))
+    assert m.validate_receipt(plan, receipt) == receipt
+    prefix = m._receipt(receipt['steps'][:1], len(plan), {
+        'phase': 'ready', 'message': 'missing marker', 'index': 1, 'route': plan[1]['route']})
+    assert not m.validate_receipt(plan, prefix)['ok']
+    cleanup = m._receipt(receipt['steps'], len(plan), {'phase': 'cleanup', 'message': 'close failed'})
+    assert not m.validate_receipt(plan, cleanup)['ok']
+    assert (plan, receipt) == before
+
+
+@pytest.mark.parametrize('mutate', [
+    lambda r: r.update(total=True),
+    lambda r: r.update(completed=True),
+    lambda r: r['steps'][0].update(index=False),
+    lambda r: r['steps'][1].update(id='home'),
+    lambda r: r['steps'][1].update(title='Wrong title'),
+    lambda r: r['steps'][1].pop('ready'),
+    lambda r: r['steps'][1]['ready'].update(text='Wrong marker'),
+    lambda r: r['steps'][1].update(verification='url'),
+    lambda r: r['steps'][1].pop('verification'),
+    lambda r: r['steps'][1].update(observed_url=r['steps'][0]['url']),
+    lambda r: r['steps'].__setitem__(2, copy.deepcopy(r['steps'][1])),
+    lambda r: r['steps'].reverse(),
+    lambda r: r.update(completed=0, steps=[]),
+    lambda r: r.update(error={'phase': 'cleanup', 'message': 'failed'}),
+    lambda r: r.update(ok=False, error={'phase': 'ready', 'message': 'failed', 'index': 1, 'route': '/hub'}),
+    lambda r: r.update(exit_code=1),
+])
+def test_receipt_mutations_are_rejected_by_replay_and_process_bridge(monkeypatch, mutate):
+    plan = m.resolve('@home ↔ @hub', REG)
+    receipt = _verified_receipt(plan)
+    original = copy.deepcopy((plan, receipt))
+    changed = copy.deepcopy(receipt)
+    mutate(changed)
+    with pytest.raises(ValueError):
+        m.validate_receipt(plan, changed)
+    monkeypatch.setattr(subprocess, 'run', lambda *a, **kw: SimpleNamespace(
+        stdout=json.dumps(changed), stderr='', returncode=0))
+    result = m.run_plan(plan)
+    assert not result['ok'] and result['completed'] == 0 and result['error']['phase'] == 'protocol'
+    assert (plan, receipt) == original
+
 
 @pytest.mark.parametrize('raw',[
  '{"schema":"route-trail-run/1","ok":true,"total":3,"completed":0,"steps":[]}',

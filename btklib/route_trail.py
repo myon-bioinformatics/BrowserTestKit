@@ -416,6 +416,48 @@ def _worker_main():
     return 0 if result['ok'] else 1
 
 
+def validate_receipt(steps, receipt):
+    """Check a route-trail-run/1 receipt against its independent execution plan.
+
+    Accept a verified prefix on failure, but never certify that failure as a
+    complete run. Validate identity, order, observed URL and marker evidence.
+    This is structural consistency, not authentication of arbitrary JSON.
+    No navigation, browser import or mutation of inputs.
+    """
+    validate_steps(steps)
+    if (not isinstance(receipt, dict) or receipt.get('schema') != 'route-trail-run/1'
+            or type(receipt.get('ok')) is not bool
+            or type(receipt.get('total')) is not int or receipt['total'] != len(steps)
+            or not isinstance(receipt.get('steps'), list)
+            or type(receipt.get('completed')) is not int
+            or receipt['completed'] != len(receipt['steps'])
+            or receipt['completed'] > len(steps)):
+        raise ValueError('invalid runtime receipt')
+    completed = receipt['completed']
+    if receipt['ok']:
+        if completed != len(steps) or 'error' in receipt or 'cleanup_error' in receipt:
+            raise ValueError('invalid successful receipt')
+        if 'exit_code' in receipt and (type(receipt['exit_code']) is not int or receipt['exit_code'] != 0):
+            raise ValueError('successful receipt has an invalid exit code')
+    else:
+        error = receipt.get('error')
+        if not isinstance(error, dict) or any(not isinstance(error.get(k), str) or not error[k]
+                                               for k in ('phase', 'message')):
+            raise ValueError('failed receipt requires a phase and message')
+        if 'index' in error or 'route' in error:
+            if (completed >= len(steps) or type(error.get('index')) is not int
+                    or error['index'] != completed or error.get('route') != steps[completed]['route']):
+                raise ValueError('failure does not match the uncompleted step')
+    for index, record in enumerate(receipt['steps']):
+        step = steps[index]
+        expected = {**step, 'index': index, 'status': 'passed',
+                    'verification': 'url+marker' if step.get('ready') else 'url',
+                    'observed_url': step['url']}
+        if not isinstance(record, dict) or type(record.get('index')) is not int or record != expected:
+            raise ValueError('receipt steps do not match the requested plan')
+    return receipt
+
+
 def run_plan(steps, *, backend='python', browser='chromium', timeout_ms=10000, run_timeout=120):
     """Bounded subprocess bridge. Python -S planning needs no browser dependency.
 
@@ -437,21 +479,7 @@ def run_plan(steps, *, backend='python', browser='chromium', timeout_ms=10000, r
         return _receipt([], len(steps), {'phase': 'process', 'message': str(exc)[:2000], 'type': type(exc).__name__})
     try:
         result = json.loads(child.stdout)
-        if (not isinstance(result, dict) or result.get('schema') != 'route-trail-run/1'
-                or type(result.get('ok')) is not bool or result.get('total') != len(steps)
-                or not isinstance(result.get('steps'), list)
-                or type(result.get('completed')) is not int
-                or result.get('completed') != len(result['steps'])
-                or result['completed'] > len(steps)
-                or (not result['ok'] and not isinstance(result.get('error'), dict))
-                or (result['ok'] and result['completed'] != len(steps))):
-            raise ValueError('invalid runtime receipt')
-        for index, record in enumerate(result['steps']):
-            if (not isinstance(record, dict) or record.get('index') != index
-                    or record.get('status') != 'passed'
-                    or any(record.get(k) != steps[index][k] for k in ('emoji', 'route', 'url'))
-                    or record.get('observed_url') != steps[index]['url']):
-                raise ValueError('receipt steps do not match the requested plan')
+        validate_receipt(steps, result)
     except (ValueError, TypeError):
         return _receipt([], len(steps), {'phase': 'protocol', 'message': 'runtime did not return a valid receipt: ' + child.stderr[-1000:]})
     if child.returncode != 0 and result['ok']:
