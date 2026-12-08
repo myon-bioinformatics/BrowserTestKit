@@ -301,7 +301,9 @@ computed fill of the declared rectangle (not the HTML background color) is
 used. This does not infer the topmost paint layer or certify clipping,
 occlusion, or raster glyph quality. The caller still owns surface selection.
 A recorded observation can be re-evaluated with `evaluate_svg_text` without
-another browser call.
+another browser call. Missing or invalid visibility, background-kind, unsupported
+paint or line evidence cannot pass re-evaluation; an unpainted background
+remains unsupported even if its computed color is available.
 
 No DOM mutation, rendering engine, or additional runtime dependency is involved.
 
