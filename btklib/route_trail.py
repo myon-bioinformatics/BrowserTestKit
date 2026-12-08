@@ -441,8 +441,8 @@ def validate_receipt(steps, receipt):
             raise ValueError('successful receipt has an invalid exit code')
     else:
         error = receipt.get('error')
-        if not isinstance(error, dict) or any(not isinstance(error.get(k), str) or not error[k]
-                                               for k in ('phase', 'message')):
+        if (not isinstance(error, dict) or not isinstance(error.get('phase'), str)
+                or not error['phase'] or not isinstance(error.get('message'), str)):
             raise ValueError('failed receipt requires a phase and message')
         if 'index' in error or 'route' in error:
             if (completed >= len(steps) or type(error.get('index')) is not int
