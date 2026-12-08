@@ -292,7 +292,7 @@ def test_public_vendor_ci_verifies_lock_without_repository_writes():
     for name in (TEST_JOB, "vendor-locked"):
         steps = jobs[name]["steps"]
         check = next(s for s in steps if s.get("name") == "Verify checked-in vendor copies")
-        assert check["run"] == "python -S .vendor-sync-tools/vendor_sync.py check --manifest vendor.lock.json"
+        assert check["run"] == "python -S .vendor-sync-tools/tools/vendor_sync.py check --manifest vendor.lock.json"
         tool = next(s for s in steps if s.get("name") == "Fetch pinned shared vendor tool")
         assert tool["with"]["ref"] == PIN
         assert tool["with"]["repository"] == "myon-bioinformatics/myon-bioinformatics"

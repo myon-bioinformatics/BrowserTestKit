@@ -26,8 +26,9 @@ def test_vendor_lock_matches_checked_in_bytes() -> None:
 def test_launcher_pin_uses_canonical_first_parent_source():
     rows = fleet.check_lock(ROOT)
     for destination in ACCEPTED:
-        owner = "myon-bioinformatics/cli_args" if destination == "vendor/cli_args.py" else fleet.PARENT
-        assert (rows[destination]["repository"], rows[destination]["source"]) == (owner, Path(destination).name)
+        owner, source = (("myon-bioinformatics/cli_args", "cli_args.py") if destination == "vendor/cli_args.py"
+                         else (fleet.PARENT, "tools/" + Path(destination).name))  # the parent keeps its tools in tools/
+        assert (rows[destination]["repository"], rows[destination]["source"]) == (owner, source)
 
 
 # Local rollout contract; adopted vendor locks are deliberately independent.
@@ -57,7 +58,7 @@ def test_node_jobs_keep_the_node_26_floor(workflow, job):
 
 # Both staging steps stage exactly the locked bytes with the pinned parent tool and fail closed.
 def test_canonical_staging_preserves_locked_bytes():
-    if not (ROOT / ".vendor-sync-tools/vendor_stage.py").is_file() and not os.environ.get("CI"):
+    if not (ROOT / ".vendor-sync-tools/tools/vendor_stage.py").is_file() and not os.environ.get("CI"):
         pytest.skip(".vendor-sync-tools not available locally (CI still requires it)")
     commands = fleet.vendor_staging(ROOT)
     assert len(commands) == 2 and all("--kind" not in command for command in commands), commands

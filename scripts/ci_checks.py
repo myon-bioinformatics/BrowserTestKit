@@ -261,7 +261,7 @@ def _cmd_verify_nonempty(args: argparse.Namespace) -> int:
 
 
 def _cmd_recreate_vendor_staging(_args: argparse.Namespace) -> int:
-    tool = ROOT / ".vendor-sync-tools" / "vendor_sync.py"
+    tool = ROOT / ".vendor-sync-tools" / "tools" / "vendor_sync.py"
     manifest = ROOT / "vendor.lock.json"
     base = [sys.executable, "-S", str(tool)]
     _cli_args.run_command(
