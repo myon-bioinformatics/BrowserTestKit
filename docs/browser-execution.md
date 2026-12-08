@@ -2,7 +2,7 @@
 
 `browser_execution.mjs` extracts the generic machinery first exercised by Flutter
 PR #206. It imports Node standard libraries and also holds the real-pointer
-`press`, `watch` and `inventory` helpers (formerly `interaction.mjs`); it does not launch/install a browser or add a dependency.
+`press`, `watch` and `inventory` helpers; it does not launch/install a browser or add a dependency.
 
 ```js
 import {workerBudget, explore} from './btklib/browser_execution.mjs';
