@@ -19,6 +19,39 @@ import argparse, base64, binascii, contextlib, contextvars, hashlib, io, json, m
 from html.parser import HTMLParser
 from pathlib import Path
 
+@contextlib.contextmanager
+def serve_static(directory: Path | None, *, port: int = 0):
+    """Serve a trusted local fixture on loopback until the caller exits.
+
+    Bind before yielding; port 0 chooses a free port. None leaves external
+    URL scenarios unserved. This is a test server, not a public file service.
+    """
+    if directory is None:
+        yield None
+        return
+    if type(port) is not int or not 0 <= port <= 65535:
+        raise ValueError("port must be an integer from 0 to 65535")
+    directory = Path(directory).resolve(strict=True)
+    if not directory.is_dir():
+        raise ValueError("fixture must be a directory")
+    from functools import partial
+    from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+    from threading import Thread
+
+    class Quiet(SimpleHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+    with ThreadingHTTPServer(("127.0.0.1", port), partial(Quiet, directory=str(directory))) as server:
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            yield f"http://127.0.0.1:{server.server_port}"
+        finally:
+            server.shutdown()
+            thread.join()
+
+
 # ---- fetch -----------------------------------------------------------------------------
 
 ALLOWED_HOSTS = {"registry.npmjs.org", "nodejs.org", "codeload.github.com"}

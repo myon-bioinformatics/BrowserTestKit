@@ -7,7 +7,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
 from btklib.browser_parity import compare_pages
-from btklib.evidence_gif import serve
+from btk import serve_static
 
 
 @pytest.mark.browser
@@ -26,7 +26,7 @@ def test_browser_parity_isolates_storage_and_records_each_pages_events(tmp_path)
             return {previous, text: document.querySelector("main").textContent};
         }""")
 
-    with serve(tmp_path) as origin:
+    with serve_static(tmp_path) as origin:
         reference, candidate = compare_pages(f"{origin}/inline.html", f"{origin}/hosted.html", exercise)
         assert reference.requests == (f"{origin}/inline.html", f"{origin}/helper.js")
         assert candidate.requests == (f"{origin}/hosted.html", f"{origin}/helper.js")

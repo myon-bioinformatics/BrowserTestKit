@@ -25,6 +25,46 @@ class StdlibSupport(unittest.TestCase):
         with self.assertRaises(ValueError):
             dimensions(b"not a png")
 
+    def test_static_fixture_server_lifecycle(self):
+        import tempfile
+        from urllib.error import HTTPError, URLError
+        from urllib.request import ProxyHandler, build_opener
+        from urllib.parse import urlsplit
+        from btk import serve_static
+
+        opener = build_opener(ProxyHandler({}))
+        with serve_static(None) as origin:
+            self.assertIsNone(origin)
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            (root / "index.html").write_bytes(b"<p>fixture</p>")
+            with self.assertRaisesRegex(RuntimeError, "consumer failed"):
+                with serve_static(root) as origin:
+                    self.assertEqual(urlsplit(origin).hostname, "127.0.0.1")
+                    port = urlsplit(origin).port
+                    with opener.open(origin + "/index.html", timeout=5) as response:
+                        self.assertEqual(response.status, 200)
+                        self.assertEqual(response.read(), b"<p>fixture</p>")
+                    with self.assertRaises(HTTPError) as missing:
+                        opener.open(origin + "/missing", timeout=5)
+                    self.assertEqual(missing.exception.code, 404)
+                    missing.exception.close()
+                    with self.assertRaises(OSError):
+                        with serve_static(root, port=port):
+                            self.fail("occupied port must not yield")
+                    raise RuntimeError("consumer failed")
+            with self.assertRaises(URLError):
+                opener.open(origin + "/index.html", timeout=2)
+            with self.assertRaises(ValueError):
+                with serve_static(root, port=-1):
+                    self.fail("invalid port must not yield")
+            with self.assertRaises(ValueError):
+                with serve_static(root / "index.html"):
+                    self.fail("file must not yield")
+            with self.assertRaises(FileNotFoundError):
+                with serve_static(root / "missing"):
+                    self.fail("missing directory must not yield")
+
     def test_html_rendering_and_escaping(self):
         from btklib.html_builder import h
         self.assertEqual(

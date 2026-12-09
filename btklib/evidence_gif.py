@@ -88,9 +88,7 @@ import argparse
 import base64
 import contextlib
 import datetime
-import functools
 import hashlib
-import http.server
 import importlib.metadata
 import importlib.util
 import json
@@ -102,7 +100,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import threading
 import time
 
 CAPTION = 32
@@ -517,27 +514,6 @@ def parse_bytes(text: str | int | None) -> int | None:
 
 
 @contextlib.contextmanager
-def serve(directory: Path | None):
-    """``http://127.0.0.1:<port>`` for ``directory`` (quiet, threaded), or None without a directory."""
-    if directory is None:
-        yield None
-        return
-
-    class Quiet(http.server.SimpleHTTPRequestHandler):
-        def log_message(self, *args):
-            pass
-
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Quiet, directory=str(directory)))
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    try:
-        yield f"http://127.0.0.1:{server.server_address[1]}"
-    finally:
-        server.shutdown()
-        server.server_close()
-
-
-@contextlib.contextmanager
 def guide(page: str = "", root: Path | str = "."):
     """📘 ``(site, url)``: the guide the Pages workflow publishes, built by PySaiyanWeBoo in a temporary folder that goes afterwards."""
     try:
@@ -891,7 +867,7 @@ def record(out: Path, shots: list[dict], *, serve_dir: Path | None = None, width
     budget = [max(0, max_frames - static_frames(shots))]               # frames ⏺ steps may still take
     last = [b""]
     started = time.monotonic()
-    with serve(serve_dir) as origin, sync_playwright() as pw:
+    with btk.serve_static(serve_dir) as origin, sync_playwright() as pw:
         engine = getattr(pw, browser_name)
         if executable == "auto":
             found = btk.find_browser(browser_name, engine.executable_path)

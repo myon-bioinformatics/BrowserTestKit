@@ -22,10 +22,10 @@ Exit codes: 0 OK; 1 an environment failed (collect, summary); 2 input error.
 """
 from __future__ import annotations
 
-import argparse, datetime, functools, glob, html, json, os, platform, sys, threading
-from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer; from pathlib import Path
+import argparse, datetime, glob, html, json, os, platform, sys
+from pathlib import Path
 
-from btk import os_name
+from btk import os_name, serve_static
 from btklib import platform_adapter as adapters
 
 FACTS_SCHEMA = "btk-platform-facts/1"
@@ -102,11 +102,6 @@ def verdict(record: dict) -> str:
     return "pass" if record["layout"]["ok"] and record["click"]["ok"] and libs["ok"] else "fail"
 
 
-class _QuietHandler(SimpleHTTPRequestHandler):
-    def log_message(self, *args):  # keep collect output to one line per environment
-        pass
-
-
 def collect(browser_name: str, profile: str, *, headed: bool = False, channel: str | None = None,
             adapter: str | None = None, url: str | None = None,
             widths: tuple[int, ...] = (320, 384), evidence_dir: str | None = None,
@@ -123,14 +118,9 @@ def collect(browser_name: str, profile: str, *, headed: bool = False, channel: s
         return _collect(browser_name, profile, headed=headed, channel=channel, url=target_url,
                         config=config, widths=widths, evidence_dir=evidence_dir, width_step=width_step)
     # Served over HTTP: SRI (crossorigin) does not work for file:// pages in every engine.
-    server = ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(_QuietHandler, directory=str(ROOT)))
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    url = f"http://127.0.0.1:{server.server_port}/{FIXTURE.relative_to(ROOT).as_posix()}"
-    try:
+    with serve_static(ROOT) as origin:
+        url = f"{origin}/{FIXTURE.relative_to(ROOT).as_posix()}"
         return _collect(browser_name, profile, headed=headed, channel=channel, url=url, width_step=width_step)
-    finally:
-        server.shutdown()
-        server.server_close()
 
 
 def _collect(browser_name: str, profile: str, *, headed: bool, channel: str | None, url: str, config: dict | None = None,
