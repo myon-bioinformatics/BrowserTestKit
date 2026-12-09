@@ -293,9 +293,21 @@ jobs:
         run: python3 .ci-tools/cacherecycle/ci/nano_apt.py --list ci/apt-fonts.txt --install --strict
       - name: Node launch tests (py_launch --site; observe, act, scenario in Chromium)
         run: uv run --locked --no-dev --group browser-test --group pages python scripts/ci_checks.py run-node-launch-tests
+      - name: Checkout verified BlueProbe observer for DOM handoff
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: myon-bioinformatics/BlueProbe
+          ref: 47f804486e5d05b6f71255f64d78a618e6824c2d
+          path: .ci-tools/blueprobe
+          sparse-checkout: |
+            blueprobe.py
+            vendor/xprobe.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
       - name: Run Python browser tests with JUnit (Chromium only)
         env:
           BTK_BROWSER_ENGINES: chromium
+          BTK_BLUEPROBE_ROOT: ${{ github.workspace }}/.ci-tools/blueprobe
           BTK_LAYOUT_DEMO_DIR: test-results/layout-demo
         run: uv run --locked --no-dev --group browser-test --group pages python -m pytest tests/python -q -m browser --junitxml=test-results/junit/python-browser-3.15.xml
       - name: Preserve browser JUnit

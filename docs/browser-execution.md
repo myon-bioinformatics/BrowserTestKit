@@ -73,16 +73,24 @@ Since 2026-11-23 BlueProbe has no bundle: `blueprobe.py` is one stdlib file and
 is used directly, the way DRAgoWing's `dragowing.py` is. The row above describes
 the same functions in that file.
 
-`examples/replay_dom_with_blueprobe.py` connects a supplied trusted copy of
-`blueprobe.py` (BlueProbe is one stdlib file, so there is no separate bundle) to
-the existing `page_text.find_elements` extractor. It verifies the saved DOM
-hash, records both file identities and uses
-BlueProbe's report/inspection/unknown aggregation. No parser, browser, download or
-new package is added. Empty static matches remain unknown for live presence.
+`examples/replay_dom_with_blueprobe.py` verifies the saved DOM hash and records
+both file identities. With no `--find`, it delegates names, headings and optional
+ARIA comparison to BlueProbe's single-parse `observe_accessibility` API
+(BlueProbe #130, main `47f804486e5d05b6f71255f64d78a618e6824c2d`). Use a trusted BlueProbe checkout
+with its own `vendor/xprobe.py`; do not copy its name/heading parser into BTK.
+Explicit `--find` still uses the existing `page_text.find_elements` text search,
+with BlueProbe's report/inspection/unknown aggregation; it does not also parse
+for accessibility. Empty static matches remain unknown for live presence.
 
 ```sh
-python -S examples/replay_dom_with_blueprobe.py saved-dom.json --blueprobe /path/to/blueprobe.py --find Add
+python -S examples/replay_dom_with_blueprobe.py saved-dom.json --blueprobe /path/to/BlueProbe/blueprobe.py
+python -S examples/replay_dom_with_blueprobe.py saved-dom.json --blueprobe /path/to/BlueProbe/blueprobe.py --find Add
 ```
+
+The existing Chromium CI checks out the verified BlueProbe revision above and
+sets `BTK_BLUEPROBE_ROOT` to run the real observer on the same local DOM receipt
+already produced by the ARIA capture test. No second navigation, new workflow,
+package dependency or vendor copy is needed.
 
 The input comes from the existing `examples/capture_browser_dom.py`. Output is
 historical static evidence, not browser visibility, operability or native OS
