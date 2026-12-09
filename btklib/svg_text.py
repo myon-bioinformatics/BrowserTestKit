@@ -180,6 +180,13 @@ def _evaluate(observation, minimum_css_px, minimum_contrast):
     if any(_number(value) and value <= 0 for value in (advance, *dimensions)):
         failed.append("empty_geometry")
     if lines:
+        # A pure tspan group can contain whitespace between spans, but its
+        # ordered non-whitespace text must agree with the retained line labels.
+        labels = [line.get("label") for line in lines]
+        label = result.get("label")
+        if (not isinstance(label, str) or not all(isinstance(item, str) for item in labels)
+                or re.sub(r"[\s\ufeff]+", "", label) != re.sub(r"[\s\ufeff]+", "", "".join(labels))):
+            unsupported.append("inconsistent_line_labels")
         fonts = [line["font_css_px"] for line in lines]
         ratios = [line["contrast_ratio"] for line in lines]
         font = min(fonts) if all(map(_number, fonts)) else None
