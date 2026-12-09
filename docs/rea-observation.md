@@ -116,6 +116,18 @@ must not join these rows to a full query-bearing URL as exact evidence. A false
 flag does not certify that other URL normalization or secret redaction did not occur.
 Network coverage remains attach-limited or truncated as before.
 
+Python consumers that need multiple lookups can reuse
+`btk.index_network_evidence(snapshot["sections"]["network"])`. It indexes the
+already-published rows once by `(url, query_omitted)`, retaining response and
+requestfailed rows, repeated events, and original order within each group.
+A queryless declaration can select the false group; the true group remains
+path-only evidence, never assigned to a particular query variant. Null remains
+unknown. Rows lacking the field and unavailable sections are rejected rather
+than treated as empty results. The index is an in-memory view, not a new receipt
+or URL sanitizer; keep the original section and its coverage with the results.
+No lookup hit means no matching recorded row, not that the resource was absent
+or failed to load.
+
 New section digests are computed from sanitized URLs. Compare sanitizes legacy
 top-level URLs before emitting them, but preserves existing section digests rather
 than rewriting historical evidence; recapture both sides to compare under the new
