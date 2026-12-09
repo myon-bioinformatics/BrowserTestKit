@@ -240,16 +240,9 @@ def test_request_boundary_rejects_redirects_and_external_resources():
 
 @pytest.mark.browser
 def test_observe_cdp_never_sends_runtime_evaluate_with_after_action(tmp_path, monkeypatch):
-    import functools
-    import threading
-    from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
-
     from playwright.sync_api import BrowserContext
 
     (tmp_path / "page.html").write_text("<!doctype html><style>body{height:3000px}</style>", encoding="utf-8")
-    handler = functools.partial(SimpleHTTPRequestHandler, directory=str(tmp_path))
-    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
     cdp_methods: list[str] = []
     original = BrowserContext.new_cdp_session
 
@@ -269,8 +262,8 @@ def test_observe_cdp_never_sends_runtime_evaluate_with_after_action(tmp_path, mo
         return client
 
     monkeypatch.setattr(BrowserContext, "new_cdp_session", tracking_new_cdp_session)
-    try:
-        url = f"http://127.0.0.1:{server.server_port}/page.html"
+    with btk.serve_static(tmp_path) as origin:
+        url = f"{origin}/page.html"
         session = btk_page_inspect.observe_page(
             url=url,
             browser_name="chromium",
@@ -285,8 +278,6 @@ def test_observe_cdp_never_sends_runtime_evaluate_with_after_action(tmp_path, mo
             limit=50,
             steps=[btk_page_inspect.parse_step("scroll:0,800")],
         )
-    finally:
-        server.shutdown()
     results = session["observations"]
     assert len(results) == 2
     after = results[1]
@@ -629,14 +620,6 @@ def test_bad_steps_fail_before_a_browser_launch(tmp_path):
     assert bare.returncode == 2 and "out-dir" in json.loads(bare.stdout)["error"]
 
 
-def _serve(directory: Path):
-    handler = functools.partial(SimpleHTTPRequestHandler, directory=str(directory))
-    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    return server
-
-
 @pytest.mark.browser
 def test_steps_record_observations_and_redact_values(tmp_path):
     (tmp_path / "index.html").write_text(PAGE, encoding="utf-8")
@@ -646,55 +629,51 @@ def test_steps_record_observations_and_redact_values(tmp_path):
     secret_path.write_text("btk-file-secret", encoding="utf-8")
     upload = tmp_path / "btk-upload-token.txt"
     upload.write_bytes(b"upload")
-    server = _serve(tmp_path)
-    port = server.server_address[1]
-    base = f"http://127.0.0.1:{port}"
-    env = os.environ.copy()
-    env["BTK_PAGE_SECRET"] = "btk-type-secret"
-    out = tmp_path / "obs.json"
-    shortcut = "shortcut-meta" if platform.system() == "Darwin" else "shortcut-control"
-    steps = [
-        "focus:id:search",
-        "type:id:search=env:BTK_PAGE_SECRET",
-        "press:Enter",
-        "wait:id:results",
-        "click:id:alert-value",
-        "click:id:result-1",
-        "check:id:remember",
-        "select:id:color=btk-choice-token",
-        f"fill:id:name=file:{secret_path}",
-        "clear:id:name",
-        "shortcut:Primary+k",
-        "hover:id:result-1",
-        "dblclick:id:result-1",
-        "rightclick:id:result-1",
-        "drag:id:source=id:drop",
-        "scroll-into-view:id:below",
-        "focus:id:search",
-        "blur:id:search",
-        "submit:id:form",
-        f"set-files:id:file=file:{upload}",
-        "click:id:alert",
-        "click:id:ask",
-        "click:id:popup",
-        "resize:500x400",
-        f"goto:{base}/other.html",
-        "back",
-        "forward",
-        "reload",
-        "wait:timeout:20",
-        "tap:id:touch",
-        "long-press:id:touch",
-        "swipe:id:source",
-        "touch-scroll:id:below",
-    ]
-    command = ["observe", f"{base}/index.html", "--viewport", "390x844", "--json", "--out", str(out)]
-    for step in steps:
-        command.extend(["--step", step])
-    try:
+    with btk.serve_static(tmp_path) as origin:
+        base = origin
+        env = os.environ.copy()
+        env["BTK_PAGE_SECRET"] = "btk-type-secret"
+        out = tmp_path / "obs.json"
+        shortcut = "shortcut-meta" if platform.system() == "Darwin" else "shortcut-control"
+        steps = [
+            "focus:id:search",
+            "type:id:search=env:BTK_PAGE_SECRET",
+            "press:Enter",
+            "wait:id:results",
+            "click:id:alert-value",
+            "click:id:result-1",
+            "check:id:remember",
+            "select:id:color=btk-choice-token",
+            f"fill:id:name=file:{secret_path}",
+            "clear:id:name",
+            "shortcut:Primary+k",
+            "hover:id:result-1",
+            "dblclick:id:result-1",
+            "rightclick:id:result-1",
+            "drag:id:source=id:drop",
+            "scroll-into-view:id:below",
+            "focus:id:search",
+            "blur:id:search",
+            "submit:id:form",
+            f"set-files:id:file=file:{upload}",
+            "click:id:alert",
+            "click:id:ask",
+            "click:id:popup",
+            "resize:500x400",
+            f"goto:{base}/other.html",
+            "back",
+            "forward",
+            "reload",
+            "wait:timeout:20",
+            "tap:id:touch",
+            "long-press:id:touch",
+            "swipe:id:source",
+            "touch-scroll:id:below",
+        ]
+        command = ["observe", f"{base}/index.html", "--viewport", "390x844", "--json", "--out", str(out)]
+        for step in steps:
+            command.extend(["--step", step])
         done = run_btk(command, env=env)
-    finally:
-        server.shutdown()
     assert done.returncode == 0, done.stderr + done.stdout[:2000]
     raw = out.read_text(encoding="utf-8")
     for token in ("btk-type-secret", "btk-file-secret", "btk-choice-token", "btk-upload-token"):
@@ -791,16 +770,13 @@ def test_steps_record_observations_and_redact_values(tmp_path):
 @pytest.mark.browser
 def test_touch_requires_a_touch_context_and_phones_are_emulation(tmp_path):
     (tmp_path / "index.html").write_text(PAGE, encoding="utf-8")
-    server = _serve(tmp_path)
-    url = f"http://127.0.0.1:{server.server_address[1]}/index.html"
-    try:
+    with btk.serve_static(tmp_path) as origin:
+        url = f"{origin}/index.html"
         desktop = run_btk(["observe", url, "--touch", "--viewport", "390x844", "--step", "tap:id:touch", "--json"])
         phone = run_btk(["observe", url, "--profile", "iphone", "--browser", "chromium", "--step", "tap:id:touch", "--json"])
         accepted = run_btk([
             "observe", url, "--dialog-policy", "accept", "--step", "click:id:ask", "--json",
         ])
-    finally:
-        server.shutdown()
     assert desktop.returncode == 0, desktop.stderr
     touched = json.loads(desktop.stdout)
     first = touched["observations"][0]
@@ -860,9 +836,8 @@ window.addEventListener("scroll", () => {
 @pytest.mark.browser
 def test_chromium_touch_gestures_use_touch_input(tmp_path):
     (tmp_path / "index.html").write_text(GESTURE, encoding="utf-8")
-    server = _serve(tmp_path)
-    url = f"http://127.0.0.1:{server.server_address[1]}/index.html"
-    try:
+    with btk.serve_static(tmp_path) as origin:
+        url = f"{origin}/index.html"
         done = run_btk([
             "observe", url, "--touch", "--viewport", "390x700",
             "--step", "long-press:id:pad=700",
@@ -870,8 +845,6 @@ def test_chromium_touch_gestures_use_touch_input(tmp_path):
             "--step", "touch-scroll:id:pad=0,400",
             "--json",
         ])
-    finally:
-        server.shutdown()
     assert done.returncode == 0, done.stderr + done.stdout[:2000]
     payload = json.loads(done.stdout)
     assert payload["ok"] is True
@@ -905,9 +878,8 @@ def test_chromium_touch_gestures_use_touch_input(tmp_path):
 @pytest.mark.parametrize("browser_name", ("firefox", "webkit"))
 def test_other_engines_keep_gestures_unsupported_with_touch(tmp_path, browser_name):
     (tmp_path / "index.html").write_text(PAGE, encoding="utf-8")
-    server = _serve(tmp_path)
-    url = f"http://127.0.0.1:{server.server_address[1]}/index.html"
-    try:
+    with btk.serve_static(tmp_path) as origin:
+        url = f"{origin}/index.html"
         done = run_btk([
             "observe", url, "--browser", browser_name, "--touch", "--viewport", "390x700",
             "--step", "tap:id:touch",
@@ -916,8 +888,6 @@ def test_other_engines_keep_gestures_unsupported_with_touch(tmp_path, browser_na
             "--step", "touch-scroll:id:below",
             "--json",
         ])
-    finally:
-        server.shutdown()
     assert done.returncode == 0, done.stderr
     payload = json.loads(done.stdout)
     assert payload["steps"][0]["status"] == "done"
@@ -935,15 +905,12 @@ def test_other_engines_keep_gestures_unsupported_with_touch(tmp_path, browser_na
 @pytest.mark.parametrize("browser_name", ("firefox", "webkit"))
 def test_other_browsers_run_click_and_mark_swipe_unsupported(tmp_path, browser_name):
     (tmp_path / "index.html").write_text(PAGE, encoding="utf-8")
-    server = _serve(tmp_path)
-    url = f"http://127.0.0.1:{server.server_address[1]}/index.html"
-    try:
+    with btk.serve_static(tmp_path) as origin:
+        url = f"{origin}/index.html"
         done = run_btk([
             "observe", url, "--browser", browser_name, "--step", "click:id:result-1",
             "--step", "swipe:id:source", "--json",
         ])
-    finally:
-        server.shutdown()
     assert done.returncode == 0, done.stderr
     payload = json.loads(done.stdout)
     assert payload["steps"][0]["status"] == "done"
@@ -979,14 +946,11 @@ def test_chromium_lists_nested_frames_and_writes_step_slices(tmp_path):
     out_dir = tmp_path / "slices"
     out_dir.mkdir()
     out = tmp_path / "run.json"
-    server = _serve(tmp_path)
-    url = f"http://127.0.0.1:{server.server_address[1]}/index.html"
-    try:
+    with btk.serve_static(tmp_path) as origin:
+        url = f"{origin}/index.html"
         done = run_btk([
             "observe", url, "--step", "wait:timeout:1", "--out", str(out), "--out-dir", str(out_dir), "--json",
         ])
-    finally:
-        server.shutdown()
     assert done.returncode == 0, done.stderr
     payload = json.loads(done.stdout)
     assert payload["schema"] == "btk-page-observe-run/1"
@@ -1013,9 +977,8 @@ def test_chromium_lists_nested_frames_and_writes_step_slices(tmp_path):
 def test_chromium_settle_is_quiet_without_page_script_and_busy_pages_time_out(tmp_path):
     (tmp_path / "quiet.html").write_text(QUIET, encoding="utf-8")
     (tmp_path / "busy.html").write_text(BUSY, encoding="utf-8")
-    server = _serve(tmp_path)
-    base = f"http://127.0.0.1:{server.server_address[1]}"
-    try:
+    with btk.serve_static(tmp_path) as origin:
+        base = origin
         started = time.monotonic()
         quiet = run_btk([
             "observe", f"{base}/quiet.html", "--timeout-ms", "8000", "--step", "settle", "--json",
@@ -1024,8 +987,6 @@ def test_chromium_settle_is_quiet_without_page_script_and_busy_pages_time_out(tm
         busy = run_btk([
             "observe", f"{base}/busy.html", "--timeout-ms", "900", "--step", "settle", "--json",
         ])
-    finally:
-        server.shutdown()
     assert quiet.returncode == 0, quiet.stderr
     quiet_payload = json.loads(quiet.stdout)
     step = quiet_payload["steps"][0]
@@ -1051,12 +1012,9 @@ def test_chromium_settle_is_quiet_without_page_script_and_busy_pages_time_out(tm
 @pytest.mark.parametrize("browser_name", ("firefox", "webkit"))
 def test_other_engines_report_settle_unsupported(tmp_path, browser_name):
     (tmp_path / "quiet.html").write_text(QUIET, encoding="utf-8")
-    server = _serve(tmp_path)
-    url = f"http://127.0.0.1:{server.server_address[1]}/quiet.html"
-    try:
+    with btk.serve_static(tmp_path) as origin:
+        url = f"{origin}/quiet.html"
         done = run_btk(["observe", url, "--browser", browser_name, "--step", "settle", "--json"])
-    finally:
-        server.shutdown()
     assert done.returncode == 0, done.stderr
     payload = json.loads(done.stdout)
     step = payload["steps"][0]
@@ -1365,14 +1323,9 @@ def test_user_agent_roots_are_reported_apart_from_author_roots():
 @pytest.mark.browser
 def test_network_and_console_come_from_playwright_events(tmp_path):
     (tmp_path / "index.html").write_text(PAGE_INSPECT_EVENTS_PAGE, encoding="utf-8")
-    handler = functools.partial(SimpleHTTPRequestHandler, directory=str(tmp_path))
-    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    try:
-        url = f"http://127.0.0.1:{server.server_port}/index.html"
+    with btk.serve_static(tmp_path) as origin:
+        url = f"{origin}/index.html"
         done = run_btk(["observe", url, "--json"])
-    finally:
-        server.shutdown()
     assert done.returncode == 0, done.stderr
     sections = json.loads(done.stdout)["sections"]
     network = sections["network"]
@@ -1425,16 +1378,11 @@ def test_frame_rows_report_truncation_instead_of_silently_dropping():
 def test_observe_lists_child_frames_and_same_page_reads_same(tmp_path):
     (tmp_path / "index.html").write_text(PAGE_INSPECT_FRAMES_PAGE, encoding="utf-8")
     (tmp_path / "child.html").write_text(CHILD, encoding="utf-8")
-    handler = functools.partial(SimpleHTTPRequestHandler, directory=str(tmp_path))
-    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    try:
-        url = f"http://127.0.0.1:{server.server_port}/index.html"
+    with btk.serve_static(tmp_path) as origin:
+        url = f"{origin}/index.html"
         for name in ("one.json", "two.json"):
             done = run_btk(["observe", url, "--out", str(tmp_path / name), "--json"], cwd=tmp_path)
             assert done.returncode == 0, done.stderr
-    finally:
-        server.shutdown()
     first = json.loads((tmp_path / "one.json").read_text(encoding="utf-8"))
     section = first["sections"]["frames"]
     assert section["coverage"] == "complete" and section["contents"] == "entered"
@@ -1542,13 +1490,8 @@ def site(tmp_path):
     (tmp_path / "index.html").write_text(INDEX, encoding="utf-8")
     (tmp_path / "form.html").write_text(FORM, encoding="utf-8")
     (tmp_path / "result.html").write_text(RESULT, encoding="utf-8")
-    handler = functools.partial(SimpleHTTPRequestHandler, directory=str(tmp_path))
-    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    try:
-        yield f"http://127.0.0.1:{server.server_port}", tmp_path
-    finally:
-        server.shutdown()
+    with btk.serve_static(tmp_path) as origin:
+        yield origin, tmp_path
 
 
 @pytest.mark.browser
@@ -1688,15 +1631,10 @@ def test_sequence_arguments_are_checked_before_any_browser_launch(tmp_path):
 def test_click_then_second_snapshot_in_its_own_file(tmp_path):
     (tmp_path / "first.html").write_text(FIRST, encoding="utf-8")
     (tmp_path / "second.html").write_text(SECOND, encoding="utf-8")
-    handler = functools.partial(SimpleHTTPRequestHandler, directory=str(tmp_path))
-    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    try:
-        url = f"http://127.0.0.1:{server.server_port}/first.html"
+    with btk.serve_static(tmp_path) as origin:
+        url = f"{origin}/first.html"
         done = run_btk(["observe", url, "--after-action", "click:id:next", "--out", str(tmp_path / "before.json"),
                     "--after-out", str(tmp_path / "after.json"), "--json"], cwd=tmp_path)
-    finally:
-        server.shutdown()
     assert done.returncode == 0, done.stderr
     before = json.loads((tmp_path / "before.json").read_text(encoding="utf-8"))
     after = json.loads((tmp_path / "after.json").read_text(encoding="utf-8"))
@@ -1721,16 +1659,11 @@ def test_click_then_second_snapshot_in_its_own_file(tmp_path):
 @pytest.mark.browser
 def test_same_page_observed_twice_reads_same_for_identity_sections(tmp_path):
     (tmp_path / "first.html").write_text(FIRST, encoding="utf-8")
-    handler = functools.partial(SimpleHTTPRequestHandler, directory=str(tmp_path))
-    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    try:
-        url = f"http://127.0.0.1:{server.server_port}/first.html"
+    with btk.serve_static(tmp_path) as origin:
+        url = f"{origin}/first.html"
         for name in ("one.json", "two.json"):
             done = run_btk(["observe", url, "--out", str(tmp_path / name), "--json"], cwd=tmp_path)
             assert done.returncode == 0, done.stderr
-    finally:
-        server.shutdown()
     compared = run_btk(["compare", str(tmp_path / "one.json"), str(tmp_path / "two.json"), "--json"],
                        python_options=("-S",), cwd=tmp_path, timeout=60)
     sections = json.loads(compared.stdout)["sections"]
@@ -1772,24 +1705,13 @@ def test_settle_needs_no_locator_and_is_declared_as_an_action(tmp_path):
     assert btk.parse_step("settle")["action"] == "settle"
 
 
-def serve(directory: Path):
-    handler = functools.partial(SimpleHTTPRequestHandler, directory=str(directory))
-    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    return server
-
-
 @pytest.mark.browser
 def test_settle_reports_quiet_when_mutations_stop_and_not_quiet_on_timeout(tmp_path):
     (tmp_path / "settles.html").write_text(SETTLES, encoding="utf-8")
     (tmp_path / "never.html").write_text(NEVER, encoding="utf-8")
-    server = serve(tmp_path)
-    try:
-        base = f"http://127.0.0.1:{server.server_port}"
+    with btk.serve_static(tmp_path) as base:
         quiet = run_btk(["act", f"{base}/settles.html", "--action", "settle", "--timeout-ms", "5000", "--json"], cwd=tmp_path)
         busy = run_btk(["act", f"{base}/never.html", "--action", "settle", "--timeout-ms", "1500", "--json"], cwd=tmp_path)
-    finally:
-        server.shutdown()
     assert quiet.returncode == 0, quiet.stderr
     assert json.loads(quiet.stdout)["limits"]["quiet"] is True
     assert busy.returncode == 0, busy.stderr
@@ -1834,14 +1756,9 @@ def test_truncation_is_reported_not_silent():
 @pytest.mark.browser
 def test_observe_reports_shadow_root_section(tmp_path):
     (tmp_path / "index.html").write_text(PAGE_INSPECT_SHADOW_PAGE, encoding="utf-8")
-    handler = functools.partial(SimpleHTTPRequestHandler, directory=str(tmp_path))
-    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    try:
-        url = f"http://127.0.0.1:{server.server_port}/index.html"
+    with btk.serve_static(tmp_path) as origin:
+        url = f"{origin}/index.html"
         run = run_btk(["observe", url, "--json"])
-    finally:
-        server.shutdown()
     assert run.returncode == 0, run.stderr
     section = json.loads(run.stdout)["sections"]["shadow_roots"]
     assert section["coverage"] == "complete"
@@ -1863,17 +1780,12 @@ FRAME_ACT_PAGE = """<!doctype html><meta charset="utf-8"><title>frame act</title
 @pytest.mark.browser
 def test_act_inside_a_child_frame_follows_a_redraw(tmp_path):
     (tmp_path / "index.html").write_text(FRAME_ACT_PAGE, encoding="utf-8")
-    handler = functools.partial(SimpleHTTPRequestHandler, directory=str(tmp_path))
-    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    try:
-        url = f"http://127.0.0.1:{server.server_port}/index.html"
+    with btk.serve_static(tmp_path) as origin:
+        url = f"{origin}/index.html"
         # The click replaces the button, so the second step has to find the new one: the address is queried again.
         run = run_btk(["observe", url, "--json",
                        "--step", "click:frame:1>id:go", "--step", "wait:frame:1>id:done", "--step", "click:frame:1>id:go"])
         missing = run_btk(["observe", url, "--json", "--step", "click:frame:2>id:go"])
-    finally:
-        server.shutdown()
     assert run.returncode == 0, run.stderr + run.stdout[-600:]
     observations = json.loads(run.stdout)["observations"]
     before, after = observations[0]["sections"]["frames"]["items"][0], observations[-1]["sections"]["frames"]["items"][0]
@@ -1919,15 +1831,10 @@ def test_fill_then_click_writes_one_snapshot_per_step_and_hides_the_text(tmp_pat
     (tmp_path / "result.html").write_text(RESULT, encoding="utf-8")
     out = tmp_path / "steps"
     out.mkdir()
-    handler = functools.partial(SimpleHTTPRequestHandler, directory=str(tmp_path))
-    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    try:
-        url = f"http://127.0.0.1:{server.server_port}/form.html"
+    with btk.serve_static(tmp_path) as origin:
+        url = f"{origin}/form.html"
         done = run_btk(["observe", url, "--step", "fill:id:q=secret-value-42", "--step", "click:id:go",
                         "--out-dir", str(out), "--json"], cwd=tmp_path)
-    finally:
-        server.shutdown()
     assert done.returncode == 0, done.stderr
     summary = json.loads(done.stdout)
     assert summary["schema"] == "btk-page-observe-run/1"
@@ -1960,15 +1867,10 @@ def test_goto_step_navigates_within_loopback(tmp_path):
     (tmp_path / "result.html").write_text(RESULT, encoding="utf-8")
     out = tmp_path / "steps"
     out.mkdir()
-    handler = functools.partial(SimpleHTTPRequestHandler, directory=str(tmp_path))
-    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    try:
-        base = f"http://127.0.0.1:{server.server_port}"
+    with btk.serve_static(tmp_path) as origin:
+        base = origin
         done = run_btk(["observe", f"{base}/form.html", "--step", f"goto:{base}/result.html",
                         "--out-dir", str(out), "--json"], cwd=tmp_path)
-    finally:
-        server.shutdown()
     assert done.returncode == 0, done.stderr
     summary = json.loads(done.stdout)
     assert [Path(f).name for f in summary["files"]] == ["00-initial.json", "01-goto.json"]
@@ -1983,19 +1885,14 @@ def test_emoji_trail_drives_goto_steps(tmp_path):
     (tmp_path / "result.html").write_text(RESULT, encoding="utf-8")
     out = tmp_path / "steps"
     out.mkdir()
-    handler = functools.partial(SimpleHTTPRequestHandler, directory=str(tmp_path))
-    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    try:
-        base = f"http://127.0.0.1:{server.server_port}"
+    with btk.serve_static(tmp_path) as origin:
+        base = origin
         trail = route_trail_page_inspect_steps.resolve("🏠 → 🗺", ROUTES, base=base, hash_routing=False)
         start, *rest = trail
         command = ["observe", start["url"], "--out-dir", str(out), "--json"]
         for row in rest:
             command.extend(["--step", "goto:" + row["url"]])
         done = run_btk(command, cwd=tmp_path)
-    finally:
-        server.shutdown()
     assert done.returncode == 0, done.stderr
     summary = json.loads(done.stdout)
     assert [Path(f).name for f in summary["files"]] == ["00-initial.json", "01-goto.json"]
