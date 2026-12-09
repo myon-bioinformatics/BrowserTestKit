@@ -8,16 +8,20 @@ import hashlib, json, math
 from pathlib import Path; from urllib.parse import urljoin, urlsplit
 
 
+def _positive_box(box) -> bool:
+    """A usable screen-space rectangle, independent of its selector."""
+    return (isinstance(box, dict)
+            and all(type(box.get(k)) in (int, float) and math.isfinite(box[k])
+                    for k in ("x", "y", "width", "height"))
+            and box["width"] > 0 and box["height"] > 0)
+
+
 def contains_box(outer: dict, inner: dict, *, tolerance: float = .5) -> bool:
     """Test positive finite screen-space rectangles with an explicit edge tolerance."""
     if not math.isfinite(tolerance) or tolerance < 0:
         raise ValueError("box tolerance must be finite and nonnegative")
-    for box in (outer, inner):
-        if (not isinstance(box, dict)
-                or any(type(box.get(k)) not in (int, float) or not math.isfinite(box[k])
-                       for k in ("x", "y", "width", "height"))
-                or box["width"] <= 0 or box["height"] <= 0):
-            return False
+    if not (_positive_box(outer) and _positive_box(inner)):
+        return False
     return (all(inner[k] >= outer[k] - tolerance for k in ("x", "y"))
             and all(inner[k] + inner[extent] <= outer[k] + outer[extent] + tolerance
                     for k, extent in (("x", "width"), ("y", "height"))))
@@ -204,10 +208,8 @@ def layout_options(value) -> dict:
             raise ValueError("layout reference must be a list of selector boxes")
         seen = set()
         for box in reference:
-            if (not isinstance(box, dict) or not isinstance(box.get("selector"), str)
-                    or not box["selector"].strip() or box["selector"] in seen
-                    or any(type(box.get(k)) not in (int, float) or not math.isfinite(box[k]) for k in ("x", "y", "width", "height"))
-                    or box["width"] <= 0 or box["height"] <= 0):
+            if (not _positive_box(box) or not isinstance(box.get("selector"), str)
+                    or not box["selector"].strip() or box["selector"] in seen):
                 raise ValueError("layout reference needs unique selector boxes with finite coordinates and positive dimensions")
             seen.add(box["selector"])
         if not set(selectors) <= seen:
@@ -281,9 +283,7 @@ def evaluate_layout_checkpoint(receipt, *, allow_overlap=False) -> dict:
                         and len(w["selectors"]) == 2
                         and all(isinstance(s, str) and s in receipt["selectors"] for s in w["selectors"])
                         and w["selectors"][0] != w["selectors"][1]
-                        and all(type(w.get(k)) in (int, float) and math.isfinite(w[k])
-                                for k in ("x", "y", "width", "height"))
-                        and w["width"] > 0 and w["height"] > 0
+                        and _positive_box(w)
                         and reason == "overlap:" + ":".join(w["selectors"])
                         for w in witnesses)):
             accepted.append(reason)
@@ -293,6 +293,8 @@ def evaluate_layout_checkpoint(receipt, *, allow_overlap=False) -> dict:
         for key in ("boxes", "final_boxes"):
             if [box["selector"] for box in receipt[key]] != receipt["selectors"]:
                 raise ValueError("passing layout needs a box for every declared selector at both endpoints")
+            if not all(_positive_box(box) for box in receipt[key]):
+                raise ValueError("passing layout needs finite coordinates and positive dimensions at both endpoints")
     return {"ok": receipt["complete"] and not remaining,
             "complete": receipt["complete"], "allow_overlap": allow_overlap,
             "failed": remaining, "accepted": accepted}
