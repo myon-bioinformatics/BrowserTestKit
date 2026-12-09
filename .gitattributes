@@ -8,3 +8,4 @@ vendor/cli_args-LICENSE -text
 # js-adopt: SRI hashes the exact bytes; never convert line endings of adopted files (Windows core.autocrlf).
 vendor/js/** -text
 js.lock.json -text
+formal/lean-toolchain -text
