@@ -320,6 +320,12 @@ def test_overlap_policy_reuses_real_receipt_without_waiving_clipping(checkpoint_
     assert receipt["overlaps"] and not receipt["ok"]
 
     # Mutate only copies of the native receipt; no additional browser sampling.
+    for key in ("boxes", "final_boxes"):
+        for changes in ({"width": 0}, {"height": -1}, {"x": float("nan")},
+                        {"y": float("inf")}, {"width": True}):
+            altered = {**receipt, key: [{**receipt[key][0], **changes}, *receipt[key][1:]]}
+            with pytest.raises(ValueError, match="finite coordinates and positive dimensions"):
+                pa.evaluate_layout_checkpoint(altered, allow_overlap=True)
     for altered in ({**receipt, "final_boxes": receipt["final_boxes"][:-1]},
                     {**receipt, "overlaps": []},
                     {**receipt, "events": [{**receipt["events"][0], "overlaps": []}]}):
@@ -346,6 +352,18 @@ def test_overlap_policy_never_passes_incomplete_or_inconsistent_receipts():
     sample = {"selectors": ["#a"], "frames": 2, "boxes": [BOX], "final_boxes": [BOX],
               "complete": True, "ok": True, "failed": [], "events": [], "overlaps": []}
     assert pa.evaluate_layout_checkpoint(sample)["ok"]
+    for key in ("boxes", "final_boxes"):
+        for changes in ({"width": 0}, {"height": -1}, {"x": float("nan")},
+                        {"y": float("inf")}, {"height": "48"}, {"x": None}, {"width": True}):
+            invalid = {**sample, key: [{**BOX, **changes}]}
+            for allow in (False, True):
+                with pytest.raises(ValueError, match="finite coordinates and positive dimensions"):
+                    pa.evaluate_layout_checkpoint(invalid, allow_overlap=allow)
+    # Legitimate failed observations may have a zero-sized element; preserve the failure.
+    invisible = {**sample, "ok": False, "failed": ["invisible:#a"],
+                 "events": [{"reason": "invisible:#a", "overlaps": []}],
+                 "boxes": [{**BOX, "width": 0}], "final_boxes": [{**BOX, "width": 0}]}
+    assert not pa.evaluate_layout_checkpoint(invisible, allow_overlap=True)["ok"]
     incomplete = {**sample, "complete": False, "frames": 0, "boxes": [],
                   "ok": False, "failed": ["sampling_timeout"],
                   "events": [{"reason": "sampling_timeout", "overlaps": []}]}
