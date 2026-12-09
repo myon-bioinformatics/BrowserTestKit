@@ -192,6 +192,57 @@ def test_png_structure_rejects_corruption(mutation, reason):
     assert btk.png_dimensions(data) == (1, 1)
 
 
+@pytest.mark.parametrize("engine", ["playwright", "stagehand"])
+def test_record_screenshot_preserves_existing_consumer_contract(tmp_path, engine):
+    image = tmp_path / "nested" / "capture.png"
+    image.parent.mkdir()
+    data = png()
+    image.write_bytes(data)
+    expected = {
+        "schema": "browser-screenshot-evidence/1", "engine": engine,
+        "run_id": "123", "head_sha": "a" * 40, "screenshot": "nested/capture.png",
+        "size_bytes": len(data), "sha256": hashlib.sha256(data).hexdigest(),
+    }
+    assert btk.record_screenshot(engine, image, tmp_path, run_id="123", head_sha="a" * 40) == expected
+    assert image.read_bytes() == data
+    assert sorted(p.relative_to(tmp_path).as_posix() for p in tmp_path.rglob("*")) == ["nested", "nested/capture.png"]
+
+
+@pytest.mark.parametrize("changes", [
+    {"engine": "unknown"}, {"run_id": ""}, {"run_id": " "},
+    {"head_sha": "a" * 39}, {"head_sha": "A" * 40},
+])
+def test_record_screenshot_rejects_invalid_identity(tmp_path, changes):
+    image = tmp_path / "capture.png"
+    image.write_bytes(png())
+    args = {"engine": "playwright", "run_id": "123", "head_sha": "a" * 40}
+    args.update(changes)
+    with pytest.raises(ValueError):
+        btk.record_screenshot(screenshot=image, root=tmp_path, **args)
+
+
+def test_record_screenshot_rejects_corrupt_and_outside_files(tmp_path):
+    root = tmp_path / "evidence"
+    root.mkdir()
+    original = png()
+    outside = tmp_path / "outside.png"
+    outside.write_bytes(original)
+    alias = root / "alias.png"
+    alias.symlink_to(outside)
+    wrong = root / "wrong.txt"
+    wrong.write_bytes(original)
+    bad = root / "damaged.png"
+    damaged = original[:29] + bytes([original[29] ^ 1]) + original[30:]
+    bad.write_bytes(damaged)
+    for path in (outside, alias, wrong):
+        with pytest.raises(ValueError, match="within the evidence root"):
+            btk.record_screenshot("playwright", path, root, run_id="123", head_sha="a" * 40)
+    with pytest.raises(ValueError, match="CRC"):
+        btk.record_screenshot("playwright", bad, root, run_id="123", head_sha="a" * 40)
+    assert outside.read_bytes() == original
+    assert bad.read_bytes() == damaged
+
+
 def test_check_png_cli_prints_dimensions(tmp_path):
     data = png(390, 844)
     (tmp_path / "a.png").write_bytes(data)

@@ -16,6 +16,12 @@ and framework scroll adapters in the owning application.
 
 - `btk.py check-png`: stdlib-only PNG signature, positive IHDR dimensions, chunk framing and CRCs,
   required IDAT and terminal IEND checks. This is a structural check, not a full image decoder or visual review.
+- `btk.record_screenshot(engine, screenshot, root, run_id=..., head_sha=...)`:
+  stdlib-only receipt for one existing PNG, preserving the established
+  `browser-screenshot-evidence/1` format (engine, run identity, checkout SHA,
+  safe relative screenshot path, byte count and SHA-256). No browser launch,
+  file mutation or assertion of freshness. Playwright/Stagehand execution and
+  application-specific readiness checks remain with the caller.
 - `btk.py check-evidence`: requires exact project identities with at least one
   `stage: "complete"` receipt and validates every complete PNG record, including
   retries. Optional recorded dimensions must match the PNG.

@@ -29,6 +29,25 @@ class StdlibSupport(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "IDAT"):
             dimensions(png[:33] + png[-12:])
 
+    def test_single_screenshot_receipt_without_site_packages(self):
+        import hashlib
+        import tempfile
+        from btk import record_screenshot
+
+        png = base64.b64decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg=="
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            image = root / "shot.png"
+            image.write_bytes(png)
+            self.assertEqual(
+                record_screenshot("stagehand", image, root, run_id="1", head_sha="a" * 40),
+                {"schema": "browser-screenshot-evidence/1", "engine": "stagehand",
+                 "run_id": "1", "head_sha": "a" * 40, "screenshot": "shot.png",
+                 "size_bytes": len(png), "sha256": hashlib.sha256(png).hexdigest()},
+            )
+
     def test_static_fixture_server_lifecycle(self):
         import tempfile
         from urllib.error import HTTPError, URLError

@@ -4070,6 +4070,35 @@ def png_dimensions(data: bytes) -> tuple[int, int]:
     raise ValueError("PNG has no terminal IEND")
 
 
+def record_screenshot(engine: str, screenshot: Path, root: Path, *, run_id: str, head_sha: str) -> dict:
+    """Record one engine's existing PNG; no browser launch or freshness claim.
+
+    Preserve the established browser-screenshot-evidence/1 contract used by
+    independent Playwright/Stagehand captures and Ironmate slide previews.
+    """
+    if engine not in ("playwright", "stagehand"):
+        raise ValueError("unsupported browser engine")
+    if not isinstance(run_id, str) or not run_id.strip():
+        raise ValueError("run_id is required")
+    if not isinstance(head_sha, str) or not re.fullmatch(r"[0-9a-f]{40}", head_sha):
+        raise ValueError("head_sha must be a lowercase 40-character Git SHA")
+    base = Path(root).resolve(strict=True)
+    image = Path(screenshot).resolve(strict=True)
+    if not base.is_dir() or not image.is_relative_to(base) or not image.is_file() or image.suffix.lower() != ".png":
+        raise ValueError("screenshot must be a PNG file within the evidence root")
+    data = image.read_bytes()
+    png_dimensions(data)
+    return {
+        "schema": "browser-screenshot-evidence/1",
+        "engine": engine,
+        "run_id": run_id,
+        "head_sha": head_sha,
+        "screenshot": image.relative_to(base).as_posix(),
+        "size_bytes": len(data),
+        "sha256": hashlib.sha256(data).hexdigest(),
+    }
+
+
 def check_png_cli(argv=None) -> int:
     argv = sys.argv[1:] if argv is None else list(argv)
     if len(argv) < 1:
