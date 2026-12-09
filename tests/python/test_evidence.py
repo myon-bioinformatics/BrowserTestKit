@@ -151,7 +151,7 @@ spec.loader.exec_module(btk)
 # ---- check-png ----------------------------------------------------------------------------------------------------
 
 def test_png_header_dimensions() -> None:
-    assert btk.png_dimensions(minimal_png()) == (390, 844)
+    assert btk.png_dimensions(png(390, 844)) == (390, 844)
 
 def test_rejects_non_png() -> None:
     with pytest.raises(ValueError):
@@ -164,13 +164,39 @@ def test_rejects_wrong_ihdr_length() -> None:
 
 def test_rejects_missing_iend() -> None:
     with pytest.raises(ValueError, match="IEND"):
-        btk.png_dimensions(minimal_png()[:-8] + b"NOPE1234")
+        btk.png_dimensions(png()[:-12])
+
+
+@pytest.mark.parametrize("mutation,reason", [
+    ("crc-ihdr", "CRC"), ("crc-idat", "CRC"), ("crc-iend", "CRC"),
+    ("missing-idat", "IDAT"), ("duplicate-ihdr", "IHDR"),
+    ("trailing", "IEND"), ("truncated", "truncated"),
+])
+def test_png_structure_rejects_corruption(mutation, reason):
+    data = png()
+    if mutation.startswith("crc-"):
+        index = {"crc-ihdr": 29, "crc-idat": -13, "crc-iend": -1}[mutation]
+        damaged = bytearray(data)
+        damaged[index] ^= 1
+        damaged = bytes(damaged)
+    elif mutation == "missing-idat":
+        damaged = data[:33] + data[-12:]
+    elif mutation == "duplicate-ihdr":
+        damaged = data[:33] + data[8:]
+    elif mutation == "trailing":
+        damaged = data + b"trailing"
+    else:
+        damaged = data[:-1]
+    with pytest.raises(ValueError, match=reason):
+        btk.png_dimensions(damaged)
+    assert btk.png_dimensions(data) == (1, 1)
 
 
 def test_check_png_cli_prints_dimensions(tmp_path):
-    (tmp_path / "a.png").write_bytes(minimal_png())
+    data = png(390, 844)
+    (tmp_path / "a.png").write_bytes(data)
     done = cli_args.run_cli(BTK, "check-png", tmp_path / "a.png", python_options=("-S",))
-    assert done.returncode == 0 and done.stdout.strip().endswith(": png 390x844 45 bytes")
+    assert done.returncode == 0 and done.stdout.strip().endswith(f": png 390x844 {len(data)} bytes")
     assert cli_args.run_cli(BTK, "check-png", python_options=("-S",)).returncode == 2
 
 
@@ -189,15 +215,10 @@ def test_check_png_cli_reports_unreadable_or_invalid_file_without_traceback(tmp_
 NODE_PROJECTS = ["chromium", "firefox", "webkit", "mobile-chromium", "mobile-webkit"]
 
 
-def minimal_png(width: int = 390, height: int = 844) -> bytes:
-    return (b"\x89PNG\r\n\x1a\n" + struct.pack(">I", 13) + b"IHDR" + struct.pack(">II", width, height)
-            + b"\x08\x06\x00\x00\x00" + b"xxxx" + struct.pack(">I", 0) + b"IEND" + b"xxxx")
-
-
-def node_evidence(root: Path, project: str, *, attempt: str = "", png: bytes | None = None, **extra) -> Path:
+def node_evidence(root: Path, project: str, *, attempt: str = "", image_bytes: bytes | None = None, **extra) -> Path:
     directory = root / f"smoke-shared-fixture-{project}{attempt}"
     directory.mkdir(parents=True)
-    (directory / "evidence.png").write_bytes(minimal_png() if png is None else png)
+    (directory / "evidence.png").write_bytes(png(390, 844) if image_bytes is None else image_bytes)
     meta = {"runtime": "node", "browser": project.split("-")[-1], "project": project, "stage": "complete",
             "artifact": "evidence.png", **extra}
     (directory / "evidence.json").write_text(json.dumps(meta) + "\n", encoding="utf-8")
@@ -229,7 +250,7 @@ def test_every_retry_artifact_is_validated(tmp_path: Path) -> None:
     node_evidence(tmp_path, "chromium", attempt="-retry1")
     ok, _, problems = run(tmp_path, "**/evidence.json", ["chromium"])
     assert problems == [] and len(ok) == 2
-    node_evidence(tmp_path, "chromium", attempt="-retry2", png=b"not a png")
+    node_evidence(tmp_path, "chromium", attempt="-retry2", image_bytes=b"not a png")
     _, _, problems = run(tmp_path, "**/evidence.json", ["chromium"])
     assert len(problems) == 1 and "retry2" in problems[0] and "not a valid PNG header" in problems[0]
 
@@ -243,14 +264,14 @@ def test_complete_record_without_its_png_fails(tmp_path: Path) -> None:
 
 
 def test_python_layout_failure_records_do_not_count(tmp_path: Path) -> None:
-    (tmp_path / "webkit-desktop.png").write_bytes(minimal_png(1280, 720))
+    (tmp_path / "webkit-desktop.png").write_bytes(png(1280, 720))
     (tmp_path / "webkit-desktop.json").write_text(json.dumps({
         "runtime": "python", "project": "webkit-desktop", "stage": "complete", "artifact": "webkit-desktop.png",
         "width": 1280, "height": 720}), encoding="utf-8")
     (tmp_path / "firefox-mobile.json").write_text(json.dumps({
         "runtime": "python", "project": "firefox-mobile", "stage": "navigate", "error": "TimeoutError"}),
         encoding="utf-8")
-    (tmp_path / "firefox-mobile-failure.png").write_bytes(minimal_png())
+    (tmp_path / "firefox-mobile-failure.png").write_bytes(png(390, 844))
     ok, notes, problems = run(tmp_path, "*.json", ["webkit-desktop", "firefox-mobile"])
     assert ok == [f"ok webkit-desktop: {tmp_path / 'webkit-desktop.png'} png 1280x720"]
     assert notes == [f"{tmp_path / 'firefox-mobile.json'}: firefox-mobile attempt ended at stage 'navigate'; "
@@ -311,7 +332,8 @@ def png(width=1, height=1):
     def chunk(name, data):
         return struct.pack(">I", len(data)) + name + data + struct.pack(">I", zlib.crc32(name + data))
     return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">II5B", width, height, 8, 6, 0, 0, 0))
-            + chunk(b"IDAT", zlib.compress(b"\0\xff\0\0\xff")) + chunk(b"IEND", b""))
+            + chunk(b"IDAT", zlib.compress((b"\0" + b"\xff\0\0\xff" * width) * height))
+            + chunk(b"IEND", b""))
 
 
 def receipt(root, project="chromium", attempt="", **changes):
@@ -359,7 +381,7 @@ def test_bad_receipt_is_not_covered(tmp_path, field, value):
     assert not check(tmp_path)[0]
 
 
-@pytest.mark.parametrize("change", ["missing", "duplicate", "hash", "size", "bool-size", "width", "corrupt", "zero", "escape", "absolute", "symlink"])
+@pytest.mark.parametrize("change", ["missing", "duplicate", "hash", "size", "bool-size", "width", "corrupt", "zero", "crc", "missing-idat", "trailing", "escape", "absolute", "symlink"])
 def test_invalid_capture_cannot_hide_behind_valid_retry(tmp_path, change):
     for project in ["chromium", "webkit"]:
         receipt(tmp_path, project)
@@ -377,9 +399,16 @@ def test_invalid_capture_cannot_hide_behind_valid_retry(tmp_path, change):
         capture["bytes"] = True
     elif change == "width":
         capture["width"] = 2
-    elif change in {"corrupt", "zero"}:
-        data = b"broken" if change == "corrupt" else png(width=0)
+    elif change in {"corrupt", "zero", "crc", "missing-idat", "trailing"}:
+        original = (directory / FILES[0]).read_bytes()
+        data = {
+            "corrupt": b"broken", "zero": png(width=0),
+            "crc": original[:29] + bytes([original[29] ^ 1]) + original[30:],
+            "missing-idat": original[:33] + original[-12:],
+            "trailing": original + b"trailing",
+        }[change]
         (directory / FILES[0]).write_bytes(data)
+        # A matching hash describes these bytes, but cannot certify PNG structure.
         capture.update(bytes=len(data), sha256=hashlib.sha256(data).hexdigest())
     else:
         outside = tmp_path / "outside.png"

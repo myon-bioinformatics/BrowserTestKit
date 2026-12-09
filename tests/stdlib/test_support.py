@@ -19,11 +19,15 @@ class StdlibSupport(unittest.TestCase):
     def test_png_validation_without_image_dependency(self):
         from btk import png_dimensions as dimensions
         png = base64.b64decode(
-            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII="
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg=="
         )
         self.assertEqual(dimensions(png), (1, 1))
         with self.assertRaises(ValueError):
             dimensions(b"not a png")
+        with self.assertRaisesRegex(ValueError, "CRC"):
+            dimensions(png[:29] + bytes([png[29] ^ 1]) + png[30:])
+        with self.assertRaisesRegex(ValueError, "IDAT"):
+            dimensions(png[:33] + png[-12:])
 
     def test_static_fixture_server_lifecycle(self):
         import tempfile

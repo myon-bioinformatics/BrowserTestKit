@@ -4034,16 +4034,40 @@ PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 
 
 def png_dimensions(data: bytes) -> tuple[int, int]:
-    """(width, height) from the PNG signature and IHDR; the file must end with IEND. No pixel decoding."""
+    """Validate chunk framing, CRCs and required chunks; return positive IHDR dimensions.
+
+    This is structural evidence validation, not pixel decoding or visual verification.
+    Read chunk bodies through a memoryview, without copying large IDAT payloads.
+    """
     if len(data) < 33 or data[:8] != PNG_SIGNATURE:
         raise ValueError("not a valid PNG header")
-    length = struct.unpack(">I", data[8:12])[0]
-    if length != 13 or data[12:16] != b"IHDR":
+    if struct.unpack_from(">I", data, 8)[0] != 13 or data[12:16] != b"IHDR":
         raise ValueError("not a valid PNG IHDR")
-    width, height = struct.unpack(">II", data[16:24])
-    if b"IEND" not in data[-16:]:
-        raise ValueError("PNG has no terminal IEND")
-    return width, height
+    width, height = struct.unpack_from(">II", data, 16)
+    if not width or not height:
+        raise ValueError("invalid PNG dimensions")
+    view = memoryview(data)
+    offset = 8
+    seen_idat = False
+    while offset < len(view):
+        if len(view) - offset < 12:
+            raise ValueError("truncated PNG chunk")
+        size, kind = struct.unpack_from(">I4s", view, offset)
+        end = offset + 12 + size
+        if end > len(view):
+            raise ValueError("truncated PNG chunk")
+        if binascii.crc32(view[offset + 4:end - 4]) != struct.unpack_from(">I", view, end - 4)[0]:
+            raise ValueError("PNG chunk CRC mismatch")
+        if kind == b"IHDR" and offset != 8:
+            raise ValueError("duplicate PNG IHDR")
+        if kind == b"IDAT":
+            seen_idat = True
+        if kind == b"IEND":
+            if size or not seen_idat or end != len(view):
+                raise ValueError("invalid PNG IEND or missing IDAT")
+            return width, height
+        offset = end
+    raise ValueError("PNG has no terminal IEND")
 
 
 def check_png_cli(argv=None) -> int:
@@ -4052,15 +4076,13 @@ def check_png_cli(argv=None) -> int:
         print("usage: btk.py check-png FILE [...]", file=sys.stderr)
         return 2
     if argv[0] in {"-h", "--help"}:
-        print("usage: btk.py check-png FILE [...]\nValidate PNG signature, IHDR, and IEND; print dimensions.")
+        print("usage: btk.py check-png FILE [...]\nValidate PNG framing, dimensions, required chunks, and CRCs; print dimensions.")
         return 0
     for raw in argv:
         path = Path(raw)
         try:
             data = path.read_bytes()
             width, height = png_dimensions(data)
-            if width < 1 or height < 1:
-                raise ValueError("invalid dimensions")
         except (OSError, ValueError) as exc:                          # one line on stderr, not a traceback
             print(f"{path}: {getattr(exc, 'strerror', None) or exc}", file=sys.stderr)
             return 1
@@ -4119,9 +4141,6 @@ def check_evidence(directory: Path, pattern: str, expected: list[str]) -> tuple[
             width, height = png_dimensions(png.read_bytes())
         except (OSError, ValueError) as exc:
             problems.append(f"{meta}: artifact {png} for {project}: {exc}")
-            continue
-        if width < 1 or height < 1:
-            problems.append(f"{png}: invalid dimensions {width}x{height}")
             continue
         recorded = (data.get("width"), data.get("height"))
         if recorded != (None, None) and recorded != (width, height):
@@ -4235,8 +4254,6 @@ def check_capture_evidence(directory: Path, pattern: str, expected: list[str], c
                 image.relative_to(root)
                 data = image.read_bytes()
                 width, height = png_dimensions(data)
-                if width < 1 or height < 1:
-                    raise ValueError(f"{filename}: invalid PNG dimensions")
                 if type(record.get("bytes")) is not int or record["bytes"] != len(data):
                     raise ValueError(f"{filename}: byte count mismatch")
                 if record.get("sha256") != hashlib.sha256(data).hexdigest():
