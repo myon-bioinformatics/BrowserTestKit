@@ -1,19 +1,19 @@
 """Page text and DOM capture: page_text, saved live regressions, documentation DOM, local Chromium capture, overlays, HTML and fonts."""
 from __future__ import annotations
 
-import functools
 import importlib.util
 import json
 import os
 import socket
 import threading
-from http.server import BaseHTTPRequestHandler, SimpleHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 from scripts.btk_checkout import cli_args
+from btk import serve_static
 from btklib import element_overlay
 
 
@@ -653,13 +653,10 @@ def test_python_method_definition():
 @pytest.mark.browser
 def test_dom_capture_local_page(tmp_path):
     (tmp_path/'index.html').write_text('<!doctype html><meta charset="utf-8"><main id="body"><h1>日本語</h1><p>Body &amp; text</p></main>',encoding='utf-8')
-    handler=functools.partial(SimpleHTTPRequestHandler,directory=str(tmp_path))
-    server=ThreadingHTTPServer(('127.0.0.1',0),handler)
-    thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
-    try:
+    with serve_static(tmp_path) as origin:
         script=Path(__file__).resolve().parents[2]/'examples/capture_browser_dom.py'
         output=tmp_path/'capture.json'
-        args=[script,f'http://127.0.0.1:{server.server_port}/index.html','--selector','#body','--output',output]
+        args=[script,f'{origin}/index.html','--selector','#body','--output',output]
         run=cli_args.run_cli(*args,timeout=90)
         assert run.returncode==0,run.stderr
         result=json.loads(output.read_text())
@@ -673,8 +670,6 @@ def test_dom_capture_local_page(tmp_path):
         assert repeat.returncode == 2
         assert 'output already exists' in repeat.stderr
         assert output.read_bytes() == original
-    finally:
-        server.shutdown();server.server_close();thread.join(timeout=5)
 
 
 @pytest.mark.browser
@@ -684,22 +679,14 @@ def test_dom_capture_local_page(tmp_path):
 ])
 def test_selector_mismatch_does_not_save(tmp_path, selector, code, error):
     (tmp_path / 'index.html').write_text('<main><p>one</p><p>two</p></main>', encoding='utf-8')
-    handler = functools.partial(SimpleHTTPRequestHandler, directory=str(tmp_path))
-    server = ThreadingHTTPServer(('127.0.0.1', 0), handler)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    try:
+    with serve_static(tmp_path) as origin:
         script = Path(__file__).resolve().parents[2] / 'examples/capture_browser_dom.py'
         output = tmp_path / 'capture.json'
-        run = cli_args.run_cli(script, f'http://127.0.0.1:{server.server_port}/index.html',
+        run = cli_args.run_cli(script, f'{origin}/index.html',
                                '--selector', selector, '--output', output, '--timeout-ms', '3000', timeout=30)
         assert run.returncode == code, run.stderr
         assert error in run.stderr
         assert not output.exists()
-    finally:
-        server.shutdown()
-        server.server_close()
-        thread.join(timeout=5)
 
 
 @pytest.mark.browser
@@ -708,13 +695,10 @@ def test_aria_snapshot_and_same_origin_only(tmp_path):
         '<!doctype html><meta charset="utf-8"><style>a::before{content:"["}a::after{content:"]"}</style>'
         '<main id="body"><a href="/x">GitHub</a><button aria-label="Delete">\U0001F5D1\ufe0f</button>'
         '<img src="https://example.invalid/pixel.png" alt="Logo"></main>', encoding='utf-8')
-    handler=functools.partial(SimpleHTTPRequestHandler,directory=str(tmp_path))
-    server=ThreadingHTTPServer(('127.0.0.1',0),handler)
-    thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
-    try:
+    with serve_static(tmp_path) as origin:
         script=Path(__file__).resolve().parents[2]/'examples/capture_browser_dom.py'
         output=tmp_path/'capture.json'
-        run=cli_args.run_cli(script,f'http://127.0.0.1:{server.server_port}/index.html',
+        run=cli_args.run_cli(script,f'{origin}/index.html',
                              '--selector','#body','--output',output,'--aria-snapshot','--same-origin-only',timeout=90)
         assert run.returncode==0,run.stderr
         result=json.loads(output.read_text(encoding='utf-8'))
@@ -723,8 +707,6 @@ def test_aria_snapshot_and_same_origin_only(tmp_path):
         assert '- button "Delete"' in result['aria_snapshot'] and '- img "Logo"' in result['aria_snapshot']
         assert result['blocked_requests']==['https://example.invalid/pixel.png']
         assert result['browser_version']
-    finally:
-        server.shutdown();server.server_close();thread.join(timeout=5)
 
 
 def _capture_module():
