@@ -9,6 +9,8 @@ from xml.etree import ElementTree
 
 import pytest
 
+from btk import serve_static
+
 ROOT = Path(__file__).resolve().parents[2]
 _spec = importlib.util.spec_from_file_location("evidence_gif_zones", ROOT / "btklib" / "evidence_gif.py")
 eg = importlib.util.module_from_spec(_spec)
@@ -209,7 +211,7 @@ def test_capture_overlay_avoids_the_wrapped_label(tmp_path, browser_name):
     from playwright.sync_api import sync_playwright
 
     (tmp_path / "index.html").write_text(PAGE.format(meta=META), encoding="utf-8")
-    with eg.serve(tmp_path) as origin, sync_playwright() as pw, getattr(pw, browser_name).launch() as browser:
+    with serve_static(tmp_path) as origin, sync_playwright() as pw, getattr(pw, browser_name).launch() as browser:
         for w, h in VIEWPORTS:
             phone = w < 600
             with browser.new_context(viewport={"width": w, "height": h}, has_touch=phone,
@@ -249,7 +251,7 @@ def test_overlay_takes_the_first_corner_clear_of_the_labels(tmp_path, browser_na
     from playwright.sync_api import sync_playwright
     (tmp_path / "index.html").write_text(PAGE.format(meta=META), encoding="utf-8")
     (tmp_path / "bare.html").write_text(PAGE.format(meta=""), encoding="utf-8")           # no viewport meta: a phone zooms it out
-    with eg.serve(tmp_path) as origin, sync_playwright() as pw:
+    with serve_static(tmp_path) as origin, sync_playwright() as pw:
         browser = getattr(pw, browser_name).launch()
         try:
             for w, h in VIEWPORTS:
@@ -322,7 +324,7 @@ def test_placement_rules_with_zones_next_to_the_box(tmp_path, browser_name):
     pytest.importorskip("pysaiyanweboo")
     from playwright.sync_api import sync_playwright
     (tmp_path / "index.html").write_text(PAGE.format(meta=META), encoding="utf-8")
-    with eg.serve(tmp_path) as origin, sync_playwright() as pw:
+    with serve_static(tmp_path) as origin, sync_playwright() as pw:
         browser = getattr(pw, browser_name).launch()
         try:
             for w, h in VIEWPORTS:
@@ -400,7 +402,7 @@ def test_unlabelled_marks_in_the_corners_are_zones_too(tmp_path, browser_name):
     pytest.importorskip("pysaiyanweboo")
     from playwright.sync_api import sync_playwright
     (tmp_path / "index.html").write_text(REN.format(meta=META), encoding="utf-8")
-    with eg.serve(tmp_path) as origin, sync_playwright() as pw:
+    with serve_static(tmp_path) as origin, sync_playwright() as pw:
         browser = getattr(pw, browser_name).launch()
         try:
             for w, h in VIEWPORTS:
