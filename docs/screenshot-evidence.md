@@ -14,8 +14,8 @@ and framework scroll adapters in the owning application.
 `probe_capture_rejections.py`). Arguments and exit codes are unchanged: a pinned consumer moving its pin replaces
 `tools/check_capture_evidence.py ARGS` with `btk.py check-capture-evidence ARGS`, and so on.
 
-- `btk.py check-png`: stdlib-only PNG signature, IHDR dimensions and terminal
-  IEND checks. This is a structural check, not a full image decoder or visual review.
+- `btk.py check-png`: stdlib-only PNG signature, positive IHDR dimensions, chunk framing and CRCs,
+  required IDAT and terminal IEND checks. This is a structural check, not a full image decoder or visual review.
 - `btk.py check-evidence`: requires exact project identities with at least one
   `stage: "complete"` receipt and validates every complete PNG record, including
   retries. Optional recorded dimensions must match the PNG.
