@@ -362,6 +362,10 @@ def test_replay_records_which_blueprobe_copy_produced_the_result(tmp_path):
     raise AssertionError('text search must not perform another DOM parse')
 
 
+def observe_resources(capture):
+    raise AssertionError('text search must not perform a resource parse')
+
+
 def new_report():
     return {'records': [], 'unknown': []}
 
@@ -380,3 +384,36 @@ def inspect(source, pages, records_out=None):
     assert result['blueprobe_sha256'] == hashlib.sha256(stub.read_bytes()).hexdigest()
     assert result['groups'] == [{'group': 'saved-dom', 'records': 1, 'unknown': 0}] and len(result['hits']) == 1
     assert result['live_page_executed'] is False
+
+
+def test_replay_resource_observations_are_opt_in_and_reuse_validated_receipt(tmp_path):
+    html = '<main id="page"><button aria-controls="page">Open</button></main>'
+    snapshot = tmp_path / 'dom.json'
+    snapshot.write_text(json.dumps({'schema': 'btk-browser-dom/1', 'source_kind': 'dom',
+        'html': html, 'url': 'https://example.test/', 'html_sha256': hashlib.sha256(html.encode()).hexdigest()}))
+    stub = tmp_path / 'observer.py'
+    stub.write_text("""def new_report():
+    raise AssertionError('text search must not run')
+
+
+def inspect(*args, **kwargs):
+    raise AssertionError('text search must not run')
+
+
+def observe_accessibility(capture):
+    return {'received_html': capture['html']}
+
+
+def observe_resources(capture):
+    return {'received_html': capture['html']}
+""")
+    default = module.replay(snapshot, stub)
+    assert default['accessibility'] == {'received_html': html}
+    assert 'resources' not in default
+    combined = module.replay(snapshot, stub, include_resources=True)
+    assert combined == {**default, 'resources': {'received_html': html}}
+    with pytest.raises(ValueError, match='cannot be combined'):
+        module.replay(snapshot, stub, 'Open', include_resources=True)
+    rejected = cli_args.run_cli(SCRIPT, snapshot, '--blueprobe', stub, '--find', 'Open', '--include-resources',
+                                python_options=('-S',), timeout=5)
+    assert rejected.returncode == 2

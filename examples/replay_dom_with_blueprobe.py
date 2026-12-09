@@ -1,7 +1,8 @@
 """Reinspect a saved BTK DOM capture with an explicitly supplied blueprobe.py.
 
-Offline only. By default reuse BlueProbe's combined accessibility observer; --find
-uses the existing BTK text search instead. Supply a trusted BlueProbe checkout
+Offline only. Reuse BlueProbe's combined accessibility observer; --include-resources
+adds its combined ID-reference and asset observations to the same receipt.
+--find uses the existing BTK text search instead. Supply a trusted BlueProbe checkout
 (including its vendored xprobe for names), not arbitrary untrusted Python code.
 Nothing is downloaded, and the file is not imported until the snapshot is verified.
 """
@@ -39,12 +40,14 @@ def load_blueprobe(path):
             sys.modules.pop(name, None)
             raise
     module = sys.modules[name]
-    if not all(callable(getattr(module, key, None)) for key in ('new_report', 'inspect', 'observe_accessibility')):
+    if not all(callable(getattr(module, key, None)) for key in ('new_report', 'inspect', 'observe_accessibility', 'observe_resources')):
         raise ValueError('the supplied file lacks the required BlueProbe observation API')
     return module, digest
 
 
-def replay(snapshot, blueprobe_path, query=None):
+def replay(snapshot, blueprobe_path, query=None, *, include_resources=False):
+    if query is not None and include_resources:
+        raise ValueError('resource observations cannot be combined with text search')
     record, snapshot_sha = read_snapshot(snapshot)
     blueprobe, blueprobe_sha = load_blueprobe(blueprobe_path)
     result = {'schema': 'btk-dom-replay/1', 'scope': 'historical-static-dom',
@@ -53,7 +56,10 @@ def replay(snapshot, blueprobe_path, query=None):
               'captured_at': record.get('captured_at'),
               'live_page_executed': False, 'operability_verified': False}
     if query is None:
-        return {**result, 'accessibility': blueprobe.observe_accessibility(record)}
+        result['accessibility'] = blueprobe.observe_accessibility(record)
+        if include_resources:
+            result['resources'] = blueprobe.observe_resources(record)
+        return result
     unknown = []
     def parse(html, url):
         report = blueprobe.new_report()
@@ -79,10 +85,13 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('snapshot', type=Path)
     parser.add_argument('--blueprobe', type=Path, required=True, help='path to blueprobe.py in a trusted checkout')
-    parser.add_argument('--find', help='search static text instead of observing accessibility')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--find', help='search static text instead of observing accessibility')
+    mode.add_argument('--include-resources', action='store_true',
+                      help='also observe explicit ID references and asset URLs')
     args = parser.parse_args(argv)
     try:
-        result = replay(args.snapshot, args.blueprobe, args.find)
+        result = replay(args.snapshot, args.blueprobe, args.find, include_resources=args.include_resources)
     except (OSError, ValueError, ImportError) as error:
         parser.exit(2, str(error) + '\n')
     print(json.dumps(result, ensure_ascii=True, indent=2))
