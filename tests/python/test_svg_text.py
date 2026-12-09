@@ -136,7 +136,8 @@ def test_format_controls_with_visible_content_keep_raw_label():
 
 
 def test_pure_tspan_groups_keep_the_worst_line_and_all_raw_evidence():
-    value = observation(lines=[observation(label="日本語ABC"), observation(label="細い行123", font_size=.05)])
+    value = observation(label="日本語ABC細い行123",
+                        lines=[observation(label="日本語ABC"), observation(label="細い行123", font_size=.05)])
     result = evaluate(value)
     assert result["status"] == "fail" and result["failed"] == ["line_failed"]
     assert result["font_css_px"] == pytest.approx(.72)
@@ -146,7 +147,7 @@ def test_pure_tspan_groups_keep_the_worst_line_and_all_raw_evidence():
 
 
 def test_truncated_group_receipt_cannot_hide_a_failed_line():
-    raw = observation(lines=[observation(label="日本語ABC"),
+    raw = observation(label="日本語ABC細い行123", lines=[observation(label="日本語ABC"),
                              observation(label="細い行123", font_size=.05)])
     assert evaluate(raw)["status"] == "fail"
     for remaining in (raw["lines"][:1], []):
@@ -156,6 +157,19 @@ def test_truncated_group_receipt_cannot_hide_a_failed_line():
         assert "invalid_line_count_evidence" in result["unsupported"]
     assert len(raw["lines"]) == raw["line_count"] == 2
     assert "status" not in raw
+
+
+def test_group_labels_reject_substitution_or_reordering_without_new_observation():
+    first = observation(label="日本語ABC")
+    second = observation(label="混合XYZ")
+    raw = observation(label="\n日本語ABC\n 混合XYZ\n", lines=[first, second])
+    assert evaluate(raw)["status"] == "pass"
+    for altered in (dict(raw, lines=[second, first]), dict(raw, lines=[first, first]),
+                    dict(raw, label=None), dict(raw, lines=[first], line_count=1)):
+        result = evaluate(altered)
+        assert result["status"] == "unsupported"
+        assert "inconsistent_line_labels" in result["unsupported"]
+    assert raw["lines"] == [first, second] and "status" not in raw
 
 
 @pytest.mark.parametrize("changes", [{"fill": "none"}, {"fill": "rgba(0, 0, 0, 0)"}, {"fill_opacity": 0}])
@@ -243,6 +257,12 @@ def test_browser_observes_lines_and_rejects_size_paint_and_compositing_faults(te
             truncated = evaluate(dict(group, lines=remaining))
             assert truncated["status"] == "unsupported", truncated
             assert "invalid_line_count_evidence" in truncated["unsupported"]
+        for altered in (dict(group, lines=group["lines"][::-1]),
+                        dict(group, lines=[group["lines"][0]] * 2),
+                        dict(group, lines=group["lines"][:1], line_count=1)):
+            detached = evaluate(altered)
+            assert detached["status"] == "unsupported", detached
+            assert "inconsistent_line_labels" in detached["unsupported"]
         assert evaluate(group)["status"] == "pass"
         # Re-evaluate only the existing browser receipt; no new locator read.
         for original in (single, group["lines"][0]):
