@@ -18,6 +18,7 @@ from pathlib import Path
 
 import pytest
 
+from btk import serve_static
 from scripts.btk_checkout import cli_args
 from btklib import btk_events
 from btklib import evidence_board
@@ -1301,7 +1302,7 @@ def test_overlay_over_a_page_on_a_phone_and_a_pc(tmp_path, browser_name):
                 cells: [...document.querySelectorAll('.ui-capture-cell')].map(f => [f.querySelector('figcaption').textContent,
                         f.querySelector('img').complete && f.querySelector('img').naturalWidth > 0, f.querySelector('img').src.slice(0, 23)]),
                 motion: document.getAnimations().length} }"""
-    with eg.serve(tmp_path) as origin, sync_playwright() as pw:
+    with serve_static(tmp_path) as origin, sync_playwright() as pw:
         browser = getattr(pw, browser_name).launch()
         try:
             for w, h in ((390, 844), (1440, 900)):
@@ -1378,7 +1379,7 @@ def test_overlay_comes_back_after_a_link_and_a_reload(tmp_path, browser_name):
     meta = "<!doctype html><meta charset=utf-8><meta name=viewport content=\"width=device-width,initial-scale=1\"><style>body{margin:0}</style>"
     (tmp_path / "index.html").write_text(meta + "<h1>one</h1><a id=go href=page2.html>next</a>", encoding="utf-8")
     (tmp_path / "page2.html").write_text(meta + "<h1 id=t2>two</h1><button id=b2>b2</button>", encoding="utf-8")
-    with eg.serve(tmp_path) as origin, sync_playwright() as pw:
+    with serve_static(tmp_path) as origin, sync_playwright() as pw:
         browser = getattr(pw, browser_name).launch()
         try:
             for w, h in ((390, 844), (1440, 900)):
@@ -1426,7 +1427,7 @@ def test_overlay_keeps_its_phone_layout_on_a_page_without_a_viewport_meta(tmp_pa
     (tmp_path / "bare.html").write_text(body, encoding="utf-8")
     box = """() => { const f = document.querySelector('iframe[name=btk-capture]'), r = f.getBoundingClientRect();
         return [innerWidth, Math.round(r.x), Math.round(r.y), Math.round(r.width), Math.round(r.height), getComputedStyle(f).transform !== 'none'] }"""
-    with eg.serve(tmp_path) as origin, sync_playwright() as pw:
+    with serve_static(tmp_path) as origin, sync_playwright() as pw:
         browser = getattr(pw, browser_name).launch()
         try:
             for w, h in ((390, 844), (1440, 900)):

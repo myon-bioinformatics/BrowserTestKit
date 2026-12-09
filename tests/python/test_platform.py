@@ -1,20 +1,18 @@
 """Platform adapters and probes, hit probes and measured interaction, offline and in real browsers."""
 
 import asyncio
-import functools
 import importlib.util
 import json
 import math
 import os
 import subprocess
 import sys
-import threading
-from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
 import yaml
 
+from btk import serve_static
 from scripts.btk_checkout import cli_args
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -266,19 +264,14 @@ def application(tmp_path):
     @media(min-width:288px) and (max-width:303px){button{width:320px}}
     #cover{display:none;position:fixed;inset:32px 0 0;background:white;z-index:5}</style>
     <h1 id="title">App title</h1><button id="increment" data-value="0" onclick="this.dataset.value=String(+this.dataset.value+1);localStorage.setItem('counter',this.dataset.value)">Increment</button><div id="cover"></div><script>document.querySelector("#increment").dataset.value=localStorage.getItem("counter") || "0";</script>''')
-    server = ThreadingHTTPServer(('127.0.0.1', 0), functools.partial(SimpleHTTPRequestHandler, directory=str(tmp_path)))
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    url = f'http://127.0.0.1:{server.server_port}/index.html'
-    config = {'schema': 'btk-platform-adapter/1', 'id': 'local-app', 'url': url,
-              'elements': ['#title', '#increment'],
-              'click': {'target': '#increment', 'observe': '#increment', 'attribute': 'data-value', 'before': '0', 'after': '1'}}
-    path = tmp_path / 'adapter.json'
-    path.write_text(json.dumps(config))
-    try:
+    with serve_static(tmp_path) as origin:
+        url = f'{origin}/index.html'
+        config = {'schema': 'btk-platform-adapter/1', 'id': 'local-app', 'url': url,
+                  'elements': ['#title', '#increment'],
+                  'click': {'target': '#increment', 'observe': '#increment', 'attribute': 'data-value', 'before': '0', 'after': '1'}}
+        path = tmp_path / 'adapter.json'
+        path.write_text(json.dumps(config))
         yield url, config, path
-    finally:
-        server.shutdown()
-        server.server_close()
 
 
 @pytest.mark.browser
