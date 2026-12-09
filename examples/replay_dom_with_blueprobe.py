@@ -11,7 +11,8 @@ from btklib.page_text import find_elements
 
 
 def read_snapshot(path):
-    raw = Path(path).read_bytes()
+    with Path(path).open('rb') as stream:
+        raw = stream.read(2_000_001)
     if len(raw) > 2_000_000:
         raise ValueError('snapshot exceeds two million bytes')
     record = json.loads(raw)

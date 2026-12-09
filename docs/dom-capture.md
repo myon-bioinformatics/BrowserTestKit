@@ -13,14 +13,17 @@ The sample opens a fresh isolated context, navigates once, requires a unique
 selector, and stores HTML, textContent, innerText, source URL/time and hash. It
 does not log in, submit, accept consent or retry. Normal page subresources run.
 Output is historical evidence, not content validation: `content_verified` is false.
-Limits apply per operation and to selected output after collection, not all
-network traffic/memory. Existing evidence files are not overwritten. Exit 0 means
+Timeouts apply per operation; `--max-bytes` bounds the complete UTF-8 JSON receipt
+(including metadata and framing), not all network traffic/memory. The default
+2,000,000-byte limit matches the existing offline replay reader; an explicitly
+larger capture may exceed that reader's limit. Oversized receipts are rejected
+before creating the output file. Existing evidence files are not overwritten. Exit 0 means
 captured, 1 ambiguous selection, 2 error. `--headed` shows the temporary browser.
 
 `--aria-snapshot` also stores the selected element's Playwright aria snapshot (roles
 and the browser's accessible names, including CSS generated content such as
 `::before`), so static readers can be compared with the browser. BlueProbe's
-`accessible_names.compare_aria_snapshot()` uses it on its `tests/cases/pages/` corpus.
+`names.compare_aria_snapshot()` uses it on its `tests/cases/pages/` corpus.
 `--same-origin-only` aborts requests to other origins (badges, analytics, fonts) and
 lists them in `blocked_requests`; the captured page then depends only on the served
 commit. `browser_version` is always recorded.
@@ -84,3 +87,22 @@ by another process during capture. Preflight does not certify later write access
 or prevent races; it avoids network work for a destination already known invalid.
 A local HTTP counter and import sentinel verify zero requests/browser imports
 and unchanged evidence for these rejected cases.
+
+## Offline handoff to BlueProbe
+
+BrowserTestKit owns acquisition, interaction and actual browser observations. Use the
+existing capture's `html_sha256` (UTF-8 bytes), `source_kind`, URL and optional ARIA
+snapshot to hand evidence to BlueProbe; do not introduce another capture format.
+For example, from a trusted BlueProbe checkout (see [its responsibility boundaries](https://github.com/myon-bioinformatics/BlueProbe/blob/main/docs/boundaries.md)):
+
+```sh
+python /path/to/BlueProbe/blueprobe.py names page.json --format json
+python /path/to/BlueProbe/blueprobe.py headings page.json --format json
+python /path/to/BlueProbe/blueprobe.py references page.json --format json
+```
+
+BlueProbe owns these offline observations. Use its findings to choose targeted
+browser checks, and reuse browser receipts for static regression cases. A matching
+HTML hash is byte consistency only; the separate ARIA snapshot and rendered text
+are not proven simultaneous or authenticated by that hash. A static result does
+not prove clickability, computed style or runtime success.

@@ -1,6 +1,7 @@
 """Page text and DOM capture: page_text, saved live regressions, documentation DOM, local Chromium capture, overlays, HTML and fonts."""
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import json
 import os
@@ -661,6 +662,9 @@ def test_dom_capture_local_page(tmp_path):
         assert run.returncode==0,run.stderr
         result=json.loads(output.read_text())
         assert result['schema']=='btk-browser-dom/1'
+        assert result['source_kind'] == 'dom'
+        assert result['html_sha256'] == hashlib.sha256(result['html'].encode('utf-8')).hexdigest()
+        assert len(output.read_bytes()) <= 2_000_000
         assert 'Body &amp; text' in result['html']
         assert result['visible'].split()==['日本語','Body','&','text']
         assert result['content_verified'] is False
@@ -716,6 +720,35 @@ def _capture_module():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+def test_complete_capture_byte_limit_and_exclusive_write(tmp_path):
+    write = _capture_module().write_capture
+    receipt = {'schema': 'btk-browser-dom/1', 'source_kind': 'dom',
+               'html': '<p>日本語 &amp; text</p>', 'title': '日本語',
+               'blocked_requests': ['https://example.invalid/x']}
+    expected = (json.dumps(receipt, ensure_ascii=False, indent=2) + '\n').encode('utf-8')
+    output = tmp_path / 'capture.json'
+    with pytest.raises(ValueError, match='receipt exceeds byte limit'):
+        write(receipt, output, len(expected) - 1)
+    assert not output.exists()
+    write(receipt, output, len(expected))
+    assert output.read_bytes() == expected
+    with pytest.raises(FileExistsError):
+        write(receipt, output, len(expected))
+    assert output.read_bytes() == expected
+
+
+def test_replay_rejects_oversize_receipt_before_parsing(tmp_path):
+    path = ROOT / 'examples' / 'replay_dom_with_blueprobe.py'
+    spec = importlib.util.spec_from_file_location('replay_dom_with_blueprobe', path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    output = tmp_path / 'oversize.json'
+    with output.open('wb') as stream:
+        stream.truncate(2_000_001)
+    with pytest.raises(ValueError, match='snapshot exceeds'):
+        module.read_snapshot(output)
 
 
 @pytest.mark.parametrize('a, b, same', [
