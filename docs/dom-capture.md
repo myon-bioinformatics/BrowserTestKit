@@ -101,8 +101,12 @@ python /path/to/BlueProbe/blueprobe.py headings page.json --format json
 python /path/to/BlueProbe/blueprobe.py references page.json --format json
 ```
 
-BlueProbe owns these offline observations. Use its findings to choose targeted
-browser checks, and reuse browser receipts for static regression cases. A matching
+For both accessibility reports in one parse, use
+`blueprobe.observe_accessibility(capture)` through the existing
+`examples/replay_dom_with_blueprobe.py` without `--find`; its explicit
+`--find` mode remains a separate text-search operation. BlueProbe owns these
+offline observations. Use its findings to choose targeted browser checks, and
+reuse browser receipts for static regression cases. A matching
 HTML hash is byte consistency only; the separate ARIA snapshot and rendered text
 are not proven simultaneous or authenticated by that hash. A static result does
 not prove clickability, computed style or runtime success.

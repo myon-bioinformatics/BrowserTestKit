@@ -697,7 +697,7 @@ def test_selector_mismatch_does_not_save(tmp_path, selector, code, error):
 def test_aria_snapshot_and_same_origin_only(tmp_path):
     (tmp_path/'index.html').write_text(
         '<!doctype html><meta charset="utf-8"><style>a::before{content:"["}a::after{content:"]"}</style>'
-        '<main id="body"><a href="/x">GitHub</a><button aria-label="Delete">\U0001F5D1\ufe0f</button>'
+        '<main id="body"><h1>Evidence</h1><a href="/x">GitHub</a><button aria-label="Delete">\U0001F5D1\ufe0f</button>'
         '<img src="https://example.invalid/pixel.png" alt="Logo"></main>', encoding='utf-8')
     with serve_static(tmp_path) as origin:
         script=Path(__file__).resolve().parents[2]/'examples/capture_browser_dom.py'
@@ -711,6 +711,27 @@ def test_aria_snapshot_and_same_origin_only(tmp_path):
         assert '- button "Delete"' in result['aria_snapshot'] and '- img "Logo"' in result['aria_snapshot']
         assert result['blocked_requests']==['https://example.invalid/pixel.png']
         assert result['browser_version']
+
+        # Reuse this real receipt, not a second browser launch or a fake analyzer.
+        checkout = os.environ.get('BTK_BLUEPROBE_ROOT')
+        if checkout:
+            source = Path(checkout) / 'blueprobe.py'
+            replay = cli_args.run_cli(ROOT / 'examples/replay_dom_with_blueprobe.py', output,
+                                      '--blueprobe', source, python_options=('-S',), timeout=30)
+            assert replay.returncode == 0, replay.stderr
+            observed = json.loads(replay.stdout)
+            assert observed['snapshot_sha256'] == hashlib.sha256(output.read_bytes()).hexdigest()
+            assert observed['blueprobe_sha256'] == hashlib.sha256(source.read_bytes()).hexdigest()
+            assert observed['html_sha256'] == result['html_sha256']
+            assert observed['live_page_executed'] is observed['operability_verified'] is False
+            names = observed['accessibility']['names']
+            assert names['aria_comparison']['counts'] == {
+                'match': 2, 'css_generated': 1, 'mismatch': 0, 'browser_only': 0, 'static_only': 0}
+            assert {row['name'] for row in names['records']} == {'GitHub', 'Delete', 'Logo'}
+            headings = observed['accessibility']['headings']
+            assert [(row['level'], row['text']) for row in headings['records']
+                    if row['type'] == 'heading'] == [(1, 'Evidence')]
+            assert 'hits' not in observed
 
 
 def _capture_module():

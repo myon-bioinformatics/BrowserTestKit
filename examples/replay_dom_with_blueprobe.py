@@ -1,7 +1,9 @@
 """Reinspect a saved BTK DOM capture with an explicitly supplied blueprobe.py.
 
-Offline only. BlueProbe is one stdlib file; the copy passed here is caller-selected trusted Python code, not a sandbox.
-Nothing is downloaded or vendored, and the file is not imported until the snapshot is verified.
+Offline only. By default reuse BlueProbe's combined accessibility observer; --find
+uses the existing BTK text search instead. Supply a trusted BlueProbe checkout
+(including its vendored xprobe for names), not arbitrary untrusted Python code.
+Nothing is downloaded, and the file is not imported until the snapshot is verified.
 """
 import argparse, hashlib, importlib.util, json, sys
 from pathlib import Path; from types import SimpleNamespace
@@ -37,14 +39,21 @@ def load_blueprobe(path):
             sys.modules.pop(name, None)
             raise
     module = sys.modules[name]
-    if not all(callable(getattr(module, key, None)) for key in ('new_report', 'inspect')):
-        raise ValueError('the supplied file lacks the BlueProbe report/inspect API')
+    if not all(callable(getattr(module, key, None)) for key in ('new_report', 'inspect', 'observe_accessibility')):
+        raise ValueError('the supplied file lacks the required BlueProbe observation API')
     return module, digest
 
 
-def replay(snapshot, blueprobe_path, query):
+def replay(snapshot, blueprobe_path, query=None):
     record, snapshot_sha = read_snapshot(snapshot)
     blueprobe, blueprobe_sha = load_blueprobe(blueprobe_path)
+    result = {'schema': 'btk-dom-replay/1', 'scope': 'historical-static-dom',
+              'snapshot_sha256': snapshot_sha, 'blueprobe_sha256': blueprobe_sha,
+              'html_sha256': record['html_sha256'], 'url': record['url'],
+              'captured_at': record.get('captured_at'),
+              'live_page_executed': False, 'operability_verified': False}
+    if query is None:
+        return {**result, 'accessibility': blueprobe.observe_accessibility(record)}
     unknown = []
     def parse(html, url):
         report = blueprobe.new_report()
@@ -63,19 +72,14 @@ def replay(snapshot, blueprobe_path, query):
     hits = []
     rows = blueprobe.inspect(SimpleNamespace(parse=parse),
         [(snapshot_sha, record['url'], 'saved-dom', record['html'])], records_out=hits)
-    return {'schema': 'btk-dom-replay/1', 'scope': 'historical-static-dom',
-            'snapshot_sha256': snapshot_sha, 'blueprobe_sha256': blueprobe_sha,
-            'html_sha256': record['html_sha256'], 'url': record['url'],
-            'captured_at': record.get('captured_at'), 'query': query,
-            'live_page_executed': False, 'operability_verified': False,
-            'groups': rows, 'hits': hits, 'unknown': unknown}
+    return {**result, 'query': query, 'groups': rows, 'hits': hits, 'unknown': unknown}
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('snapshot', type=Path)
-    parser.add_argument('--blueprobe', type=Path, required=True, help='path to a trusted copy of blueprobe.py')
-    parser.add_argument('--find', default='')
+    parser.add_argument('--blueprobe', type=Path, required=True, help='path to blueprobe.py in a trusted checkout')
+    parser.add_argument('--find', help='search static text instead of observing accessibility')
     args = parser.parse_args(argv)
     try:
         result = replay(args.snapshot, args.blueprobe, args.find)

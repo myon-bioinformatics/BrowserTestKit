@@ -348,7 +348,7 @@ def test_wrong_snapshot_shape_is_not_accepted(tmp_path, value):
 def test_supplied_file_without_the_blueprobe_api_is_rejected(tmp_path):
     path = tmp_path / 'other.py'
     path.write_text('VALUE = 1\n')
-    with pytest.raises(ValueError, match='lacks the BlueProbe report/inspect API'):
+    with pytest.raises(ValueError, match='lacks the required BlueProbe observation API'):
         module.load_blueprobe(path)
 
 
@@ -357,8 +357,12 @@ def test_replay_records_which_blueprobe_copy_produced_the_result(tmp_path):
     snapshot = tmp_path / 'dom.json'
     snapshot.write_text(json.dumps({'schema': 'btk-browser-dom/1', 'source_kind': 'dom', 'html': html,
         'url': 'https://example.test/', 'html_sha256': hashlib.sha256(html.encode()).hexdigest()}))
-    stub = tmp_path / 'blueprobe.py'  # The two functions the example uses, with BlueProbe's signatures.
-    stub.write_text("""def new_report():
+    stub = tmp_path / 'blueprobe.py'  # Explicit text search must not run the accessibility observer.
+    stub.write_text("""def observe_accessibility(capture):
+    raise AssertionError('text search must not perform another DOM parse')
+
+
+def new_report():
     return {'records': [], 'unknown': []}
 
 
