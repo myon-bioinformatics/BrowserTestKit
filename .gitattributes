@@ -9,3 +9,4 @@ vendor/cli_args-LICENSE -text
 vendor/js/** -text
 js.lock.json -text
 formal/lean-toolchain -text
+AGENTS.md -text

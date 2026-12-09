@@ -81,6 +81,15 @@
       "destination": "formal/lean-toolchain",
       "blob_sha": "00f848359b1cdaf7c12cd6b7acc5b4364752e154",
       "sha256": "582a63f8f9c5128067b688778c1051cf1464c3ca9d57b9325025c051c29b774a"
+    },
+    {
+      "repository": "myon-bioinformatics/myon-bioinformatics",
+      "ref": "main",
+      "commit": "5c2e011771d75ba7473381bb606bce4d7e88fce4",
+      "source": "templates/agents/BrowserTestKit.md",
+      "destination": "AGENTS.md",
+      "blob_sha": "4de67014c88ad92eb4c4668dec8208c9212bb589",
+      "sha256": "dd29a2573f643503a2deb7e781a196fa6f33a240e1b598d09f3904477d13fa3e"
     }
   ]
 }
