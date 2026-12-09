@@ -1330,9 +1330,10 @@ def test_network_and_console_come_from_playwright_events(tmp_path):
     sections = json.loads(done.stdout)["sections"]
     network = sections["network"]
     assert network["source"] == "playwright:page.response"
-    document = [item for item in network["items"] if item["url"].endswith("/index.html")]
+    index = btk.index_network_evidence(network)
+    document = index[(url, False)]
     assert document and document[0]["status"] == 200 and document[0]["mime"] == "text/html"
-    assert any(item["status"] == 404 and item["url"].endswith("/missing.json") for item in network["items"])
+    assert any(item["status"] == 404 for item in index[(origin + "/missing.json", False)])
     failed = [item for item in network["items"] if item.get("failure")]
     assert failed and "example.invalid" in failed[0]["url"]
     console = sections["console"]
@@ -1935,6 +1936,38 @@ def test_asset_url_evidence_records_query_omission_without_values(suffix, omitte
     assert_private_absent(json.dumps(evidence))
     assert btk._url_evidence("http://[broken") == {
         "url": "[invalid-url]", "query_omitted": None}
+
+
+@pytest.mark.parametrize("coverage", ["attach_limited", "truncated"])
+def test_network_evidence_index_keeps_query_groups_and_failed_events(coverage):
+    url = "http://127.0.0.1:8765/asset"
+    rows = [
+        {**btk._url_evidence(url), "status": 200},
+        {**btk._url_evidence(url + "?q=" + QUERY), "status": 404},
+        {**btk._url_evidence(url + "?q=" + QUERY), "status": None, "failure": "failed"},
+        {**btk._url_evidence(url + "?q=other"), "status": 200},
+        {**btk._url_evidence(url), "status": 200},
+        {**btk._url_evidence("http://[broken"), "status": None},
+    ]
+    section = {"source": "playwright:page.response", "coverage": coverage, "items": rows}
+    index = btk.index_network_evidence(section)
+    assert index == {(url, False): [rows[0], rows[4]], (url, True): rows[1:4],
+                     ("[invalid-url]", None): [rows[5]]}
+    assert index[(url, False)][0] is rows[0]
+    assert (url + "?q=" + QUERY, False) not in index
+    assert (url + "/missing", False) not in index
+    assert_private_absent(json.dumps(list(index.values())))
+    assert section["coverage"] == coverage and section["items"] == rows
+
+
+@pytest.mark.parametrize("row", [{"url": "x"}, {"url": "x", "query_omitted": 0},
+                                  {"url": None, "query_omitted": False}])
+def test_network_index_rejects_unknown_row_shapes(row):
+    section = {"source": "playwright:page.response", "coverage": "attach_limited", "items": [row]}
+    with pytest.raises(ValueError, match="URL evidence"):
+        btk.index_network_evidence(section)
+    with pytest.raises(ValueError, match="network section"):
+        btk.index_network_evidence({"source": None, "coverage": "not_requested", "items": []})
 
 
 def test_navigation_validation_and_step_parsing_preserve_values():
