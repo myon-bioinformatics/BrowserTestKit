@@ -356,11 +356,37 @@ def _close_result(result, close):
     return result
 
 
+def _viewport(value):
+    if value is None:
+        return None
+    if (not isinstance(value, dict) or set(value) != {'width', 'height'}
+            or any(type(value[k]) is not int or not 1 <= value[k] <= 10000 for k in value)):
+        raise ValueError('viewport requires integer width and height 1..10000')
+    return dict(value)
+
+
+_FIT = '[document.documentElement.scrollWidth, window.innerWidth]'
+
+
+def _page_checks(page, errors):
+    """🩺 After each page is ready: no uncaught page error since the last check, and nothing wider than the window."""
+    def verdict(wide, room):
+        caught, errors[:] = errors[:], []
+        if caught:
+            raise RuntimeError('page error: ' + caught[0][:500])
+        if wide > room:
+            raise RuntimeError(f'horizontal overflow: {wide}px wide in a {room}px window')
+    page.on('pageerror', lambda error: errors.append(str(error)))
+    return verdict
+
+
 def _worker(request):
     steps = validate_steps(request['steps'], request['timeout_ms'])
     engine = request['browser']
     if engine not in {'chromium', 'firefox', 'webkit'}:
         raise ValueError('invalid browser')
+    viewport, checked = _viewport(request.get('viewport')), request.get('page_checks') is True
+    options = {'viewport': viewport} if viewport else {}
     if request['backend'] == 'python-async':
         import asyncio
         from playwright.async_api import async_playwright
@@ -368,8 +394,13 @@ def _worker(request):
             async with async_playwright() as pw:
                 browser = await getattr(pw, engine).launch()
                 try:
-                    page = await browser.new_page()
-                    done = [s async for s in _awalk_plan(page, steps, timeout_ms=request['timeout_ms'])]
+                    page = await browser.new_page(**options)
+                    check = None
+                    if checked:
+                        verdict = _page_checks(page, [])
+                        async def check(page, step):
+                            verdict(*await page.evaluate(_FIT))
+                    done = [s async for s in _awalk_plan(page, steps, check=check, timeout_ms=request['timeout_ms'])]
                     result = _receipt(done, len(steps))
                 except TrailExecutionError as exc:
                     result = exc.receipt
@@ -389,8 +420,13 @@ def _worker(request):
     with sync_playwright() as pw:
         browser = getattr(pw, engine).launch()
         try:
-            page = browser.new_page()
-            done = list(_walk_plan(page, steps, timeout_ms=request['timeout_ms']))
+            page = browser.new_page(**options)
+            check = None
+            if checked:
+                verdict = _page_checks(page, [])
+                def check(page, step):
+                    verdict(*page.evaluate(_FIT))
+            done = list(_walk_plan(page, steps, check=check, timeout_ms=request['timeout_ms']))
             result = _receipt(done, len(steps))
         except TrailExecutionError as exc:
             result = exc.receipt
@@ -458,10 +494,12 @@ def validate_receipt(steps, receipt):
     return receipt
 
 
-def run_plan(steps, *, backend='python', browser='chromium', timeout_ms=10000, run_timeout=120):
+def run_plan(steps, *, backend='python', browser='chromium', timeout_ms=10000, run_timeout=120,
+             viewport=None, page_checks=False):
     """Bounded subprocess bridge. Python -S planning needs no browser dependency.
 
-    The optional runtime runs once with site packages enabled.
+    The optional runtime runs once with site packages enabled. ``viewport`` ({width, height}) sizes the page;
+    ``page_checks`` fails a step on an uncaught page error or on content wider than the window.
     """
     import subprocess
     from pathlib import Path
@@ -470,7 +508,10 @@ def run_plan(steps, *, backend='python', browser='chromium', timeout_ms=10000, r
         raise ValueError('invalid backend or browser')
     if type(run_timeout) is not int or not 1 <= run_timeout <= 3600:
         raise ValueError('run_timeout must be 1..3600 seconds')
-    request = {'steps': steps, 'backend': backend, 'browser': browser, 'timeout_ms': timeout_ms}
+    if type(page_checks) is not bool:
+        raise ValueError('page_checks must be a boolean')
+    request = {'steps': steps, 'backend': backend, 'browser': browser, 'timeout_ms': timeout_ms,
+               'viewport': _viewport(viewport), 'page_checks': page_checks}
     cmd = [sys.executable, str(Path(__file__).resolve()), '--worker']
     try:
         child = subprocess.run(cmd, input=json.dumps(request, ensure_ascii=False), capture_output=True,
@@ -505,6 +546,9 @@ def main(argv=None) -> int:
     parser.add_argument('--timeout-ms', type=int, default=10000, help='per navigation/wait timeout')
     parser.add_argument('--run-timeout', type=int, default=120, help='overall subprocess deadline in seconds')
     parser.add_argument('--ready-selector', help='default visible marker for pages without a ready record')
+    parser.add_argument('--viewport', metavar='WxH', help='page size for --run, e.g. 390x844')
+    parser.add_argument('--page-checks', action='store_true',
+                        help='with --run: fail on an uncaught page error or content wider than the window')
     args = parser.parse_args(argv)
     try:
         with open(args.registry, encoding="utf-8") as handle:
@@ -515,8 +559,14 @@ def main(argv=None) -> int:
                 for row in rows:
                     if not row.get('ready'):
                         row['ready'] = _ready_spec({'selector': args.ready_selector})
-            result = run_plan(rows, backend=args.backend, browser=args.browser,
-                              timeout_ms=args.timeout_ms, run_timeout=args.run_timeout)
+            size = None
+            if args.viewport:
+                width, _, height = args.viewport.partition('x')
+                if not (width.isdigit() and height.isdigit()):
+                    raise ValueError('--viewport must be WxH, e.g. 390x844')
+                size = {'width': int(width), 'height': int(height)}
+            result = run_plan(rows, backend=args.backend, browser=args.browser, timeout_ms=args.timeout_ms,
+                              run_timeout=args.run_timeout, viewport=size, page_checks=args.page_checks)
             if args.json:
                 print(json.dumps(result, ensure_ascii=False))
             else:

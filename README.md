@@ -239,7 +239,8 @@ python -S -m btklib.route_trail '🏠 ↔ 🗺' --registry fixtures/route_trail_
 - Emoji are compared without variation selectors (`EMOJI_VARIATION_SELECTOR`); an emoji naming two routes after that is a registry error.
 - Hash routing (`BASE#/route`, as Flutter web) by default; `--path-routing` for `BASE/route`.
 - `tests/python/test_route_trail.py` walks a trail on Chromium, Firefox, and WebKit against a hash-router fixture and checks each step shows its page.
-- Exit codes: 0 OK; 2 unknown emoji, malformed trail, or bad registry.
+- 🩺 `--run --viewport 390x844 --page-checks` (`run_plan(..., viewport=, page_checks=True)`): each page, once ready, fails its step on an uncaught page error or on content wider than the window. The parent's audit site walks its pages this way.
+- Exit codes: 0 OK; 1 a step failed; 2 unknown emoji, malformed trail, or bad registry.
 
 Execution APIs and CLI (`--run`) are documented in [route trail execution](docs/route-trail-execution.md).
 

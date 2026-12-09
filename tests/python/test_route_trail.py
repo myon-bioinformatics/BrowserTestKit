@@ -240,6 +240,46 @@ def test_cli_run_from_stdlib_parent(backend):
     assert all(s["verification"] == "url+marker" for s in result["steps"])
 
 
+@pytest.mark.browser
+@pytest.mark.parametrize("backend", ("python", "python-async"))
+def test_run_plan_viewport_and_page_checks(tmp_path, backend):
+    """🩺 A phone-sized page: an uncaught page error or content wider than the window fails that step (opt-in)."""
+    pages = {"ok": "<p>ok</p>", "wide": '<div style="width:2000px">wide</div>',
+             "broken": '<p>broken</p><script>throw new Error("boom")</script>'}
+    steps = {}
+    for name, body in pages.items():
+        (tmp_path / f"{name}.html").write_text(f"<!doctype html><meta name=viewport content='width=device-width'>{body}")
+        steps[name] = {"emoji": name[0], "route": "/" + name, "url": (tmp_path / f"{name}.html").as_uri()}
+    phone = {"width": 390, "height": 844}
+    plan = lambda *names: [dict(steps[n]) for n in names]
+    assert route_trail.run_plan(plan("ok", "wide", "broken"), backend=backend, viewport=phone)["ok"]   # off by default
+    passed = route_trail.run_plan(plan("ok"), backend=backend, viewport=phone, page_checks=True)
+    assert passed["ok"] and passed["completed"] == 1
+    for name, message in (("wide", "horizontal overflow: "), ("broken", "page error: ")):
+        failed = route_trail.run_plan(plan("ok", name), backend=backend, viewport=phone, page_checks=True)
+        assert (failed["ok"], failed["completed"], failed["error"]["index"], failed["error"]["phase"]) == (False, 1, 1, "verify")
+        assert failed["error"]["message"].startswith(message), failed["error"]
+    assert "390px window" in route_trail.run_plan(plan("wide"), backend=backend, viewport=phone,
+                                                  page_checks=True)["error"]["message"]
+
+
+@pytest.mark.parametrize("viewport", ("wide", "390", "390x", "x844"))
+def test_cli_rejects_a_malformed_viewport(viewport):
+    child = cli_args.run_cli(ROOT / "btklib/route_trail.py", "🏠", "--registry", ROOT / "fixtures/route_trail_execution.json",
+                             "--run", "--viewport", viewport, "--page-checks", python_options=("-S",), timeout=30)
+    assert child.returncode == 2 and "--viewport must be WxH" in child.stderr
+
+
+@pytest.mark.parametrize("bad", [{"width": 0, "height": 800}, {"width": 390}, {"width": 390.0, "height": 800}, [390, 800]])
+def test_run_plan_rejects_bad_viewport_before_the_runtime(monkeypatch, bad):
+    monkeypatch.setattr(subprocess, "run", lambda *a, **kw: pytest.fail("runtime started"))
+    step = {"emoji": "🏠", "route": "/", "url": BASE}
+    with pytest.raises(ValueError, match="viewport"):
+        route_trail.run_plan([step], viewport=bad)
+    with pytest.raises(ValueError, match="page_checks"):
+        route_trail.run_plan([step], page_checks="yes")
+
+
 # ═══ · route trail execution ═════════════════════════════════════════════════════════════════════════════
 
 spec_route_trail_execution=importlib.util.spec_from_file_location('trail_execution',ROOT/'btklib/route_trail.py')
