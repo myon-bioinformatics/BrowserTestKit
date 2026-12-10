@@ -38,6 +38,24 @@ def test_checkpoint_targets_must_be_distinct_declared_selectors(targets):
         pa.layout_checkpoint(object(), ["#a"], targets=targets)
 
 
+@pytest.mark.parametrize("regions", [
+    [], {"#missing": [0, 0, 1, 1]}, {"#a": [0, 0, 1]}, {"#a": [0, 0, 0, 1]},
+    {"#a": [0, .6, 1, .5]}, {"#a": [-.1, 0, 1, 1]},
+    {"#a": [0, 0, True, 1]}, {"#a": [0, 0, float("nan"), 1]},
+    {"#a": [0, 0, float("inf"), 1]}, {"#a": "invalid"},
+])
+def test_checkpoint_rejects_invalid_hit_regions(regions):
+    with pytest.raises(ValueError, match="hit_regions"):
+        pa.layout_checkpoint(object(), ["#a"], hit_regions=regions)
+
+
+def test_checkpoint_requires_painted_hit_target_for_declared_region():
+    regions = {"#a": [0, .6, 1, .4]}
+    for options in ({"targets": []}, {"flutter_semantics": True}):
+        with pytest.raises(ValueError, match="hit_regions"):
+            pa.layout_checkpoint(object(), ["#a"], hit_regions=regions, **options)
+
+
 @pytest.mark.parametrize("reference", [
     [],
     {"#a": BOX},
@@ -427,6 +445,47 @@ def test_selected_overlap_pairs_do_not_waive_other_pairs_or_blocked_input(checkp
     assert "occluded:#a" in result["failed"]
     page.mouse.click(128, 56)
     assert page.evaluate("window.clicked") == ["a", "b", "c", "b"]
+
+
+@pytest.mark.browser
+def test_required_hit_regions_preserve_overlap_and_detect_wrong_clicks(checkpoint_page):
+    page = checkpoint_page
+    page.set_content("""<!doctype html><style>
+        body{margin:0}button{position:absolute;padding:0;border:0}
+        #a,#c{top:20px;width:80px;height:120px}
+        #a{left:20px}#c{left:100px}
+        #b{left:78px;top:20px;width:44px;height:72px;z-index:1}
+        </style><button id=a>A</button><button id=c>C</button><button id=b>B</button>
+        <script>window.clicked=[];document.addEventListener('click',e=>clicked.push(e.target.id))</script>""")
+    selectors = ["#a", "#b", "#c"]
+    pairs = [("#a", "#b"), ("#b", "#c")]
+    strict = pa.layout_checkpoint(page, selectors, duration_ms=48)
+    assert {"occluded:#a", "occluded:#c"} <= set(strict["failed"]), strict
+    regions = {key: [0, .6, 1, .4] for key in ("#a", "#c")}
+    receipt = pa.layout_checkpoint(page, selectors, hit_regions=regions, duration_ms=48)
+    assert receipt["hit_regions"] == regions and receipt["boxes"] == strict["boxes"]
+    verdict = pa.evaluate_layout_checkpoint(receipt, allow_overlap=pairs)
+    assert verdict["ok"] and len(verdict["accepted"]) == 2, receipt
+    assert not pa.evaluate_layout_checkpoint(receipt)["ok"]
+    for x, y in ((60, 116), (100, 56), (140, 116)):
+        page.mouse.click(x, y)
+    assert page.evaluate("window.clicked") == ["a", "b", "c"]
+
+    # A declared overlap never licenses obstruction in the required region.
+    page.locator("#b").evaluate("e => Object.assign(e.style,{left:'20px',width:'80px',height:'120px'})")
+    blocked = pa.layout_checkpoint(page, selectors, hit_regions=regions, duration_ms=48)
+    assert not pa.evaluate_layout_checkpoint(blocked, allow_overlap=pairs)["ok"], blocked
+    event, = [e for e in blocked["events"] if e["reason"] == "occluded:#a"]
+    assert len(event["occlusions"][0]["blocked"]) == 6
+    assert all(p["blocker"] == "#b" for p in event["occlusions"][0]["blocked"])
+    page.mouse.click(60, 116)
+    assert page.evaluate("window.clicked") == ["a", "b", "c", "b"]
+
+    # A normalized region without an integer CSS pixel must not silently pass.
+    tiny = pa.layout_checkpoint(page, ["#c"], hit_regions={"#c": [.001, .001, .001, .001]},
+                                duration_ms=16)
+    assert "occluded:#c" in tiny["failed"]
+    assert all(p["outside_region"] for p in tiny["occlusions"][0]["blocked"])
 
 
 @pytest.mark.browser

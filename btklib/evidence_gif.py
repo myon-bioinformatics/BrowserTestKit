@@ -285,7 +285,8 @@ def draw_marks(page, marks, *, keep=False):
 
 
 
-def layout_evidence(page, selectors, *, duration_ms=250, reference=None, targets=None, flutter_semantics=False):
+def layout_evidence(page, selectors, *, duration_ms=250, reference=None, targets=None, flutter_semantics=False,
+                    hit_regions=None):
     """Measure a layout checkpoint and mark its historical geometry for the next screenshot."""
     cleanup_error = None
     try:
@@ -293,7 +294,8 @@ def layout_evidence(page, selectors, *, duration_ms=250, reference=None, targets
     except Exception as exc:  # A cleanup failure must not discard an obtainable measurement.
         cleanup_error = exc
     check = platform_adapter.layout_checkpoint(
-        page, selectors, duration_ms=duration_ms, reference=reference, targets=targets, flutter_semantics=flutter_semantics)
+        page, selectors, duration_ms=duration_ms, reference=reference, targets=targets,
+        flutter_semantics=flutter_semantics, hit_regions=hit_regions)
     try:
         if cleanup_error is not None:
             raise cleanup_error
