@@ -260,34 +260,6 @@ def _cmd_verify_nonempty(args: argparse.Namespace) -> int:
     return 0
 
 
-def _cmd_recreate_vendor_staging(_args: argparse.Namespace) -> int:
-    tool = ROOT / ".vendor-sync-tools" / "tools" / "vendor_sync.py"
-    manifest = ROOT / "vendor.lock.json"
-    base = [sys.executable, "-S", str(tool)]
-    _cli_args.run_command(
-        _cli_args.Command([*base, "check", "--root", str(ROOT), "--manifest", "vendor.lock.json"]),
-        cwd=ROOT, capture=False, check=True,
-    )
-    with tempfile.TemporaryDirectory(prefix=".locked-vendor-", dir=ROOT) as directory:
-        staging = Path(directory)
-        shutil.copyfile(manifest, staging / "vendor.lock.json")
-        for mode in ("materialize", "check"):
-            _cli_args.run_command(
-                _cli_args.Command([*base, mode, "--root", str(staging), "--manifest", "vendor.lock.json"]),
-                cwd=ROOT, capture=False, check=True,
-            )
-        for entry in json.loads(manifest.read_text(encoding="utf-8"))["files"]:
-            relative = entry["destination"]
-            dest = ROOT / relative
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            os.replace(staging / relative, dest)
-    _cli_args.run_command(
-        _cli_args.Command([*base, "check", "--root", str(ROOT), "--manifest", "vendor.lock.json"]),
-        cwd=ROOT, capture=False, check=True,
-    )
-    return 0
-
-
 def _cmd_verify_base_metadata(_args: argparse.Namespace) -> int:
     meta = importlib.metadata.metadata("browsertestkit")
     assert meta["Requires-Python"] == ">=3.12", meta["Requires-Python"]
@@ -441,9 +413,6 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("verify-nonempty", help="Assert that every given output file exists and is non-empty.")
     p.add_argument("paths", nargs="+")
     p.set_defaults(func=_cmd_verify_nonempty)
-
-    p = sub.add_parser("recreate-vendor-staging", help="Recreate locked vendor files in a staging dir and replace atomically.")
-    p.set_defaults(func=_cmd_recreate_vendor_staging)
 
     p = sub.add_parser("verify-base-metadata", help="Verify the browsertestkit distribution has no runtime dependencies.")
     p.set_defaults(func=_cmd_verify_base_metadata)

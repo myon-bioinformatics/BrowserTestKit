@@ -37,6 +37,51 @@ def assert_in_view(locator, page) -> None:
         "target outside viewport", box, viewport)
 
 
+def horizontal_scroll_checkpoint(locator, *, require_scroll=False):
+    """Observe an intentional local horizontal scroller in a real browser.
+
+    A tall document block need not fit vertically in one viewport. Its horizontal
+    bounds must fit, the document must not overflow, and overflow must be reachable
+    through auto/scroll rather than hidden/clip. Exercise both directions to include
+    RTL and restore the original local offset. No theme or content assumptions.
+    """
+    if type(require_scroll) is not bool:
+        raise ValueError("require_scroll must be boolean")
+    return locator.evaluate("""(e, required) => {
+        const de = document.documentElement, r = e.getBoundingClientRect();
+        const style = getComputedStyle(e), width = e.clientWidth, extent = e.scrollWidth;
+        const viewport = de.clientWidth, documentWidth = de.scrollWidth;
+        const offset = e.scrollLeft, failed = [];
+        const overflow = style.overflowX;
+        const visible = r.width > 0 && r.height > 0 &&
+            e.checkVisibility({opacityProperty:true, visibilityProperty:true});
+        if (!visible) failed.push('invisible');
+        if (r.left < -.5 || r.right > viewport + .5) failed.push('outside_horizontal');
+        if (documentWidth > viewport + .5) failed.push('horizontal_overflow');
+        if (!['auto', 'scroll'].includes(overflow)) failed.push('not_local_scroller');
+        const needsScroll = extent > width + .5;
+        if (required && !needsScroll) failed.push('missing_scroll_extent');
+        let moved = false, restored = true;
+        if (needsScroll && ['auto', 'scroll'].includes(overflow)) {
+            try {
+                e.scrollTo({left: extent, behavior: 'instant'});
+                const positive = e.scrollLeft;
+                e.scrollTo({left: -extent, behavior: 'instant'});
+                const negative = e.scrollLeft;
+                moved = Math.abs(positive - negative) > .5;
+            } finally {
+                e.scrollTo({left: offset, behavior: 'instant'});
+                restored = Math.abs(e.scrollLeft - offset) <= .5;
+            }
+            if (!moved) failed.push('unreachable_scroll_extent');
+            if (!restored) failed.push('scroll_not_restored');
+        }
+        return {ok: failed.length === 0, failed, width, extent, offset, overflow,
+            documentWidth, viewport, visible, moved, restored,
+            bounds: {left:r.left, right:r.right}};
+    }""", require_scroll)
+
+
 LAYOUT_JS = r"""cfg => {
   const failed = [], boxes = [], overlaps = [], unmatched = [], occlusions = [];
   const rectBox = r => ({x:r.x, y:r.y, width:r.width, height:r.height});
@@ -103,12 +148,21 @@ LAYOUT_JS = r"""cfg => {
     // Portfolio #321's six-point grid; it deliberately samples, not scans, the control.
     const points = cfg.six_points
       ? [.15, .5, .85].flatMap(x => [.25, .75].map(y => [x, y])) : [[.5, .5]];
+    const region = cfg.hit_regions && Object.hasOwn(cfg.hit_regions, selector)
+      ? cfg.hit_regions[selector] : null;
+    const [rx, ry, rw, rh] = region ?? [0, 0, 1, 1];
+    const left = r.x + r.width * rx, top = r.y + r.height * ry;
+    const right = left + r.width * rw, bottom = top + r.height * rh;
     for (const [fx, fy] of points) {
       // Probe the same integer CSS pixels in every engine (FRACTIONAL_HIT_COORDINATES).
-      const x = Math.floor(r.x + r.width * fx), y = Math.floor(r.y + r.height * fy);
+      // Preserve the original grid unless the caller declared a required hit region.
+      const x = Math.max(region ? Math.ceil(left) : -Infinity, Math.floor(left + r.width * rw * fx));
+      const y = Math.max(region ? Math.ceil(top) : -Infinity, Math.floor(top + r.height * rh * fy));
+      const outside = region && (x >= right || y >= bottom);
       const hit = document.elementFromPoint(x, y);
-      if (!e.contains(hit)) blocked.push({x, y, blocker: hit && (hit.id ? '#' + hit.id : hit.localName),
-        blocker_box: hit ? rectBox(hit.getBoundingClientRect()) : null});
+      if (outside || !e.contains(hit)) blocked.push({x, y, blocker: hit && (hit.id ? '#' + hit.id : hit.localName),
+        blocker_box: hit ? rectBox(hit.getBoundingClientRect()) : null,
+        ...(outside ? {outside_region: true} : {})});
     }
     if (blocked.length) {
       failed.push('occluded:' + selector);
@@ -138,6 +192,7 @@ FRAME_LAYOUT_JS = """cfg => new Promise((resolve, reject) => {
     const events = [...witnesses.values()];
     resolve({ok: complete && !events.length, complete, failed: [...witnesses.keys()],
       selectors: cfg.elements, targets: cfg.targets, duration_ms: cfg.duration_ms,
+      ...(cfg.hit_regions ? {hit_regions: cfg.hit_regions} : {}),
       frames: frame, elapsed_ms, sampled_ms: frame ? lastAt - firstAt : 0,
       first_frame_ms: frame ? firstAt - start : null, max_frame_gap_ms: maxGap,
       events, boxes: first?.boxes ?? [], final_boxes: last?.boxes ?? [],
@@ -189,8 +244,8 @@ FRAME_LAYOUT_JS = """cfg => new Promise((resolve, reject) => {
 def layout_options(value) -> dict:
     """Validate the short selector list or an explicit evidence-plan checkpoint."""
     value = {"selectors": value} if isinstance(value, (list, tuple)) else value
-    if not isinstance(value, dict) or set(value) - {"selectors", "targets", "duration_ms", "reference", "flutter_semantics"}:
-        raise ValueError("layout takes selectors, targets, duration_ms, reference and flutter_semantics")
+    if not isinstance(value, dict) or set(value) - {"selectors", "targets", "duration_ms", "reference", "flutter_semantics", "hit_regions"}:
+        raise ValueError("layout takes selectors, targets, duration_ms, reference, flutter_semantics and hit_regions")
     selectors = value.get("selectors")
     if (not isinstance(selectors, (list, tuple)) or not selectors
             or not all(isinstance(s, str) and s.strip() for s in selectors) or len(set(selectors)) != len(selectors)):
@@ -217,31 +272,48 @@ def layout_options(value) -> dict:
     flutter_semantics = value.get("flutter_semantics", False)
     if type(flutter_semantics) is not bool:
         raise ValueError("flutter_semantics must be true or false")
+    regions = value.get("hit_regions", {})
+    if (not isinstance(regions, dict) or (regions and flutter_semantics)
+            or not set(regions) <= set(targets)):
+        raise ValueError("hit_regions must map declared hit targets in painted DOM")
+    for region in regions.values():
+        if (not isinstance(region, (list, tuple)) or len(region) != 4
+                or not all(type(n) in (int, float) and 0 <= n <= 1 for n in region)
+                or region[2] <= 0 or region[3] <= 0
+                or region[0] + region[2] > 1 or region[1] + region[3] > 1):
+            raise ValueError("hit_regions need positive normalized [x, y, width, height] inside the target")
     return {"selectors": list(selectors), "targets": list(targets), "duration_ms": duration_ms,
-            "reference": reference, "flutter_semantics": flutter_semantics}
+            "reference": reference, "flutter_semantics": flutter_semantics,
+            **({"hit_regions": {key: list(region) for key, region in regions.items()}} if regions else {})}
 
 
-def layout_checkpoint(page, selectors, *, duration_ms=250, reference=None, targets=None, flutter_semantics=False):
+def layout_checkpoint(page, selectors, *, duration_ms=250, reference=None, targets=None, flutter_semantics=False,
+                      hit_regions=None):
     """Sample animation frames for a bounded window; keep the first witness of every failure.
 
     Targets default to all selectors; an explicit empty list requests geometry checks only.
     Reference boxes are optional, at the same viewport, and must cover every selector;
     extra boxes allow reuse of a larger earlier checkpoint. This grid does not cover every pixel.
+    Optional hit_regions maps target selectors to normalized [x, y, width, height].
+    The same six points must hit within each declared region; full-box geometry is unchanged.
     """
     options = layout_options({"selectors": selectors, "duration_ms": duration_ms, "reference": reference,
-                              "targets": selectors if targets is None else targets, "flutter_semantics": flutter_semantics})
+                              "targets": selectors if targets is None else targets, "flutter_semantics": flutter_semantics,
+                              "hit_regions": {} if hit_regions is None else hit_regions})
     return page.evaluate(FRAME_LAYOUT_JS, {**options, "elements": options["selectors"], "six_points": True})
 
 
 def evaluate_layout_checkpoint(receipt, *, allow_overlap=False) -> dict:
     """Apply an overlap acceptance policy to an existing layout checkpoint.
 
+    False rejects overlap, True allows every witnessed pair (e.g. graph labels),
+    or pass a sequence of pairs of declared selectors to allow only those pairs.
     The receipt is never mutated; accepted overlaps retain their original
     witnesses. Incomplete sampling, missing elements and all other failures
     still fail, including occlusion when hit testing is requested.
     """
-    if type(allow_overlap) is not bool:
-        raise ValueError("allow_overlap must be true or false")
+    if type(allow_overlap) is not bool and not isinstance(allow_overlap, (list, tuple)):
+        raise ValueError("allow_overlap must be a boolean or a sequence of selector pairs")
     if (not isinstance(receipt, dict)
             or type(receipt.get("complete")) is not bool
             or type(receipt.get("ok")) is not bool
@@ -270,13 +342,29 @@ def evaluate_layout_checkpoint(receipt, *, allow_overlap=False) -> dict:
             or receipt["ok"] != (receipt["complete"] and not failed)
             or (receipt["complete"] and receipt["frames"] == 0)):
         raise ValueError("inconsistent layout checkpoint receipt")
+    if "hit_regions" in receipt:
+        layout_options({"selectors": receipt["selectors"], "targets": receipt.get("targets"),
+                        "hit_regions": receipt["hit_regions"]})
+    pairs = set()
+    allow_all = allow_overlap is True
+    if type(allow_overlap) is not bool:
+        for pair in allow_overlap:
+            if (not isinstance(pair, (tuple, list)) or len(pair) != 2
+                    or not all(isinstance(s, str) and s in receipt["selectors"] for s in pair)
+                    or pair[0] == pair[1]):
+                raise ValueError("allow_overlap pairs must contain two distinct declared selectors")
+            key = tuple(sorted(pair))
+            if key in pairs:
+                raise ValueError("allow_overlap pairs must be unique")
+            pairs.add(key)
+        allow_overlap = [list(pair) for pair in sorted(pairs)]
     accepted = []
     remaining = []
     for event in receipt["events"]:
         reason = event["reason"]
         witnesses = event.get("overlaps", [])
         # Only a reason with an actual pairwise witness can be waived.
-        if (allow_overlap and reason.startswith("overlap:")
+        if ((allow_all or pairs) and reason.startswith("overlap:")
                 and isinstance(witnesses, list) and witnesses
                 and all(isinstance(w, dict)
                         and isinstance(w.get("selectors"), list)
@@ -285,6 +373,7 @@ def evaluate_layout_checkpoint(receipt, *, allow_overlap=False) -> dict:
                         and w["selectors"][0] != w["selectors"][1]
                         and _positive_box(w)
                         and reason == "overlap:" + ":".join(w["selectors"])
+                        and (allow_all or tuple(sorted(w["selectors"])) in pairs)
                         for w in witnesses)):
             accepted.append(reason)
         else:

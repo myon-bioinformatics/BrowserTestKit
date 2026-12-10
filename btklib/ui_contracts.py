@@ -17,18 +17,46 @@ Locators use the btk grammar (id:, testid:, css:, role:ROLE/NAME#N) plus role:RO
 Gestures and alternatives are btk steps run by btk.perform_action; an engine where btk
 cannot send the gesture gives status "unsupported" with btk's reason, never a skip.
 
+Post-render quality contracts, contrast and tap_target. They need no opener: they read any rendered page, or
+any fragment of it (`scope`, default css:body), as it stands, and are meant to run at NARROW_VIEWPORTS too.
+
+    check(page, {"contract": "contrast", "scope": "css:#sample"})   # WCAG contrast of every visible text, 4.5:1 / 3:1 large
+    check(page, {"contract": "tap_target", "min": 44})              # interactive elements at least 44px in both directions
+
+contrast: the effective background of each text element is composited from its ancestors' computed colours
+(group opacity included) on a white canvas; the text colour's alpha and opacity are applied the same way. Large text
+(18pt = 24px, or 14pt = 18.67px and bold) needs `large` (default 3), the rest `normal` (default 4.5). Text on an image or gradient, under
+filters or blends, over a painted sibling or media, in a frame, a shadow root or a colour that is not sRGB cannot be known from
+styles: it is listed under `not_checked` with the count and an example, never counted as passing. `exclude` is a CSS selector.
+Text of an inactive control (disabled, aria-disabled, in a disabled fieldset, or the label of one) is exempt and counted. Text styles
+do not show (a shown placeholder, ::before / ::after content, a customised ::marker, ::first-letter / ::first-line colours, SVG
+text, a file input) is also listed under `not_checked`. text-shadow and text-stroke are ignored: colour alone is judged.
+Both quality contracts fail their observation check when no applicable element can be judged, including after exclusions.
+tap_target: `min` (default 40) CSS px in width and height, from the element or from a label that activates it (a 0x0 box
+fails), for `selector` (default TAP_SELECTOR). Inline links inside running text are exempt, as in WCAG 2.5.8. Focusable
+but not perceivable (opacity 0, no pointer events, aria-hidden, clipped, off the page) fails `tap_target_visible`; a
+target that crosses the right edge of the viewport fails `tap_target_reachable` (the 320px overflow). A hidden input (custom
+checkbox or radio) passes when a visible label operates it, unless it is aria-hidden. An element that is not
+rendered, disabled (also aria-disabled, or in a disabled fieldset) or inert is not a target: it is only counted, by reason, in the detail.
+
 CLI (offline, assert-late): check saved `ui-contract/1` records.
 
     python -S -m btklib.ui_contracts check records.json               # one record, a list, or JSON lines
     python -S -m btklib.ui_contracts check --viewports records.json   # also require 390x844 and 1440x900 per contract
+                                                                      # (and 320x568 for contrast and tap_target)
+
+CLI (imports Playwright, here only): run the quality contracts on a page, a file or a fragment of one.
+
+    python -m btklib.ui_contracts run page.html                       # 320x568, 390x844 and 1440x900 in Chromium
+    python -m btklib.ui_contracts run URL --scope css:#sample --min 44 --size 320x568 --browser webkit --out records.json
 
 Exit codes: 0 every record passed or is unsupported, 1 a record failed (or a viewport is
 missing with --viewports), 2 input error (unreadable, not ui-contract/1, or status
-inconsistent with its checks).
+inconsistent with its checks; for run also: no such page, no Playwright, the page did not load).
 """
 from __future__ import annotations
 
-import argparse, json, re, sys, urllib.parse
+import argparse, json, math, re, sys, urllib.parse
 from pathlib import Path
 
 SCHEMA = "ui-contract/1"
@@ -36,6 +64,10 @@ VIEWPORTS = {
     "390x844": {"viewport": {"width": 390, "height": 844}, "is_mobile": True, "has_touch": True},
     "1440x900": {"viewport": {"width": 1440, "height": 900}},
 }
+# 320 CSS px is the narrowest width WCAG 1.4.10 (reflow) asks a page to work at. Contracts in QUALITY are also run there.
+NARROW_VIEWPORTS = {"320x568": {"viewport": {"width": 320, "height": 568}, "is_mobile": True, "has_touch": True}}
+ALL_VIEWPORTS = {**NARROW_VIEWPORTS, **VIEWPORTS}
+QUALITY = ("contrast", "tap_target")
 STATUSES = ("pass", "fail", "unsupported")
 TIMEOUT_MS = 5000
 _ROLE_NAME = re.compile(r"^role:([A-Za-z0-9_-]+)\[name=(.*)\]$")
@@ -163,11 +195,16 @@ def _step(text: str) -> dict:
 
 
 def context_options(name: str, browser_name: str) -> dict:
-    """new_context kwargs for one VIEWPORTS entry. Firefox rejects is_mobile, so it keeps only the size and has_touch."""
-    options = json.loads(json.dumps(VIEWPORTS[name]))
+    """new_context kwargs for one VIEWPORTS or NARROW_VIEWPORTS entry. Firefox rejects is_mobile, so it keeps only the size and has_touch."""
+    options = json.loads(json.dumps(ALL_VIEWPORTS[name]))
     if browser_name == "firefox":
         options.pop("is_mobile", None)
     return options
+
+
+def required_viewports(contract: str) -> list:
+    """The sizes `check --viewports` requires for a contract: VIEWPORTS, and also 320x568 for the quality contracts."""
+    return [*(NARROW_VIEWPORTS if contract in QUALITY else ()), *VIEWPORTS]
 
 
 def status_of(checks: list, unsupported: dict | None) -> str:
@@ -184,6 +221,8 @@ class _Run:
         self.touch = bool(page.evaluate("navigator.maxTouchPoints > 0")) if touch is None else bool(touch)
         self.reset = reset or (lambda: page.reload(wait_until="load"))
         self.checks, self.unsupported, self.not_checked, self.form = [], None, {}, None
+        self.plan = {key: value for key, value in entry.items() if isinstance(value, str)}
+        self.counts = None
 
     def ok(self, name: str, passed, detail: str = "") -> bool:
         item = {"name": name, "ok": bool(passed)}
@@ -216,11 +255,11 @@ class _Run:
         parts = urllib.parse.urlsplit(self.page.url)
         result = {
             "schema": SCHEMA, "contract": contract,
-            "name": self.entry.get("name") or self.entry.get("opener") or self.entry.get("tablist") or self.entry.get("gesture") or contract,
+            "name": self.entry.get("name") or self.entry.get("opener") or self.entry.get("tablist") or self.entry.get("gesture") or self.entry.get("scope") or contract,
             "browser": self.browser,
             "viewport": {"width": viewport.get("width"), "height": viewport.get("height")},
             "touch": self.touch, "url": urllib.parse.urlunsplit((parts.scheme, parts.netloc, parts.path, "", "")),
-            "plan": {key: value for key, value in self.entry.items() if isinstance(value, str)},
+            "plan": self.plan,
             "status": status_of(self.checks, self.unsupported), "checks": self.checks,
         }
         if self.unsupported:
@@ -229,6 +268,8 @@ class _Run:
             result["not_checked"] = self.not_checked
         if self.form:
             result["form"] = self.form
+        if self.counts is not None:
+            result["counts"] = self.counts
         return result
 
 
@@ -418,12 +459,415 @@ def _gesture(run: _Run) -> None:
     run.ok("same_result", snapshot() == by_alternative)
 
 
+# ─── post-render quality: contrast and tap_target ────────────────────────────────────────────────────
+
+NORMAL_RATIO, LARGE_RATIO = 4.5, 3.0                  # WCAG 1.4.3 (AA)
+LARGE_PX, LARGE_BOLD_PX, BOLD_WEIGHT = 18 * 96 / 72, 14 * 96 / 72, 700  # 18pt, and 14pt bold, in CSS px (96 px per inch, 72 pt per inch)
+FONT_SIZE_ROUNDING_PX = 0.001  # engines print a computed font-size with 4 to 6 decimals (14pt is 18.6667px or 18.666666px)
+TAP_MIN_PX, SIZE_TOLERANCE_PX = 40, 0.5               # WCAG 2.5.8 asks 24px, 2.5.5 asks 44px; half a pixel is layout rounding
+LISTED = 5                                            # offenders named in a check's detail
+TAP_SELECTOR = ", ".join([
+    "a[href]", "area[href]", "button", "input:not([type=hidden])", "select", "textarea", "summary",
+    "[contenteditable=''], [contenteditable=true]",
+    *(f"[role={role}]" for role in ("button", "link", "checkbox", "radio", "switch", "tab", "menuitem", "menuitemcheckbox",
+                                   "menuitemradio", "option", "slider", "spinbutton", "combobox", "textbox"))])
+
+# Page-side evidence only: every verdict is made in Python from it (judge_contrast, judge_tap_targets), so the rules
+# are tested without a browser. A style property an engine does not know reads as undefined, never 'none': the text is then
+# listed under not_checked (compositing) or hit-tested, and never passed. `describe` names an element for the detail, `unseen` counts what the walk cannot enter.
+_QJS = """
+const describe = (el) => {
+  const parts = [];
+  for (let n = el; n && n.nodeType === 1 && parts.length < 3; n = n.parentElement) {
+    parts.unshift(n.localName + (n.id ? '#' + n.id : n.classList.length ? '.' + n.classList[0] : ''));
+    if (n.id) break;
+  }
+  return parts.join(' > ');
+};
+// A control the user cannot operate: disabled (alone, or through a disabled fieldset, except in its first legend) or aria-disabled.
+const inactive = (el) => {
+  if (el.matches(':disabled') || el.closest('[aria-disabled="true"]')) return true;
+  for (let f = el.closest('fieldset:disabled'); f; f = f.parentElement && f.parentElement.closest('fieldset:disabled')) {
+    const legend = [...f.children].find((c) => c.localName === 'legend');
+    if (!legend || !legend.contains(el)) return true;
+  }
+  return false;
+};
+// The selected scope itself can be an unentered shadow host or frame.
+const unseen = (root) => ({shadow: Number(Boolean(root.shadowRoot)) + [...root.querySelectorAll('*')].filter((e) => e.shadowRoot).length,
+                           frames: Number(root.matches('iframe, frame')) + root.querySelectorAll('iframe, frame').length});
+"""
+_CONTRAST = "async (root, opts) => {" + _QJS + """
+  await document.fonts.ready;
+  const cache = new Map();
+  const style = (n) => cache.get(n) || cache.set(n, getComputedStyle(n)).get(n);
+  const FORM = 'input:not([type=hidden]):not([type=checkbox]):not([type=radio]):not([type=file]):not([type=range]):not([type=color]):not([type=image]), textarea, select';
+  const ownText = (el) => [...el.childNodes].filter((c) => c.nodeType === 3).map((c) => c.nodeValue).join('').replace(/\\s+/g, ' ').trim();
+  const faceText = (el) => !el.matches(FORM) ? '' : el.matches('select') ? (el.selectedOptions[0] ? el.selectedOptions[0].text : '') : el.value;
+  const MEDIA = new Set(['img', 'video', 'canvas', 'svg', 'iframe', 'object', 'embed']);
+  const clear = /^(?:transparent|rgba\\(\\s*\\d+,\\s*\\d+,\\s*\\d+,\\s*0\\s*\\))$/;
+  const painted = (e) => MEDIA.has(e.localName) || style(e).backgroundImage !== 'none' || !clear.test(style(e).backgroundColor);
+  const opaque = (t) => /^rgb\\(/.test(t.backgroundColor) && t.backgroundImage === 'none';
+  const scheme = style(document.documentElement).colorScheme || '';
+  const darkCanvas = /\\bdark\\b/.test(scheme) && (!/\\blight\\b/.test(scheme) || matchMedia('(prefers-color-scheme: dark)').matches);
+  // What is painted as text but that styles and text nodes do not tell: listed as not_checked, never judged.
+  const unevaluated = (el, s, text) => {
+    const found = [];
+    if (el.matches(':placeholder-shown') && (el.getAttribute('placeholder') || '').trim()) found.push(['placeholder', el.getAttribute('placeholder')]);
+    if (el.matches('input[type=file]')) found.push(['file_input', 'file input']);
+    for (const pseudo of ['::before', '::after']) {
+      const c = getComputedStyle(el, pseudo).content;
+      if (!['none', '""', "''", '-moz-alt-content'].includes(c) && !/^url\\(/.test(c)) found.push(['generated_content', pseudo + ' ' + c]);
+    }
+    if (/\\blist-item\\b/.test(s.display)) {
+      const m = getComputedStyle(el, '::marker'), blank = (v) => /^(['"])\\s*\\1$/.test(v);
+      // ::marker content, when given, replaces list-style-type and list-style-image; none and an empty or blank string paint nothing
+      let marker = '';
+      if (!['none', 'normal'].includes(m.content)) marker = /^url\\(/.test(m.content) || blank(m.content) ? '' : m.content;
+      else if (m.content === 'normal' && s.listStyleImage === 'none' && s.listStyleType !== 'none' && !blank(s.listStyleType)) marker = s.listStyleType;
+      if (marker && (m.color !== s.color || !text)) found.push(['marker', marker]);    // with no text of its own, nothing else of the item is judged
+    }
+    if (text) for (const [pseudo, reason] of [['::first-letter', 'first_letter'], ['::first-line', 'first_line']]) {
+      const c = getComputedStyle(el, pseudo);
+      if (c.color !== s.color || c.webkitTextFillColor !== s.webkitTextFillColor) found.push([reason, text]);
+    }
+    return found;
+  };
+  const x0 = scrollX, y0 = scrollY, items = [];
+  for (const el of [root, ...root.querySelectorAll('*')]) {
+    if (opts.exclude && el.closest(opts.exclude)) continue;
+    const s = style(el);
+    let text = ownText(el) || faceText(el).trim();
+    const extra = unevaluated(el, s, text);
+    if (text && el instanceof SVGElement) { extra.push(['svg_text', text]); text = ''; }    // painted with fill, not color
+    if (!text && !extra.length) continue;
+    if (s.visibility !== 'visible' || !el.checkVisibility()) continue;
+    let r = el.getBoundingClientRect();
+    if (r.width <= 1 || r.height <= 1 || r.right + scrollX <= 0 || r.bottom + scrollY <= 0) continue;   // not painted, or visually hidden
+    const label = el.closest('label');
+    if (inactive(el) || (label && label.control && inactive(label.control))) {    // WCAG 1.4.3: inactive components are exempt
+      items.push({path: describe(el), skip: true});
+      continue;
+    }
+    const chain = [];
+    let compositing = false, cover = null, lifted = false;
+    for (let n = el; n; n = n.parentElement) {
+      const t = style(n);
+      chain.unshift({bg: t.backgroundColor, image: t.backgroundImage !== 'none', opacity: Number(t.opacity)});
+      compositing = compositing || t.filter !== 'none' || t.backdropFilter !== 'none' || t.mixBlendMode !== 'normal';
+      if (cover) continue;
+      if (opaque(t)) cover = n;
+      else lifted = lifted || t.position !== 'static' || t.transform !== 'none' || t.translate !== 'none';
+    }
+    if (chain.some((c) => c.opacity === 0)) continue;
+    for (const [reason, what] of extra) items.push({path: describe(el), text: what.slice(0, 40), unevaluated: reason});
+    if (!text) continue;
+    let backdrop = null;
+    if (lifted) {    // text that can sit over something else: look at what is really painted under its middle
+      let cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+      if (cx < 0 || cy < 0 || cx >= innerWidth || cy >= innerHeight) {
+        el.scrollIntoView({block: 'center', inline: 'center', behavior: 'instant'});
+        r = el.getBoundingClientRect(); cx = r.left + r.width / 2; cy = r.top + r.height / 2;
+      }
+      const stack = document.elementsFromPoint(cx, cy), related = (e) => e === el || e.contains(el) || el.contains(e);
+      const at = stack.findIndex(related);
+      if (at < 0) backdrop = 'unknown';
+      else for (const e of stack.slice(at + 1)) {
+        if (e === cover) break;
+        if (!related(e) && painted(e)) { backdrop = MEDIA.has(e.localName) ? 'media' : 'painted'; break; }
+      }
+    }
+    items.push({path: describe(el), text: text.slice(0, 40), color: s.webkitTextFillColor || s.color, size: parseFloat(s.fontSize),
+                weight: Number(s.fontWeight), chain, compositing, backdrop, dark_canvas: darkCanvas});
+  }
+  window.scrollTo({left: x0, top: y0, behavior: 'instant'});
+  return {items, ...unseen(root)};
+}"""
+_TAP = "async (root, opts) => {" + _QJS + """
+  await document.fonts.ready;
+  const cache = new Map();
+  const style = (n) => cache.get(n) || cache.set(n, getComputedStyle(n)).get(n);
+  const width = document.documentElement.clientWidth, round = (v) => Math.round(v * 100) / 100;
+  const found = new Set(root.matches(opts.selector) ? [root] : []);
+  root.querySelectorAll(opts.selector).forEach((e) => found.add(e));
+  // Why an element cannot be perceived or operated where it is (page coordinates, so a scrolled page reads the same), and how far it crosses the right edge.
+  const seen = (el) => {
+    const s = style(el), r = el.getBoundingClientRect(), page = {left: r.left + scrollX, right: r.right + scrollX, bottom: r.bottom + scrollY};
+    let invisible = false, clipped = false, scroller = false;
+    for (let n = el; n; n = n.parentElement) invisible = invisible || Number(style(n).opacity) === 0;
+    for (let n = el.parentElement; n && n !== document.body && n !== document.documentElement; n = n.parentElement) {
+      const t = style(n), x = t.overflowX, y = t.overflowY, a = n.getBoundingClientRect();
+      if (x === 'visible' && y === 'visible') continue;
+      scroller = true;
+      if ([x, y].some((v) => v === 'hidden' || v === 'clip') && (r.left >= a.right || r.right <= a.left || r.top >= a.bottom || r.bottom <= a.top)) clipped = true;
+    }
+    const hidden = [];
+    if (invisible) hidden.push('opacity');
+    if (s.pointerEvents === 'none') hidden.push('pointer_events');
+    if (el.closest('[aria-hidden="true"]')) hidden.push('aria_hidden');
+    if (clipped || (s.clip !== 'auto' && ['absolute', 'fixed'].includes(s.position)) || /^inset\\((?:50|100)%/.test(s.clipPath)) hidden.push('clipped');
+    if (!scroller && (page.right <= 0 || page.bottom <= 0 || page.left >= width)) hidden.push('offscreen');
+    return {hidden, overflow: !scroller && page.left < width && page.right > width + 1 ? round(page.right - width) : null};
+  };
+  const items = [];
+  for (const el of found) {
+    if (opts.exclude && el.closest(opts.exclude)) continue;
+    const item = {path: describe(el), name: (el.getAttribute('aria-label') || [...(el.labels || [])].map((l) => l.textContent).join(' ') || el.textContent || el.value || el.title || '').replace(/\\s+/g, ' ').trim().slice(0, 30),
+                  boxes: [], inline: false, skip: null, hidden: [], overflow: null};
+    items.push(item);
+    if (!el.checkVisibility({visibilityProperty: true})) { item.skip = 'not_rendered'; continue; }
+    if (inactive(el)) { item.skip = 'disabled'; continue; }
+    if (el.closest('[inert]')) { item.skip = 'inert'; continue; }
+    const labels = [...(el.labels || [])].filter((l) => l.checkVisibility());
+    item.boxes = [el, ...labels].map((e) => { const b = e.getBoundingClientRect(); return [round(b.width), round(b.height)]; });
+    item.inline = style(el).display === 'inline' && !!el.parentElement &&
+      [...el.parentElement.childNodes].some((c) => c.nodeType === 3 && c.nodeValue.trim() !== '');
+    const own = seen(el);
+    item.hidden = own.hidden;
+    item.overflow = own.overflow;
+    if (own.hidden.some((h) => h !== 'aria_hidden')) {    // a hidden input is operated through its visible label (custom checkbox, radio)
+      const via = labels.filter((l) => l.getBoundingClientRect().width > 1 && l.getBoundingClientRect().height > 1).map(seen).find((v) => !v.hidden.length);
+      if (via) { item.hidden = own.hidden.filter((h) => h === 'aria_hidden'); item.overflow = via.overflow; }
+    }
+  }
+  return {items, width, ...unseen(root)};
+}"""
+
+
+def _overlay():
+    """btklib.element_overlay (luminance and contrast_ratio, shared with svg_text); loaded when a contrast is computed."""
+    from btklib import element_overlay
+    return element_overlay
+
+
+_NUMBER = r"[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?"
+_RGB_FORM = re.compile(rf"rgba?\(\s*({_NUMBER})[\s,]+({_NUMBER})[\s,]+({_NUMBER})(?:\s*[,/]\s*({_NUMBER}%?))?\s*\)", re.I)
+_SRGB_FORM = re.compile(rf"color\(\s*srgb\s+({_NUMBER})\s+({_NUMBER})\s+({_NUMBER})(?:\s*/\s*({_NUMBER}%?))?\s*\)", re.I)
+
+
+def parse_color(text):
+    """A computed CSS colour as (r, g, b, alpha), channels 0-255 and alpha 0-1; None for anything but sRGB (lab, oklch, display-p3...)."""
+    if not isinstance(text, str):
+        return None
+    found, scale = _RGB_FORM.fullmatch(text.strip()), 1
+    if not found:
+        found, scale = _SRGB_FORM.fullmatch(text.strip()), 255
+    if not found:
+        return None
+    red, green, blue = (float(found.group(i)) * scale for i in (1, 2, 3))
+    alpha = found.group(4)
+    alpha = 1.0 if alpha is None else float(alpha[:-1]) / 100 if alpha.endswith("%") else float(alpha)
+    return (red, green, blue, alpha) if all(0 <= v <= 255 for v in (red, green, blue)) and 0 <= alpha <= 1 else None
+
+
+def _premultiplied(color):
+    return (color[0] * color[3], color[1] * color[3], color[2] * color[3], color[3])
+
+
+def _faded(pixel, opacity):
+    """A premultiplied pixel blended at a group's opacity."""
+    return tuple(c * opacity for c in pixel)
+
+
+def _over(top, below):
+    """Source-over of two premultiplied (r, g, b, alpha) pixels."""
+    return tuple(t + b * (1 - top[3]) for t, b in zip(top, below))
+
+
+def _flatten(text, layers):
+    """(text rgb, background rgb) as painted. Each layer (colour, opacity, image) from the root down to the text's own element
+    is an isolated group: its background, then what is inside it, blended at its opacity into the group above; the root group
+    lands on a white canvas. Nested group opacity is therefore exact, not a product of alphas."""
+    background = _premultiplied(layers[-1][0])
+    pixel = _over(_premultiplied(text), background)
+    for index in range(len(layers) - 1, -1, -1):
+        opacity = layers[index][1]
+        background, pixel = _faded(background, opacity), _faded(pixel, opacity)
+        if index:
+            below = _premultiplied(layers[index - 1][0])
+            background, pixel = _over(background, below), _over(pixel, below)
+    return tuple(tuple(c + (1 - px[3]) * 255 for c in px[:3]) for px in (pixel, background))
+
+
+def _undetermined(item, layers):
+    """Why this text's colours cannot be read from computed styles, or None. What styles do not describe is an image on a
+    layer, and the canvas under a dark colour scheme. Either is covered by a later layer that is opaque, provided the groups
+    between them (that layer's own opacity included) leave it fully opaque; a translucent one covers nothing."""
+    if item["compositing"]:
+        return "compositing"
+    if item["backdrop"]:
+        return f"backdrop_{item['backdrop']}"
+    unknown = [(-1, "canvas_color_scheme")] * bool(item["dark_canvas"]) + [(i, "background_image") for i, layer in enumerate(layers) if layer[2]]
+    for index, reason in unknown:
+        product = 1.0
+        for color, opacity, _image in layers[index + 1:]:
+            product *= opacity
+            if color[3] == 1 and product == 1:
+                break
+        else:
+            return reason
+    return None
+
+
+def is_large(size, weight) -> bool:
+    """WCAG large text: 18pt (24px), or 14pt (18.67px) and bold; `size` is as an engine reports it, so a rounding of 0.001px is allowed."""
+    return size >= LARGE_PX - FONT_SIZE_ROUNDING_PX or (size >= LARGE_BOLD_PX - FONT_SIZE_ROUNDING_PX and weight >= BOLD_WEIGHT)
+
+
+def _hex(rgb):
+    return "#" + "".join(f"{round(c):02x}" for c in rgb)
+
+
+def _listing(rows):
+    """The first few offenders for a detail, then how many more."""
+    more = f"; +{len(rows) - LISTED} more" if len(rows) > LISTED else ""
+    return "; ".join(rows[:LISTED]) + more
+
+
+def judge_contrast(items, normal=NORMAL_RATIO, large=LARGE_RATIO):
+    """Observed text elements → (checks, not_checked, counts). Pure: the page is not needed."""
+    judged = {"normal": [], "large": []}
+    unchecked, skipped = {}, 0
+    for item in items:
+        if item.get("skip"):                       # an inactive control: exempt from WCAG 1.4.3, counted
+            skipped += 1
+            continue
+        if item.get("unevaluated"):                # painted as text but not readable from the text nodes and styles
+            unchecked.setdefault(item["unevaluated"], []).append(item)
+            continue
+        text, layers = parse_color(item["color"]), [(parse_color(l["bg"]), l["opacity"], l["image"]) for l in item["chain"]]
+        reason = "color_format" if text is None or any(c is None for c, _o, _i in layers) else _undetermined(item, layers)
+        if reason:
+            unchecked.setdefault(reason, []).append(item)
+            continue
+        ink, ground = _flatten(text, layers)
+        judged["large" if is_large(item["size"], item["weight"]) else "normal"].append((item, _overlay().contrast_ratio(ink, ground), ink, ground))
+    checks = []
+    for kind, limit in (("normal", normal), ("large", large)):
+        bad = [row for row in judged[kind] if row[1] < limit]
+        listing = [f"{i['path']} \"{i['text']}\" {math.floor(ratio * 100) / 100:.2f}:1 ({_hex(ink)} on {_hex(ground)})" for i, ratio, ink, ground in bad]
+        checks.append((f"contrast_{kind}", not bad, f"{len(judged[kind])} judged, {len(bad)} below {limit:g}:1" + (": " + _listing(listing) if bad else "")))
+    observed = sum(len(rows) for rows in judged.values())
+    checks.append(("contrast_observed", observed > 0, f"{observed} judged of {len(items)} text element(s)" + (f"; {skipped} inactive (exempt)" if skipped else "")))
+    counts = {"total": len(items), "observed": observed, "skipped": skipped,
+              "unchecked": sum(len(group) for group in unchecked.values())}
+    return checks, {reason: f"{len(group)} text element(s), e.g. {group[0]['path']} \"{group[0]['text']}\"" for reason, group in unchecked.items()}, counts
+
+
+def _exempt(item) -> bool:
+    """An inline element in running text that has a size (WCAG 2.5.8 "inline"); a 0x0 one is not exempt."""
+    return item["inline"] and item["boxes"][0][0] > 0 and item["boxes"][0][1] > 0
+
+
+def judge_tap_targets(items, width, minimum=TAP_MIN_PX):
+    """Observed interactive elements → (checks, counts). `width` is the layout viewport width, for the detail."""
+    live = [item for item in items if not item["skip"]]
+    skipped = {}
+    for item in items:
+        if item["skip"]:
+            skipped[item["skip"]] = skipped.get(item["skip"], 0) + 1
+    exempt = [item for item in live if _exempt(item)]
+    sized = [item for item in live if not _exempt(item)]
+    small = [item for item in sized if not any(w + SIZE_TOLERANCE_PX >= minimum and h + SIZE_TOLERANCE_PX >= minimum for w, h in item["boxes"])]
+    hidden = [item for item in live if item["hidden"]]
+    over = [item for item in live if item["overflow"] is not None]
+    return [
+        ("tap_target_size", not small,
+         f"{len(items)} targets: {len(sized)} judged, {len(exempt)} inline in text (exempt), {len(items) - len(live)} skipped"
+         + (f" ({', '.join(f'{reason} {count}' for reason, count in skipped.items())})" if skipped else "")
+         + f"; {len(small)} smaller than {minimum:g}px" + (": " + _listing([
+             f"{i['path']} \"{i['name']}\" {i['boxes'][0][0]:g}x{i['boxes'][0][1]:g}" for i in small]) if small else "")),
+        ("tap_target_visible", not hidden,
+         f"{len(live)} judged, {len(hidden)} focusable but not perceivable" + (": " + _listing([
+             f"{i['path']} \"{i['name']}\" ({', '.join(i['hidden'])})" for i in hidden]) if hidden else "")),
+        ("tap_target_reachable", not over,
+         f"{len(live)} judged, {len(over)} cross the right edge of the {width:g}px viewport" + (": " + _listing([
+             f"{i['path']} \"{i['name']}\" by {i['overflow']:g}px" for i in over]) if over else "")),
+        ("tap_target_observed", bool(live), f"{len(live)} judged of {len(items)} target(s)"),
+    ], {"total": len(items), "observed": len(live), "skipped": len(items) - len(live), "unchecked": 0}
+
+
+def _unseen(run: _Run, observed: dict) -> None:
+    """What the walk cannot enter is not_checked, never silently passed."""
+    if observed["shadow"]:
+        run.not_checked["shadow_dom"] = f"{observed['shadow']} open shadow root(s) are not entered (closed ones cannot be seen)"
+    if observed["frames"]:
+        run.not_checked["iframe"] = f"{observed['frames']} frame(s) are not entered"
+
+
+def _quality_scope(run: _Run):
+    """The scope element's locator after a scope_present check, or None."""
+    locator = run.entry.get("scope") or "css:body"
+    scope = _locate(run.page, locator)
+    return scope if run.ok("scope_present", scope.count() > 0, "" if scope.count() else f"{locator} is missing") else None
+
+
+def _quality_option(entry: dict, key: str, default, low: float, high: float):
+    value = entry.get(key, default)
+    if type(value) not in (int, float) or not low <= value <= high:
+        raise ValueError(f"{key} must be a number from {low:g} to {high:g}")
+    return value
+
+
+def _quality_selectors(entry: dict, **defaults) -> dict:
+    """The CSS selector options of a plan entry (exclude has no default: absent means nothing is excluded)."""
+    found = {key: entry.get(key, default) for key, default in defaults.items()}
+    for key, value in found.items():
+        if value is not None and (not isinstance(value, str) or not value.strip()):
+            raise ValueError(f"{key} must be a CSS selector")
+    return found
+
+
+def _quality_plan(entry: dict, contract: str) -> dict:
+    """Effective quality options, including defaults, form the receipt identity."""
+    scope = entry.get("scope") or "css:body"
+    if not isinstance(scope, str) or not scope.strip():
+        raise ValueError("scope must be a locator")
+    plan = {"contract": contract, "scope": scope}
+    if contract == "contrast":
+        return {**plan, "normal": float(_quality_option(entry, "normal", NORMAL_RATIO, 1, 21)),
+                "large": float(_quality_option(entry, "large", LARGE_RATIO, 1, 21)),
+                **_quality_selectors(entry, exclude=None)}
+    return {**plan, "min": float(_quality_option(entry, "min", TAP_MIN_PX, 1, 200)),
+            **_quality_selectors(entry, selector=TAP_SELECTOR, exclude=None)}
+
+
+def _contrast(run: _Run) -> None:
+    run.plan = _quality_plan(run.entry, "contrast")
+    normal, large = run.plan["normal"], run.plan["large"]
+    selectors = {"exclude": run.plan["exclude"]}
+    scope = _quality_scope(run)
+    if scope is None:
+        return
+    observed = scope.evaluate(_CONTRAST, selectors)
+    checks, run.not_checked, run.counts = judge_contrast(observed["items"], normal, large)
+    for name, ok, detail in checks:
+        run.ok(name, ok, detail)
+    _unseen(run, observed)
+
+
+def _tap_target(run: _Run) -> None:
+    run.plan = _quality_plan(run.entry, "tap_target")
+    minimum = run.plan["min"]
+    selectors = {key: run.plan[key] for key in ("selector", "exclude")}
+    scope = _quality_scope(run)
+    if scope is None:
+        return
+    observed = scope.evaluate(_TAP, selectors)
+    checks, run.counts = judge_tap_targets(observed["items"], observed["width"], minimum)
+    for name, ok, detail in checks:
+        run.ok(name, ok, detail)
+    _unseen(run, observed)
+
+
 CONTRACTS = {
     "dialog": lambda run: _modal(run, drawer=False),
     "drawer": lambda run: _modal(run, drawer=True),
     "disclosure": _disclosure,
     "tabs": _tabs,
     "gesture": _gesture,
+    "contrast": _contrast,
+    "tap_target": _tap_target,
 }
 
 
@@ -497,16 +941,110 @@ def validate(record) -> str:
         raise InputError("a record without checks must be unsupported")
     if status_of(checks, unsupported) != status:
         raise InputError(f"status {status} does not follow from its checks")
+    if record["contract"] in QUALITY:
+        contract = record["contract"]
+        names = [c["name"] for c in checks]
+        observed = [c for c in checks if c["name"] == f"{contract}_observed"]
+        if status == "pass":
+            required = {"scope_present", "contrast_normal", "contrast_large", "contrast_observed"} if contract == "contrast" else {
+                "scope_present", "tap_target_size", "tap_target_visible", "tap_target_reachable", "tap_target_observed"}
+            if not required.issubset(names) or len(names) != len(set(names)):
+                raise InputError("a passing quality record must include each required check exactly once")
+            plan = record.get("plan")
+            try:
+                if not isinstance(plan, dict) or plan != _quality_plan(plan, contract):
+                    raise ValueError("incomplete plan")
+            except ValueError as exc:
+                raise InputError("a passing quality record must contain its effective plan") from exc
+            if any(not isinstance(record.get(k), str) or not record[k].strip() for k in ("url", "name", "browser")):
+                raise InputError("a passing quality record must identify its page, name and browser")
+        if observed or "counts" in record:
+            counts = record.get("counts")
+            if (len(observed) != 1 or not isinstance(counts, dict)
+                    or set(counts) != {"total", "observed", "skipped", "unchecked"}
+                    or any(type(value) is not int or value < 0 for value in counts.values())
+                    or counts["total"] != counts["observed"] + counts["skipped"] + counts["unchecked"]
+                    or observed[0]["ok"] != (counts["observed"] > 0)):
+                raise InputError("quality observation counts do not follow from its checks")
     return status
 
 
+def _line(record: dict, status: str) -> str:
+    """One result line: the status, what was run and where, then the failed checks, the unsupported reason and what was not checked."""
+    size = f"{record['viewport']['width']}x{record['viewport']['height']}"
+    notes = [", ".join(c["name"] for c in record["checks"] if not c["ok"])]
+    if status == "unsupported":
+        notes.append(record["unsupported"]["reason"][:120])
+    if record.get("not_checked"):
+        notes.append("not checked: " + ", ".join(sorted(record["not_checked"])))
+    notes = [n for n in notes if n]
+    note = f" ({'; '.join(notes)})" if notes else ""
+    return f"{status} {record['contract']} {record.get('name', '')} {record.get('browser', '')} {size}{note}"
+
+
+def _audit(args) -> int:
+    """run: the quality contracts on one page at each size, in a browser started here. The records are validated like `check` does."""
+    if "://" in args.page:
+        url = args.page
+    elif Path(args.page).is_file():
+        url = Path(args.page).resolve().as_uri()
+    else:
+        raise InputError(f"{args.page}: no such file")
+    try:
+        from playwright.sync_api import sync_playwright
+    except ImportError as exc:
+        raise InputError("run needs Playwright (python -m pip install playwright; python -m playwright install chromium)") from exc
+    plan = [{"contract": contract, "scope": args.scope, **({"min": args.min} if contract == "tap_target" else {}),
+             **({"exclude": args.exclude} if args.exclude else {})} for contract in args.contract or QUALITY]
+    records = []
+    try:
+        with sync_playwright() as playwright:
+            browser = getattr(playwright, args.browser).launch()
+            try:
+                for size in args.size or ALL_VIEWPORTS:
+                    context = browser.new_context(**context_options(size, args.browser))
+                    try:
+                        page = context.new_page()
+                        page.goto(url, wait_until="load")
+                        records += run(page, plan, touch="has_touch" in ALL_VIEWPORTS[size])
+                    finally:
+                        context.close()
+            finally:
+                browser.close()
+    except Exception as exc:
+        raise InputError(f"{args.page}: {exc}".splitlines()[0]) from exc
+    failed = 0
+    for record in records:
+        status = validate(record)
+        print(_line(record, status))
+        failed += status != "pass"
+    if args.out:
+        Path(args.out).write_text(json.dumps(records, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
+    return 1 if failed else 0
+
+
 def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(prog="ui_contracts.py", description="Check saved ui-contract/1 records.")
+    parser = argparse.ArgumentParser(prog="ui_contracts.py", description="Check saved ui-contract/1 records, or run the quality contracts on a page.")
     sub = parser.add_subparsers(dest="command", required=True)
     checker = sub.add_parser("check", help="exit 0 pass/unsupported, 1 a failed record, 2 input error")
     checker.add_argument("files", nargs="+")
-    checker.add_argument("--viewports", action="store_true", help="require 390x844 and 1440x900 for every contract, name and browser")
+    checker.add_argument("--viewports", action="store_true", help="require 390x844 and 1440x900 (and 320x568 for contrast and tap_target) for every contract, name and browser; quality records must also agree on page and plan")
+    runner = sub.add_parser("run", help=f"run {' and '.join(QUALITY)} on a page: exit 0 pass, 1 a failed or unsupported record, 2 input error")
+    runner.add_argument("page", help="a file path or a URL (to check a fragment, give its container as --scope)")
+    runner.add_argument("--contract", action="append", choices=QUALITY, help="repeat to choose; default both")
+    runner.add_argument("--scope", default="css:body", help="btk locator of the element to check (its first match); default css:body")
+    runner.add_argument("--min", type=float, default=TAP_MIN_PX, help=f"minimum tap target size in CSS px (default {TAP_MIN_PX})")
+    runner.add_argument("--exclude", help="CSS selector of what to leave out (for example a skip link)")
+    runner.add_argument("--size", action="append", choices=list(ALL_VIEWPORTS), help="repeat to choose; default all three")
+    runner.add_argument("--browser", default="chromium", choices=("chromium", "firefox", "webkit"))
+    runner.add_argument("--out", help="also write the records here as JSON, for `check`")
     args = parser.parse_args(argv)
+    if args.command == "run":
+        try:
+            return _audit(args)
+        except InputError as exc:
+            print(f"ui_contracts: {exc}", file=sys.stderr)
+            return 2
     failed, seen = 0, {}
     for path in args.files:
         try:
@@ -519,22 +1057,25 @@ def main(argv=None) -> int:
                 except InputError as exc:
                     raise InputError(f"{path}[{index}]: {exc}") from exc
                 size = f"{record['viewport']['width']}x{record['viewport']['height']}"
-                seen.setdefault((record["contract"], record.get("name", ""), record.get("browser", "")), set()).add(size)
-                notes = [", ".join(c["name"] for c in record["checks"] if not c["ok"])]
-                if status == "unsupported":
-                    notes.append(record["unsupported"]["reason"][:120])
-                if record.get("not_checked"):
-                    notes.append("not checked: " + ", ".join(sorted(record["not_checked"])))
-                notes = [n for n in notes if n]
-                note = f" ({'; '.join(notes)})" if notes else ""
-                print(f"{status} {record['contract']} {record.get('name', '')} {record.get('browser', '')} {size}{note}")
-                failed += status == "fail"
+                contract = record["contract"]
+                quality = contract in QUALITY
+                if args.viewports and (not quality or status == "pass"):
+                    key = (contract, record.get("name", ""), record.get("browser", ""),
+                           record["url"] if quality else "",
+                           json.dumps(_quality_plan(record["plan"], contract), sort_keys=True, ensure_ascii=False) if quality else "")
+                    sizes = seen.setdefault(key, set())
+                    if quality and size in sizes:
+                        print(f"duplicate {contract} {key[1]} {key[2]} {size}")
+                        failed += 1
+                    sizes.add(size)
+                print(_line(record, status))
+                failed += status == "fail" or (quality and status == "unsupported")
         except InputError as exc:
             print(f"ui_contracts: {exc}", file=sys.stderr)
             return 2
     if args.viewports:
-        for (contract, name, browser), sizes in sorted(seen.items()):
-            missing = sorted(set(VIEWPORTS) - sizes)
+        for (contract, name, browser, _url, _plan), sizes in sorted(seen.items()):
+            missing = sorted(set(required_viewports(contract)) - sizes)
             if missing:
                 print(f"missing {contract} {name} {browser} {' '.join(missing)}")
                 failed += 1

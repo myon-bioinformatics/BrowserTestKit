@@ -245,6 +245,16 @@ def test_cli_runs_as_a_script_without_site(tmp_path):
                                        capture_output=True, text=True).stdout.split()
 
 
+def test_cli_runs_as_the_main_module(tmp_path, monkeypatch, capsys):
+    import runpy
+    path = tmp_path / "r.json"
+    path.write_text(json.dumps(_record()), encoding="utf-8")
+    monkeypatch.setattr(sys, "argv", ["ui_contracts", "check", str(path)])
+    with pytest.raises(SystemExit) as exc:
+        runpy.run_module("btklib.ui_contracts", run_name="__main__")
+    assert exc.value.code == 0 and capsys.readouterr().out == "pass dialog #open chromium 390x844\n"
+
+
 # ═══ · real browsers ═════════════════════════════════════════════════════════════════════════════════════
 
 @pytest.fixture(scope="module")
@@ -367,6 +377,8 @@ def test_native_disclosure_without_application_javascript(browsers, browser_name
             (html.replace('<p id="content">', '<p id="content" hidden>'), "opens_by_pointer"),
             (html.replace('<summary id="summary">', '<summary id="summary" onclick="event.preventDefault()">'),
              "opens_by_pointer"),
+            (html.replace('<summary id="summary">', '<summary id="summary" onclick="if (this.parentElement.open) event.preventDefault()">'),
+             "closes_by_pointer"),
             (html.replace('<summary id="summary">', '<summary id="summary" onkeydown="event.preventDefault()">'),
              "opens_by_enter"),
             (html.replace('id="content"', 'id="other"'), "panel_present"),
@@ -374,6 +386,9 @@ def test_native_disclosure_without_application_javascript(browsers, browser_name
             page.set_content(bad)
             record = uc.check(page, DISCLOSURE)
             assert record["status"] == "fail" and _failed(record) == {expected}, record
+        page.set_content(html)
+        record = uc.check(page, dict(DISCLOSURE, opener="css:#nope"))
+        assert record["status"] == "fail" and record["checks"] == [{"name": "opener_usable", "ok": False, "detail": "css:#nope is missing"}]
     finally:
         context.close()
 

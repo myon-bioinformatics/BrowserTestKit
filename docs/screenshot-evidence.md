@@ -338,6 +338,18 @@ Without `reference`, the first
 sample supplies the reference for movement within this window. Optional boolean
 `flutter_semantics` skips painted hit checks for Flutter accessibility geometry.
 
+For intentionally layered controls (such as a piano key), declare the required
+painted hit rectangle as `"hit_regions": {"#white": [0, 0.6, 1, 0.4]}`
+inside the layout object. Each rectangle uses normalized `[x, y, width, height]`
+inside a declared hit target. The same six-point grid is sampled there, and
+the full element box still participates in geometry, clipping and overlap checks.
+The receipt retains the region declaration; a grid point outside it after
+integer conversion is a failure (`outside_region`). Unspecified targets retain
+the full-box grid. This is sampled evidence, not an exhaustive hit map or a
+real-click postcondition. Use the separate overlap policy and actual input
+assertions for a layered control; a region cannot be specified for a
+geometry-only or Flutter-semantics target.
+
 Geometry checks cover overflow, visibility, clipping, viewport bounds, overlapping
 boxes, missing or ambiguous selectors, and movement relative to the reference.
 Ordinary DOM visibility includes fully transparent controls and ancestors through
