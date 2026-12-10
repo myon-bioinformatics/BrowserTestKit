@@ -512,7 +512,7 @@ _CONTRAST = "async (root, opts) => {" + _QJS + """
     if (el.matches('input[type=file]')) found.push(['file_input', 'file input']);
     for (const pseudo of ['::before', '::after']) {
       const c = getComputedStyle(el, pseudo).content;
-      if (!['none', 'normal', '""', "''", '-moz-alt-content'].includes(c) && !/^url\\(/.test(c)) found.push(['generated_content', pseudo + ' ' + c]);
+      if (!['none', '""', "''", '-moz-alt-content'].includes(c) && !/^url\\(/.test(c)) found.push(['generated_content', pseudo + ' ' + c]);
     }
     if (s.display === 'list-item' && s.listStyleType !== 'none' && getComputedStyle(el, '::marker').color !== s.color) found.push(['marker', s.listStyleType]);
     if (text) for (const [pseudo, reason] of [['::first-letter', 'first_letter'], ['::first-line', 'first_line']]) {
@@ -534,7 +534,7 @@ _CONTRAST = "async (root, opts) => {" + _QJS + """
     if (r.width <= 1 || r.height <= 1 || r.right + scrollX <= 0 || r.bottom + scrollY <= 0) continue;   // not painted, or visually hidden
     const label = el.closest('label');
     if (inactive(el) || (label && label.control && inactive(label.control))) {    // WCAG 1.4.3: inactive components are exempt
-      items.push({path: describe(el), text: (text || extra[0][1]).slice(0, 40), skip: 'inactive'});
+      items.push({path: describe(el), skip: true});
       continue;
     }
     const chain = [];
@@ -614,7 +614,7 @@ _TAP = "async (root, opts) => {" + _QJS + """
     item.hidden = own.hidden;
     item.overflow = own.overflow;
     if (own.hidden.some((h) => h !== 'aria_hidden')) {    // a hidden input is operated through its visible label (custom checkbox, radio)
-      const via = labels.filter((l) => l.getBoundingClientRect().width > 0 && l.getBoundingClientRect().height > 0).map(seen).find((v) => !v.hidden.length);
+      const via = labels.filter((l) => l.getBoundingClientRect().width > 1 && l.getBoundingClientRect().height > 1).map(seen).find((v) => !v.hidden.length);
       if (via) { item.hidden = own.hidden.filter((h) => h === 'aria_hidden'); item.overflow = via.overflow; }
     }
   }
@@ -699,7 +699,7 @@ def _undetermined(item, layers):
 
 def is_large(size, weight) -> bool:
     """WCAG large text: 18pt (24px), or 14pt (18.67px) and bold; `size` is as an engine reports it, so a rounding of 0.001px is allowed."""
-    return size + FONT_SIZE_ROUNDING_PX >= LARGE_PX or (size + FONT_SIZE_ROUNDING_PX >= LARGE_BOLD_PX and weight >= BOLD_WEIGHT)
+    return size >= LARGE_PX - FONT_SIZE_ROUNDING_PX or (size >= LARGE_BOLD_PX - FONT_SIZE_ROUNDING_PX and weight >= BOLD_WEIGHT)
 
 
 def _hex(rgb):

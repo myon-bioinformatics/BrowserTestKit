@@ -47,6 +47,8 @@ def test_large_text_is_18pt_or_14pt_bold_in_css_px():
     assert uc.is_large(24, 400) and uc.is_large(24.01, 100) and not uc.is_large(23.99, 400)
     assert uc.is_large(14 * 96 / 72, 700) and uc.is_large(30, 900) and not uc.is_large(18.66, 700)             # 18.66px is a hair under 14pt
     assert uc.is_large(18.6667, 700) and uc.is_large(18.666666, 700) and uc.is_large(23.9995, 400)           # what engines print for 14pt and 18pt
+    lowest, lowest_bold = uc.LARGE_PX - uc.FONT_SIZE_ROUNDING_PX, uc.LARGE_BOLD_PX - uc.FONT_SIZE_ROUNDING_PX
+    assert uc.is_large(lowest, 400) and uc.is_large(lowest_bold, 700) and not uc.is_large(lowest - 1e-9, 400) and not uc.is_large(lowest_bold - 1e-9, 700)
     assert not uc.is_large(18.665, 700) and not uc.is_large(23.99, 400) and not uc.is_large(23.9985, 400)    # but not a hundredth less
     assert not uc.is_large(14 * 96 / 72, 699) and not uc.is_large(16, 700) and not uc.is_large(14 * 96 / 72, 400)
 
@@ -189,7 +191,7 @@ def test_contrast_groups_what_it_could_not_check_by_reason():
 
 
 def test_inactive_text_is_counted_and_never_judged_or_listed():
-    gone = {"path": "button#off", "text": "無効", "skip": "inactive"}
+    gone = {"path": "button#off", "text": "無効", "skip": True}
     checks, not_checked = uc.judge_contrast([_text(), gone, dict(gone, path="button#off2")])
     assert checks == [("contrast_normal", True, "1 judged, 0 below 4.5:1"), ("contrast_large", True, "0 judged, 0 below 3:1"),
                       ("contrast_observed", True, "1 judged of 3 text element(s); 2 inactive (exempt)")] and not_checked == {}
@@ -359,9 +361,9 @@ def test_quality_pass_requires_observation_evidence(contract):
     record = _quality_record(contract=contract)
     assert uc.validate(record) == "pass"
     for name in ("scope_present", f"{contract}_observed"):
-        with pytest.raises(uc.InputError, match="each required check exactly once"):
+        with pytest.raises(uc.InputError, match="^a passing quality record must include each required check exactly once$"):
             uc.validate(dict(record, checks=[c for c in record["checks"] if c["name"] != name]))
-    with pytest.raises(uc.InputError, match="each required check exactly once"):
+    with pytest.raises(uc.InputError, match="^a passing quality record must include each required check exactly once$"):
         uc.validate(dict(record, checks=record["checks"] + [record["checks"][-1]]))
     record["checks"][-1]["ok"] = False
     with pytest.raises(uc.InputError, match="does not follow"):
@@ -413,8 +415,8 @@ CONTRAST_CASES = {            # section id → (failed checks, not_checked keys,
     "input-low": ({"contrast_normal"}, set(), 1, 0),
     "ok-inactive": (set(), set(), 2, 0), "inactive-legend": ({"contrast_normal"}, set(), 2, 0), "inert-judged": ({"contrast_normal"}, set(), 1, 0),
     "lg-14pt": ({"contrast_normal"}, set(), 1, 1), "listbox": ({"contrast_normal"}, set(), 2, 0), "placeholder": (set(), {"placeholder"}, 2, 0),
-    "generated": (set(), {"generated_content"}, 3, 0), "marker": (set(), {"marker"}, 2, 0),
-    "first-letter": (set(), {"first_letter", "first_line"}, 2, 0), "svg-text": (set(), {"svg_text"}, 1, 0), "file-input": (set(), {"file_input"}, 1, 0), "thin": ({"contrast_normal"}, set(), 2, 0), "fill": ({"contrast_normal"}, set(), 1, 0),
+    "generated": (set(), {"generated_content"}, 3, 0), "marker": (set(), {"marker"}, 3, 0),
+    "first-letter": (set(), {"first_letter", "first_line"}, 2, 0), "first-fill": (set(), {"first_letter"}, 1, 0), "svg-text": (set(), {"svg_text"}, 1, 0), "file-input": (set(), {"file_input"}, 1, 0), "thin": ({"contrast_normal"}, set(), 2, 0), "fill": ({"contrast_normal"}, set(), 1, 0),
     "long": ({"contrast_normal"}, set(), 1, 0), "ok-covered": (set(), set(), 1, 0), "ok-translucent-card": (set(), set(), 1, 0),
     "ok-margin-overlap": (set(), set(), 1, 0),
     "backdrop": (set(), {"compositing"}, 0, 0), "media-types": (set(), {"backdrop_media", "iframe"}, 0, 0),
@@ -451,11 +453,12 @@ def test_contrast_contract_on_fragments(browsers, browser_name, size):
         assert _record(page, "contrast", "inert-judged")["checks"][3]["detail"] == "1 judged of 1 text element(s)"
         # text that styles cannot tell is listed with what it is, never passed
         for scope, key, want in (
-                ("placeholder", "placeholder", '2 text element(s), e.g. section#placeholder > input.ph "薄いプレースホルダー"'),
+                ("placeholder", "placeholder", '2 text element(s), e.g. section#placeholder > input.ph "0123456789012345678901234567890123456789"'),
                 ("generated", "generated_content", '2 text element(s), e.g. section#generated > p.g "::before "★ ""'),
                 ("marker", "marker", '1 text element(s), e.g. section#marker > ul.mk > li "disc"'),
                 ("first-letter", "first_letter", '1 text element(s), e.g. section#first-letter > p.fl "先頭の一字だけ薄い文"'),
                 ("first-letter", "first_line", '1 text element(s), e.g. section#first-letter > p.fn "一行目だけ薄い文。"'),
+                ("first-fill", "first_letter", '1 text element(s), e.g. section#first-fill > p.fx "塗りだけ薄い先頭の一字"'),
                 ("svg-text", "svg_text", '1 text element(s), e.g. section#svg-text > svg > text "SVG の文字"'),
                 ("file-input", "file_input", '1 text element(s), e.g. section#file-input > input "file input"')):
             assert _record(page, "contrast", scope)["not_checked"][key] == want, (scope, key)
@@ -574,6 +577,11 @@ def test_tap_target_contract_on_fragments(browsers, browser_name, size):
         assert _failed(custom) == ({"tap_target_reachable"} if width < 520 else set())
         if width < 520:
             assert custom["checks"][3]["detail"].endswith(f'input#co1 "幅 520px の label" by {520 + 12 - width}px')
+        thin = _record(page, "tap_target", "custom-thin", min=1)          # a label of 1px is no target, one of 2px is
+        assert _failed(thin) == {"tap_target_visible"} and thin["checks"][2]["detail"] == (
+            '4 judged, 2 focusable but not perceivable: input#ct1 "a" (opacity); input#ct2 "b" (opacity)')
+        aria = _record(page, "tap_target", "custom-aria-overflow")         # the input's own reach counts while it stays aria-hidden
+        assert _failed(aria) == ({"tap_target_visible", "tap_target_reachable"} if width < 600 else {"tap_target_visible"})
         assert _record(page, "tap_target", "ok-custom-controls")["checks"][1]["detail"].startswith("4 targets: 4 judged, ")
         assert _record(page, "tap_target", "zero")["checks"][1]["detail"].endswith('section#zero > button "ゼロ" 0x0')
         assert _record(page, "tap_target", "small")["checks"][1]["detail"].endswith('button "小" 30x30; section#small > a.blk "低い" 60x24')
@@ -716,6 +724,6 @@ def test_evidence_names_an_element_by_its_last_three_levels_or_its_id(browsers):
         page.set_content(f"{HEAD}<style>button{{padding:0;border:0}}</style><body style='margin:0'><button style='width:10px;height:10px'>a</button>"
                          "<div><div><div><button class=k style='width:10px;height:10px'>b</button></div></div></div></body>")
         detail = uc.check(page, {"contract": "tap_target"}, touch=True)["checks"][1]["detail"]
-        assert "html > body > button \"a\" 10x10; div > div > button.k \"b\" 10x10" in detail, detail
+        assert detail.endswith('smaller than 40px: html > body > button "a" 10x10; div > div > button.k "b" 10x10'), detail
     finally:
         context.close()

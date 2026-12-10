@@ -60,6 +60,12 @@ a.blk{display:inline-block;padding:10px}
 <section id="custom-aria-hidden"><label style="display:inline-block;padding:14px"><input type="checkbox" aria-hidden="true" style="position:absolute;opacity:0;width:20px;height:20px"> aria-hidden の input</label></section>
 <section id="custom-empty-label"><input type="checkbox" id="ce1" style="opacity:0;position:absolute;width:44px;height:44px"><label for="ce1" style="display:inline-block;width:0;height:0;overflow:hidden"></label></section>
 <section id="custom-overflow"><input type="checkbox" id="co1" style="opacity:0;position:absolute;width:20px;height:20px;left:0;top:0"><label for="co1" style="display:inline-block;width:520px;padding:14px 0">幅 520px の label</label></section>
+<section id="custom-thin"><!-- with min=1: a label of 1px is no target, one of 2px is -->
+  <input type="checkbox" id="ct1" style="opacity:0;position:absolute;width:20px;height:20px"><label for="ct1" style="display:inline-block;width:1px;height:44px;overflow:hidden">a</label>
+  <input type="checkbox" id="ct2" style="opacity:0;position:absolute;width:20px;height:20px"><label for="ct2" style="display:inline-block;width:44px;height:1px;overflow:hidden">b</label>
+  <input type="checkbox" id="ct3" style="opacity:0;position:absolute;width:20px;height:20px"><label for="ct3" style="display:inline-block;width:2px;height:44px;overflow:hidden">c</label>
+  <input type="checkbox" id="ct4" style="opacity:0;position:absolute;width:20px;height:20px"><label for="ct4" style="display:inline-block;width:44px;height:2px;overflow:hidden">d</label></section>
+<section id="custom-aria-overflow"><label for="cao" style="display:inline-block;padding:14px">小さな label</label><input type="checkbox" id="cao" aria-hidden="true" style="width:520px;height:44px"></section>
 <section id="overflow"><button style="width:520px">幅 520px のボタン</button></section>
 <section id="roles"><!-- everything TAP_SELECTOR knows, 20px square so each is also a size failure; the last four are not targets -->
   <a href="#1">a</a><area href="#2"><button>b</button><input type="text" style="width:100px"><input type="checkbox"><select><option>s</option></select><textarea style="width:100px;height:20px"></textarea>
