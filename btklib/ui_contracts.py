@@ -32,7 +32,7 @@ tap_target: `min` (default 40) CSS px in width and height, from the element or f
 fails), for `selector` (default TAP_SELECTOR). Inline links inside running text are exempt, as in WCAG 2.5.8. Focusable
 but not perceivable (opacity 0, no pointer events, aria-hidden, clipped, off the page) fails `tap_target_visible`; a
 target that crosses the right edge of the viewport fails `tap_target_reachable` (the 320px overflow); an element that is not
-rendered or is disabled/inert is not a target and is only counted.
+rendered, disabled or inert is not a target: it is only counted, by reason, in the detail.
 
 CLI (offline, assert-late): check saved `ui-contract/1` records.
 
@@ -462,8 +462,9 @@ TAP_SELECTOR = ", ".join([
     *(f"[role={role}]" for role in ("button", "link", "checkbox", "radio", "switch", "tab", "menuitem", "menuitemcheckbox",
                                    "menuitemradio", "option", "slider", "spinbutton", "combobox", "textbox"))])
 
-# Page-side evidence only; every verdict is made in Python from it (judge_contrast, judge_tap_targets), so the rules
-# are tested without a browser. `describe` names an element for the detail, `unseen` counts what the walk cannot enter.
+# Page-side evidence only: every verdict is made in Python from it (judge_contrast, judge_tap_targets), so the rules
+# are tested without a browser. A style property an engine does not know reads as undefined, never 'none': the text is then
+# listed under not_checked (compositing) or hit-tested, and never passed. `describe` names an element for the detail, `unseen` counts what the walk cannot enter.
 _QJS = """
 const describe = (el) => {
   const parts = [];
@@ -483,7 +484,7 @@ _CONTRAST = "async (root, opts) => {" + _QJS + """
   const FORM = 'input:not([type=hidden]):not([type=checkbox]):not([type=radio]):not([type=file]):not([type=range]):not([type=color]):not([type=image]), textarea, select';
   const ownText = (el) => [...el.childNodes].filter((c) => c.nodeType === 3).map((c) => c.nodeValue).join('').replace(/\\s+/g, ' ').trim();
   const faceText = (el) => !el.matches(FORM) ? '' : el.matches('select') ? (el.selectedOptions[0] ? el.selectedOptions[0].text : '') : el.value;
-  const MEDIA = new Set(['img', 'video', 'canvas', 'svg', 'picture', 'iframe', 'object', 'embed']);
+  const MEDIA = new Set(['img', 'video', 'canvas', 'svg', 'iframe', 'object', 'embed']);
   const clear = /^(?:transparent|rgba\\(\\s*\\d+,\\s*\\d+,\\s*\\d+,\\s*0\\s*\\))$/;
   const painted = (e) => MEDIA.has(e.localName) || style(e).backgroundImage !== 'none' || !clear.test(style(e).backgroundColor);
   const opaque = (t) => /^rgb\\(/.test(t.backgroundColor) && t.backgroundImage === 'none';
@@ -502,11 +503,10 @@ _CONTRAST = "async (root, opts) => {" + _QJS + """
     for (let n = el; n; n = n.parentElement) {
       const t = style(n);
       chain.unshift({bg: t.backgroundColor, image: t.backgroundImage !== 'none', opacity: Number(t.opacity)});
-      compositing = compositing || t.filter !== 'none' || (t.backdropFilter || 'none') !== 'none' || t.mixBlendMode !== 'normal';
+      compositing = compositing || t.filter !== 'none' || t.backdropFilter !== 'none' || t.mixBlendMode !== 'normal';
       if (cover) continue;
       if (opaque(t)) cover = n;
-      else lifted = lifted || ['absolute', 'fixed', 'sticky'].includes(t.position) || t.transform !== 'none' || (t.translate || 'none') !== 'none' ||
-        (t.position === 'relative' && [t.top, t.left, t.right, t.bottom].some((v) => v !== 'auto' && parseFloat(v) !== 0));
+      else lifted = lifted || t.position !== 'static' || t.transform !== 'none' || t.translate !== 'none';
     }
     if (chain.some((c) => c.opacity === 0)) continue;
     let backdrop = null;
@@ -525,7 +525,7 @@ _CONTRAST = "async (root, opts) => {" + _QJS + """
       }
     }
     items.push({path: describe(el), text: text.slice(0, 40), color: s.webkitTextFillColor || s.color, size: parseFloat(s.fontSize),
-                weight: Number(s.fontWeight) || 400, chain, compositing, backdrop, dark_canvas: darkCanvas});
+                weight: Number(s.fontWeight), chain, compositing, backdrop, dark_canvas: darkCanvas});
   }
   window.scrollTo({left: x0, top: y0, behavior: 'instant'});
   return {items, ...unseen(root)};
@@ -546,7 +546,7 @@ _TAP = "async (root, opts) => {" + _QJS + """
     if (!el.checkVisibility({visibilityProperty: true})) { item.skip = 'not_rendered'; continue; }
     if (el.matches(':disabled')) { item.skip = 'disabled'; continue; }
     if (el.closest('[inert]')) { item.skip = 'inert'; continue; }
-    const s = style(el), r = el.getBoundingClientRect(), page = {left: r.left + scrollX, right: r.right + scrollX, top: r.top + scrollY, bottom: r.bottom + scrollY};
+    const s = style(el), r = el.getBoundingClientRect(), page = {left: r.left + scrollX, right: r.right + scrollX, bottom: r.bottom + scrollY};
     const labels = [...(el.labels || [])].filter((l) => l.checkVisibility());
     item.boxes = [el, ...labels].map((e) => { const b = e.getBoundingClientRect(); return [round(b.width), round(b.height)]; });
     item.inline = s.display === 'inline' && !!el.parentElement &&
@@ -688,6 +688,10 @@ def _exempt(item) -> bool:
 def judge_tap_targets(items, width, minimum=TAP_MIN_PX):
     """Observed interactive elements → [(check name, ok, detail)]. `width` is the layout viewport width, for the detail."""
     live = [item for item in items if not item["skip"]]
+    skipped = {}
+    for item in items:
+        if item["skip"]:
+            skipped[item["skip"]] = skipped.get(item["skip"], 0) + 1
     exempt = [item for item in live if _exempt(item)]
     sized = [item for item in live if not _exempt(item)]
     small = [item for item in sized if not any(w + SIZE_TOLERANCE_PX >= minimum and h + SIZE_TOLERANCE_PX >= minimum for w, h in item["boxes"])]
@@ -695,8 +699,9 @@ def judge_tap_targets(items, width, minimum=TAP_MIN_PX):
     over = [item for item in live if item["overflow"] is not None]
     return [
         ("tap_target_size", not small,
-         f"{len(items)} targets: {len(sized)} judged, {len(exempt)} inline in text (exempt), {len(items) - len(live)} not rendered or disabled; "
-         f"{len(small)} smaller than {minimum:g}px" + (": " + _listing([
+         f"{len(items)} targets: {len(sized)} judged, {len(exempt)} inline in text (exempt), {len(items) - len(live)} skipped"
+         + (f" ({', '.join(f'{reason} {count}' for reason, count in skipped.items())})" if skipped else "")
+         + f"; {len(small)} smaller than {minimum:g}px" + (": " + _listing([
              f"{i['path']} \"{i['name']}\" {i['boxes'][0][0]:g}x{i['boxes'][0][1]:g}" for i in small]) if small else "")),
         ("tap_target_visible", not hidden,
          f"{len(live)} judged, {len(hidden)} focusable but not perceivable" + (": " + _listing([

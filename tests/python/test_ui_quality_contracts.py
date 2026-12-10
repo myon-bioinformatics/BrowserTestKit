@@ -202,13 +202,13 @@ def _tap(items, minimum=40, width=320):
 
 def test_tap_target_size_needs_both_directions():
     assert uc.judge_tap_targets([], 320) == [
-        ("tap_target_size", True, "0 targets: 0 judged, 0 inline in text (exempt), 0 not rendered or disabled; 0 smaller than 40px"),
+        ("tap_target_size", True, "0 targets: 0 judged, 0 inline in text (exempt), 0 skipped; 0 smaller than 40px"),
         ("tap_target_visible", True, "0 judged, 0 focusable but not perceivable"),
         ("tap_target_reachable", True, "0 judged, 0 cross the right edge of the 320px viewport")]
     assert _tap([_target(40, 40)])["tap_target_size"][0] is True
     for box in ((39, 44), (44, 39), (0, 0), (0, 44), (44, 0), (30, 30)):
         ok, detail = _tap([_target(*box)])["tap_target_size"]
-        assert ok is False and detail == ("1 targets: 1 judged, 0 inline in text (exempt), 0 not rendered or disabled; "
+        assert ok is False and detail == ("1 targets: 1 judged, 0 inline in text (exempt), 0 skipped; "
                                           f'1 smaller than 40px: button#b "保存" {box[0]}x{box[1]}'), box
     assert _tap([_target(30, 30)], minimum=30)["tap_target_size"][0] is True
     assert _tap([_target(30, 30)], minimum=31)["tap_target_size"][0] is False
@@ -230,7 +230,7 @@ def test_a_label_that_activates_the_control_counts_as_its_target():
 
 def test_inline_targets_in_text_are_exempt_unless_they_have_no_size():
     small = _target(30, 18, inline=True)
-    assert _tap([small])["tap_target_size"] == (True, "1 targets: 0 judged, 1 inline in text (exempt), 0 not rendered or disabled; 0 smaller than 40px")
+    assert _tap([small])["tap_target_size"] == (True, "1 targets: 0 judged, 1 inline in text (exempt), 0 skipped; 0 smaller than 40px")
     assert _tap([_target(0, 0, inline=True)])["tap_target_size"][0] is False
     assert _tap([_target(30, 0, inline=True)])["tap_target_size"][0] is False
     assert _tap([_target(0, 18, inline=True)])["tap_target_size"][0] is False
@@ -240,9 +240,10 @@ def test_inline_targets_in_text_are_exempt_unless_they_have_no_size():
 
 
 def test_targets_that_are_not_rendered_are_counted_not_judged():
-    items = [_target(), _target(1, 1, skip="not_rendered"), _target(1, 1, skip="disabled", hidden=["opacity"], overflow=5), _target(1, 1, skip="inert")]
+    items = [_target(), _target(1, 1, skip="not_rendered"), _target(1, 1, skip="disabled", hidden=["opacity"], overflow=5), _target(1, 1, skip="inert"),
+             _target(1, 1, skip="not_rendered")]
     result = _tap(items)
-    assert result["tap_target_size"] == (True, "4 targets: 1 judged, 0 inline in text (exempt), 3 not rendered or disabled; 0 smaller than 40px")
+    assert result["tap_target_size"] == (True, "5 targets: 1 judged, 0 inline in text (exempt), 4 skipped (not_rendered 2, disabled 1, inert 1); 0 smaller than 40px")
     assert result["tap_target_visible"] == (True, "1 judged, 0 focusable but not perceivable")
     assert result["tap_target_reachable"] == (True, "1 judged, 0 cross the right edge of the 320px viewport")
 
@@ -266,7 +267,7 @@ def test_tap_target_details_name_five_offenders_then_the_count():
     items = [_target(10, 10, path=f"b#{i}") for i in range(8)]
     one = ' "保存" 10x10'
     assert _tap(items)["tap_target_size"][1] == (
-        "8 targets: 8 judged, 0 inline in text (exempt), 0 not rendered or disabled; 8 smaller than 40px: "
+        "8 targets: 8 judged, 0 inline in text (exempt), 0 skipped; 8 smaller than 40px: "
         + "; ".join(f"b#{i}{one}" for i in range(5)) + "; +3 more")
     assert _tap(items[:5])["tap_target_size"][1].endswith("b#4" + one)
 
@@ -364,7 +365,12 @@ CONTRAST_CASES = {            # section id → (failed checks, not_checked keys,
     "large-low": ({"contrast_large"}, set(), 0, 1), "bold-low": ({"contrast_normal", "contrast_large"}, set(), 1, 1),
     "alpha": ({"contrast_normal"}, set(), 1, 0), "faded": ({"contrast_normal"}, set(), 1, 0),
     "dark-on-dark": ({"contrast_normal"}, set(), 1, 0), "nested": ({"contrast_normal"}, set(), 1, 0),
-    "input-low": ({"contrast_normal"}, set(), 1, 0),
+    "input-low": ({"contrast_normal"}, set(), 1, 0), "thin": ({"contrast_normal"}, set(), 2, 0), "fill": ({"contrast_normal"}, set(), 1, 0),
+    "long": ({"contrast_normal"}, set(), 1, 0), "ok-covered": (set(), set(), 1, 0), "ok-translucent-card": (set(), set(), 1, 0),
+    "ok-margin-overlap": (set(), set(), 1, 0),
+    "backdrop": (set(), {"compositing"}, 0, 0), "media-types": (set(), {"backdrop_media", "iframe"}, 0, 0),
+    "lift-kinds": (set(), {"backdrop_painted"}, 0, 0), "painted-kinds": (set(), {"backdrop_painted"}, 2, 0),
+    "stack-order": (set(), {"backdrop_media"}, 0, 0), "center-narrow": (set(), {"backdrop_media"}, 0, 0),
     "gradient": (set(), {"background_image"}, 0, 0), "media": (set(), {"backdrop_media"}, 0, 0),
     "painted": (set(), {"backdrop_painted"}, 0, 0), "filter": (set(), {"compositing"}, 0, 0), "blend": (set(), {"compositing"}, 0, 0),
     "shadow": (set(), {"shadow_dom"}, 0, 0), "frame": (set(), {"iframe"}, 0, 0), "format": (set(), {"color_format"}, 0, 0),
@@ -389,6 +395,10 @@ def test_contrast_contract_on_fragments(browsers, browser_name, size):
         low = _record(page, "contrast", "low")["checks"][1]["detail"]
         assert low == '1 judged, 1 below 4.5:1: section#low > p "薄い文字（#999、2.85:1）" 2.84:1 (#999999 on #ffffff)'
         assert _record(page, "contrast", "nested")["checks"][1]["detail"].endswith('3.97:1 (#ffffff on #808080)')
+        assert _record(page, "contrast", "long")["checks"][1]["detail"].split('"')[1] == "0123456789" * 4          # 40 characters of the text
+        assert _record(page, "contrast", "thin")["checks"][1]["detail"].startswith("2 judged, 2 below 4.5:1: ")
+        for scope, count in (("media-types", 6), ("lift-kinds", 4), ("painted-kinds", 2)):
+            assert _record(page, "contrast", scope)["not_checked"][next(iter(CONTRAST_CASES[scope][1]))].startswith(f"{count} text element(s)"), scope
         for scope in ("gradient", "media", "painted", "filter", "blend", "format"):
             assert "section#" + scope in _record(page, "contrast", scope)["not_checked"][next(iter(CONTRAST_CASES[scope][1]))]
         assert _record(page, "contrast", "shadow")["not_checked"]["shadow_dom"] == "1 open shadow root(s) are not entered (closed ones cannot be seen)"
@@ -447,13 +457,17 @@ def test_contrast_reads_the_canvas_and_the_overlap_of_positioned_text(browsers, 
         context.close()
 
 
-TAP_CASES = {                  # section id → (failed checks at every width, targets, skipped)
-    "ok-sizes": (set(), 5, 0), "ok-label": (set(), 1, 0), "ok-inline": (set(), 1, 0), "ok-skipped": (set(), 7, 6),
-    "ok-scroller": (set(), 3, 0),
-    "small": ({"tap_target_size"}, 2, 0), "zero": ({"tap_target_size"}, 1, 0), "collapsed": ({"tap_target_visible"}, 1, 0),
-    "transparent": ({"tap_target_visible"}, 1, 0), "no-pointer": ({"tap_target_visible"}, 1, 0), "aria-hidden": ({"tap_target_visible"}, 1, 0),
-    "sr-only": ({"tap_target_size", "tap_target_visible"}, 1, 0), "offscreen-left": ({"tap_target_visible"}, 1, 0),
-    "off-canvas": ({"tap_target_visible"}, 1, 0), "roles": ({"tap_target_size"}, 24, 1), "shadow": (set(), 0, 0), "frame": (set(), 0, 0),
+TAP_CASES = {                  # section id → (failed checks at every width, targets, skipped by reason)
+    "ok-sizes": (set(), 5, {}), "ok-label": (set(), 1, {}), "ok-inline": (set(), 1, {}), "ok-inline-first": (set(), 1, {}),
+    "ok-skipped": (set(), 9, {"disabled": 2, "not_rendered": 5, "inert": 1}), "ok-absolute": (set(), 1, {}), "ok-scroller": (set(), 3, {}),
+    "small": ({"tap_target_size"}, 2, {}), "zero": ({"tap_target_size"}, 1, {}), "collapsed": ({"tap_target_visible"}, 1, {}),
+    "transparent": ({"tap_target_visible"}, 1, {}), "no-pointer": ({"tap_target_visible"}, 1, {}), "aria-hidden": ({"tap_target_visible"}, 1, {}),
+    "sr-only": ({"tap_target_size", "tap_target_visible"}, 1, {}), "offscreen-left": ({"tap_target_visible"}, 1, {}),
+    "off-canvas": ({"tap_target_visible"}, 1, {}), "roles": ({"tap_target_size"}, 24, {"not_rendered": 1}),
+    "inline-alone": ({"tap_target_size"}, 1, {}), "inline-block": ({"tap_target_size"}, 1, {}), "names": (set(), 4, {}),
+    "clip-x": ({"tap_target_visible"}, 1, {}), "clip-overflow": ({"tap_target_visible"}, 1, {}), "adjacent": ({"tap_target_visible"}, 5, {}),
+    "clip-fixed": ({"tap_target_visible"}, 1, {}), "clip-path": ({"tap_target_visible"}, 3, {}),
+    "shadow": (set(), 0, {}), "frame": (set(), 0, {}),
 }
 HIDDEN = {"collapsed": "clipped", "transparent": "opacity", "no-pointer": "pointer_events", "aria-hidden": "aria_hidden",
           "sr-only": "clipped", "offscreen-left": "offscreen", "off-canvas": "offscreen"}
@@ -472,7 +486,7 @@ def test_tap_target_contract_on_fragments(browsers, browser_name, size):
             assert [c["name"] for c in record["checks"]] == ["scope_present", "tap_target_size", "tap_target_visible", "tap_target_reachable"], scope
             assert _failed(record) == failed, (scope, record)
             assert record["checks"][1]["detail"].startswith(f"{targets} targets: "), (scope, record)
-            assert f", {skipped} not rendered or disabled;" in record["checks"][1]["detail"], scope
+            assert f", {sum(skipped.values())} skipped{' (' + ', '.join(f'{k} {v}' for k, v in skipped.items()) + ')' if skipped else ''};" in record["checks"][1]["detail"], scope
             assert record["viewport"] == uc.ALL_VIEWPORTS[size]["viewport"] and record["name"] == f"css:#{scope}"
             if scope in HIDDEN:
                 assert f"({HIDDEN[scope]}" in record["checks"][2]["detail"] or f", {HIDDEN[scope]}" in record["checks"][2]["detail"], (scope, record)
@@ -489,10 +503,17 @@ def test_tap_target_contract_on_fragments(browsers, browser_name, size):
         assert _record(page, "tap_target", "zero")["checks"][1]["detail"].endswith('section#zero > button "ゼロ" 0x0')
         assert _record(page, "tap_target", "small")["checks"][1]["detail"].endswith('button "小" 30x30; section#small > a.blk "低い" 60x24')
         assert _record(page, "tap_target", "ok-inline")["checks"][1]["detail"] == (
-            "1 targets: 0 judged, 1 inline in text (exempt), 0 not rendered or disabled; 0 smaller than 40px")
+            "1 targets: 0 judged, 1 inline in text (exempt), 0 skipped; 0 smaller than 40px")
         # the default selector finds each native control and each role it lists, and not a link without href or a plain div
         names = [item["name"] for item in page.locator("#roles").evaluate(uc._TAP, {"selector": uc.TAP_SELECTOR})["items"]]
         assert names == ["a", "", "b", "", "on", "s", "", "summary", "e1", "e2"] + [f"r{i}" for i in range(1, 15)]
+        # a control is named by its aria-label, else its text, value or title, and the name is cut at 30 characters
+        assert [item["name"] for item in page.locator("#names").evaluate(uc._TAP, {"selector": uc.TAP_SELECTOR})["items"]] == [
+            "ラベル", "題名", "値", "0123456789" * 3]
+        # the 4 exact edges of a clipping box, and the inside
+        assert _record(page, "tap_target", "adjacent")["checks"][2]["detail"].startswith("5 judged, 4 focusable but not perceivable: ")
+        assert "(clipped)" in _record(page, "tap_target", "clip-path")["checks"][2]["detail"]
+        assert _record(page, "tap_target", "clip-path")["checks"][2]["detail"].startswith("3 judged, 2 focusable")
         # options: the size, the selector, the exclusion and the whole page
         assert _failed(_record(page, "tap_target", "small", min=30)) == {"tap_target_size"}          # 60x24 is still low
         assert _failed(_record(page, "tap_target", "small", min=24)) == set()
@@ -529,5 +550,76 @@ def test_tap_target_page_scroll_does_not_hide_targets_above_the_fold(browsers):
         page.evaluate("window.scrollTo(0, 2000)")
         record = uc.check(page, {"contract": "tap_target", "scope": "css:body"}, touch=True)
         assert record["status"] == "pass", record
+    finally:
+        context.close()
+
+
+GIF = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"
+HEAD = "<!doctype html><meta name=viewport content='width=device-width,initial-scale=1'>"
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize("browser_name", ENGINES)
+def test_contrast_uses_page_coordinates_and_looks_at_the_middle_of_the_text(browsers, browser_name):
+    context, page = _page(browsers, browser_name, "1440x900")
+    try:
+        def not_checked(scope):
+            return set(_record(page, "contrast", scope).get("not_checked", {}))
+
+        # the middle of the text decides: here only the middle is over the image, and also when the text is scrolled to first
+        narrow = (f"<div id=n style='position:relative;width:100px;height:60px'><img alt='' style='position:absolute;left:45px;top:25px' width=10 height=10 src='{GIF}'>"
+                  "<p style='position:absolute;left:0;top:0;width:100px;height:60px;margin:0;color:#222'>中央</p></div>")
+        page.set_content(f"{HEAD}<body style='margin:0'><div style='height:2000px'></div>{narrow}</body>")
+        assert not_checked("n") == {"backdrop_media"} and page.evaluate("scrollY") == 0
+        # a text that is exactly at the edge of the viewport is scrolled to, and so is one scrolled past on either axis
+        over = lambda box, extra="": (f"<img alt='' style='position:absolute;{box}' src='{GIF}' width=200 height=40>"
+                                      f"<p style='position:absolute;{box};margin:0;color:#222;{extra}'>字</p>")
+        page.set_content(f"{HEAD}<body style='margin:0'><div style='width:3000px;height:3000px'></div>"
+                         + "<div id=ex>" + over("left:calc(100vw - 100px);top:100px;width:200px;height:40px") + "</div>"
+                         + "<div id=ey>" + over("left:100px;top:calc(100vh - 20px);width:200px;height:40px") + "</div>"
+                         + "<div id=ew>" + over("left:100px;top:200px;width:200px;height:40px") + "</div></body>")
+        for scope in ("ex", "ey"):
+            assert not_checked(scope) == {"backdrop_media"}, scope
+        for position in ((500, 0), (0, 500), (500, 500)):
+            page.evaluate("([x, y]) => window.scrollTo(x, y)", position)
+            assert not_checked("ew") == {"backdrop_media"} and page.evaluate("[scrollX, scrollY]") == list(position), position
+        # text above or left of the viewport after a scroll is still on the page, so it is judged
+        page.set_content(f"{HEAD}<body style='margin:0'><div style='width:3000px;height:3000px'>"
+                         "<p id=lx style='margin:400px 0 0 50px;width:100px;color:#eee'>左</p><p id=ly style='margin:-300px 0 0 400px;width:100px;color:#eee'>上</p></div></body>")
+        page.evaluate("window.scrollTo(200, 300)")
+        assert [_failed(_record(page, "contrast", scope)) for scope in ("lx", "ly")] == [{"contrast_normal"}] * 2
+        # a box whose right or bottom edge is 1px inside the page is painted; at 0 it is not (and neither is one 1px wide or high)
+        page.set_content(f"{HEAD}<body style='margin:0;color:#eee'><p id=r1 style='margin:0 0 0 -99px;width:100px;height:20px'>右</p>"
+                         "<p id=r0 style='margin:0 0 0 -100px;width:100px;height:20px'>零</p>"
+                         "<div style='height:20px;margin-top:-20px'></div><p id=b1 style='margin:-39px 0 0;height:20px'>下</p></body>")
+        assert _failed(_record(page, "contrast", "r1")) == {"contrast_normal"} and _failed(_record(page, "contrast", "r0")) == set()
+        assert _failed(_record(page, "contrast", "b1")) == {"contrast_normal"}
+    finally:
+        context.close()
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize("browser_name", ENGINES)
+def test_tap_target_edges_of_the_page_and_the_scroll_position(browsers, browser_name):
+    context, page = _page(browsers, browser_name, "1440x900")
+    try:
+        box = "position:absolute;width:44px;height:44px;padding:0;"
+        page.set_content(f"{HEAD}<body style='margin:0'>"
+                         f"<button id=r0 style='{box}left:-44px;top:10px'>a</button><button id=r1 style='{box}left:-43px;top:10px'>b</button>"
+                         f"<button id=b0 style='{box}left:10px;top:-44px'>c</button><button id=b1 style='{box}left:10px;top:-43px'>d</button>"
+                         f"<button id=lw style='{box}left:100%;top:10px'>e</button><button id=lw1 style='{box}left:calc(100% - 1px);top:10px'>f</button>"
+                         f"<button id=t1 style='{box}left:0;top:100px;width:calc(100% + 1px)'>g</button>"
+                         f"<button id=t2 style='{box}left:0;top:160px;width:calc(100% + 2px)'>h</button></body>")
+        assert [_failed(_record(page, "tap_target", i)) for i in ("r0", "r1", "b0", "b1", "lw", "t1")] == [{"tap_target_visible"}, set()] * 2 + [{"tap_target_visible"}, set()]
+        assert _record(page, "tap_target", "lw1")["checks"][3]["detail"].endswith("by 43px")
+        assert _record(page, "tap_target", "t2")["checks"][3]["detail"].endswith("by 2px")
+        # a scrolled page: the same targets, in page coordinates
+        page.set_content(f"{HEAD}<body style='margin:0'><div style='width:3000px;height:3000px'></div>"
+                         f"<button id=ax style='{box}left:50px;top:400px'>a</button><button id=ay style='{box}left:400px;top:100px'>b</button>"
+                         f"<button id=big style='{box}left:100px;top:600px;width:1500px'>c</button><button id=edge style='{box}left:100%;top:700px'>d</button></body>")
+        page.evaluate("window.scrollTo(200, 300)")
+        assert [_failed(_record(page, "tap_target", i)) for i in ("ax", "ay")] == [set(), set()]
+        assert _record(page, "tap_target", "big")["checks"][3]["detail"].endswith("by 160px")
+        assert _failed(_record(page, "tap_target", "edge")) == {"tap_target_visible"}          # its left edge is the page's right edge, scrolled or not
     finally:
         context.close()

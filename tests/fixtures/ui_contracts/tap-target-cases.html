@@ -17,7 +17,10 @@ a.blk{display:inline-block;padding:10px}
   <button hidden>hidden 属性</button><button style="visibility:hidden;width:5px;height:5px;min-width:0;min-height:0">visibility</button>
   <div inert><button style="width:5px;height:5px;min-width:0;min-height:0">inert</button></div>
   <details><summary style="min-height:44px">閉じた詳細</summary><a href="#d" style="display:inline-block;width:5px;height:5px">中身</a></details>
+  <button disabled style="display:none">非表示で無効</button><div inert><button disabled style="width:5px;height:5px;min-width:0;min-height:0">inert で無効</button></div>
   <input type="hidden" value="x"></section>
+<section id="ok-absolute" style="height:60px"><button style="width:44px;height:44px;padding:0;overflow:hidden;position:absolute;left:12px;top:6px">絶対配置</button></section>
+<section id="ok-inline-first"><p><a href="#f">先頭のリンク</a>のあとに文が続く。</p></section>
 <section id="ok-scroller"><div style="overflow-x:auto;white-space:nowrap;width:100%"><button style="width:300px">一</button><button style="width:300px">二</button><button style="width:300px">三</button></div></section>
 <section id="small"><button style="width:30px;height:30px;min-width:0;min-height:0">小</button> <a class="blk" href="#s" style="min-height:0;padding:0;width:60px;height:24px">低い</a></section>
 <section id="zero"><button style="width:0;height:0;min-width:0;min-height:0;padding:0;border:0;overflow:hidden">ゼロ</button></section>
@@ -26,8 +29,22 @@ a.blk{display:inline-block;padding:10px}
 <section id="no-pointer"><button style="pointer-events:none">押せない</button></section>
 <section id="aria-hidden"><div aria-hidden="true"><button>aria-hidden の中</button></div></section>
 <section id="sr-only"><button class="sr">スクリーンリーダー専用</button></section>
-<section id="offscreen-left"><button style="position:absolute;left:-9999px;top:0">左の外</button></section>
-<section id="off-canvas"><button style="position:absolute;top:0;left:0;transform:translateX(100vw)">右の外</button></section>
+<section id="offscreen-left"><button style="width:44px;height:44px;padding:0;overflow:hidden;position:absolute;left:-9999px;top:0">左の外</button></section>
+<section id="off-canvas"><button style="width:44px;height:44px;padding:0;overflow:hidden;position:absolute;top:0;left:0;transform:translateX(100vw)">右の外</button></section>
+<section id="inline-alone"><p><a href="#g">独りのリンク</a></p></section>
+<section id="inline-block"><p>文の中の<a href="#h" style="display:inline-block">小さな塊のリンク</a>は免除されない。</p></section>
+<section id="names"><button aria-label="ラベル">画</button><button title="題名"></button><input type="button" value="値" title="題" style="min-height:44px;min-width:44px">
+  <button aria-label="0123456789012345678901234567890123456789">長い</button></section>
+<section id="clip-x"><div style="width:0;overflow-x:clip"><button>横だけクリップ</button></div></section>
+<section id="clip-overflow"><div style="max-height:0;overflow:clip"><a class="blk" href="#o">overflow:clip の中</a></div></section>
+<section id="adjacent">
+  <div style="position:relative;overflow:hidden;width:100px;height:100px;margin-bottom:8px"><button style="width:44px;height:44px;padding:0;overflow:hidden;position:absolute;left:100px;top:0">右に接する</button></div>
+  <div style="position:relative;overflow:hidden;width:100px;height:100px;margin-bottom:8px"><button style="width:44px;height:44px;padding:0;overflow:hidden;position:absolute;left:-44px;top:0">左に接する</button></div>
+  <div style="position:relative;overflow:hidden;width:100px;height:100px;margin-bottom:8px"><button style="width:44px;height:44px;padding:0;overflow:hidden;position:absolute;left:0;top:-44px">上に接する</button></div>
+  <div style="position:relative;overflow:hidden;width:100px;height:100px;margin-bottom:8px"><button style="width:44px;height:44px;padding:0;overflow:hidden;position:absolute;left:0;top:100px">下に接する</button></div>
+  <div style="position:relative;overflow:hidden;width:100px;height:100px"><button style="width:44px;height:44px;padding:0;overflow:hidden;position:absolute;left:20px;top:20px">内側</button></div></section>
+<section id="clip-fixed"><button style="position:fixed;left:0;top:0;clip:rect(0 0 0 0)">固定のクリップ</button></section>
+<section id="clip-path"><button style="clip-path:inset(50%)">半分</button> <button style="clip-path:inset(100%)">全部</button> <button style="clip-path:inset(10%)">少し</button></section>
 <section id="overflow"><button style="width:520px">幅 520px のボタン</button></section>
 <section id="roles"><!-- everything TAP_SELECTOR knows, 20px square so each is also a size failure; the last four are not targets -->
   <a href="#1">a</a><area href="#2"><button>b</button><input type="text" style="width:100px"><input type="checkbox"><select><option>s</option></select><textarea style="width:100px;height:20px"></textarea>
