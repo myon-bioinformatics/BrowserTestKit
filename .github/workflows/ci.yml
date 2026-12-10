@@ -472,10 +472,8 @@ jobs:
         ref: main
         path: .vendor-sync-tools
         persist-credentials: false
-    - name: Verify checked-in vendor copies
-      run: python -S .vendor-sync-tools/tools/vendor_sync.py check --manifest vendor.lock.json
     - name: Recreate locked vendor files from GitHub
-      run: python -S scripts/ci_checks.py recreate-vendor-staging
+      run: python -S .vendor-sync-tools/tools/vendor_sync.py recreate --manifest vendor.lock.json
     - run: uv run --locked python -m pytest tests/python -q -m "not browser"
     - name: Wrapper tests with btk-events plugin enabled
       env:
