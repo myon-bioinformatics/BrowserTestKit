@@ -551,15 +551,15 @@ _TAP = "async (root, opts) => {" + _QJS + """
     item.boxes = [el, ...labels].map((e) => { const b = e.getBoundingClientRect(); return [round(b.width), round(b.height)]; });
     item.inline = s.display === 'inline' && !!el.parentElement &&
       [...el.parentElement.childNodes].some((c) => c.nodeType === 3 && c.nodeValue.trim() !== '');
-    let opacity = 1, clipped = false, scroller = false;
-    for (let n = el; n; n = n.parentElement) opacity *= Number(style(n).opacity);
+    let invisible = false, clipped = false, scroller = false;
+    for (let n = el; n; n = n.parentElement) invisible = invisible || Number(style(n).opacity) === 0;
     for (let n = el.parentElement; n && n !== document.body && n !== document.documentElement; n = n.parentElement) {
       const t = style(n), x = t.overflowX, y = t.overflowY, a = n.getBoundingClientRect();
       if (x === 'visible' && y === 'visible') continue;
       scroller = true;
       if ([x, y].some((v) => v === 'hidden' || v === 'clip') && (r.left >= a.right || r.right <= a.left || r.top >= a.bottom || r.bottom <= a.top)) clipped = true;
     }
-    if (opacity === 0) item.hidden.push('opacity');
+    if (invisible) item.hidden.push('opacity');
     if (s.pointerEvents === 'none') item.hidden.push('pointer_events');
     if (el.closest('[aria-hidden="true"]')) item.hidden.push('aria_hidden');
     if (clipped || (s.clip !== 'auto' && ['absolute', 'fixed'].includes(s.position)) || /^inset\\((?:50|100)%/.test(s.clipPath)) item.hidden.push('clipped');

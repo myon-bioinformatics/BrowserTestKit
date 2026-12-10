@@ -571,6 +571,8 @@ def test_contrast_uses_page_coordinates_and_looks_at_the_middle_of_the_text(brow
                   "<p style='position:absolute;left:0;top:0;width:100px;height:60px;margin:0;color:#222'>中央</p></div>")
         page.set_content(f"{HEAD}<body style='margin:0'><div style='height:2000px'></div>{narrow}</body>")
         assert not_checked("n") == {"backdrop_media"} and page.evaluate("scrollY") == 0
+        page.set_content(f"{HEAD}<body style='margin:0'>{narrow}</body>")                      # in the viewport already: nothing is scrolled
+        assert not_checked("n") == {"backdrop_media"} and page.evaluate("scrollY") == 0
         # a text that is exactly at the edge of the viewport is scrolled to, and so is one scrolled past on either axis
         over = lambda box, extra="": (f"<img alt='' style='position:absolute;{box}' src='{GIF}' width=200 height=40>"
                                       f"<p style='position:absolute;{box};margin:0;color:#222;{extra}'>字</p>")
@@ -588,12 +590,13 @@ def test_contrast_uses_page_coordinates_and_looks_at_the_middle_of_the_text(brow
                          "<p id=lx style='margin:400px 0 0 50px;width:100px;color:#eee'>左</p><p id=ly style='margin:-300px 0 0 400px;width:100px;color:#eee'>上</p></div></body>")
         page.evaluate("window.scrollTo(200, 300)")
         assert [_failed(_record(page, "contrast", scope)) for scope in ("lx", "ly")] == [{"contrast_normal"}] * 2
-        # a box whose right or bottom edge is 1px inside the page is painted; at 0 it is not (and neither is one 1px wide or high)
+        # a box whose right or bottom edge is 1px inside the page is painted; at 0 it is not (nor is one 1px wide or high)
         page.set_content(f"{HEAD}<body style='margin:0;color:#eee'><p id=r1 style='margin:0 0 0 -99px;width:100px;height:20px'>右</p>"
-                         "<p id=r0 style='margin:0 0 0 -100px;width:100px;height:20px'>零</p>"
-                         "<div style='height:20px;margin-top:-20px'></div><p id=b1 style='margin:-39px 0 0;height:20px'>下</p></body>")
+                         "<p id=r0 style='margin:0 0 0 -100px;width:100px;height:20px'>零</p></body>")
         assert _failed(_record(page, "contrast", "r1")) == {"contrast_normal"} and _failed(_record(page, "contrast", "r0")) == set()
-        assert _failed(_record(page, "contrast", "b1")) == {"contrast_normal"}
+        for id_, up, want in (("b1", 19, {"contrast_normal"}), ("b0", 20, set())):
+            page.set_content(f"{HEAD}<body style='margin:0;color:#eee'><p id={id_} style='margin:-{up}px 0 0;height:20px'>下</p></body>")
+            assert _failed(_record(page, "contrast", id_)) == want, id_
     finally:
         context.close()
 
@@ -621,5 +624,21 @@ def test_tap_target_edges_of_the_page_and_the_scroll_position(browsers, browser_
         assert [_failed(_record(page, "tap_target", i)) for i in ("ax", "ay")] == [set(), set()]
         assert _record(page, "tap_target", "big")["checks"][3]["detail"].endswith("by 160px")
         assert _failed(_record(page, "tap_target", "edge")) == {"tap_target_visible"}          # its left edge is the page's right edge, scrolled or not
+    finally:
+        context.close()
+
+
+@pytest.mark.browser
+def test_evidence_names_an_element_by_its_last_three_levels_or_its_id(browsers):
+    context, page = _page(browsers, "chromium", "390x844")
+    try:
+        page.set_content(f"{HEAD}<style>button{{padding:0;border:0}}</style><body style='margin:0'><button id=top style='width:10px;height:10px'>a</button>"
+                         "<div><div><div><button class=k style='width:10px;height:10px'>b</button></div></div></div></body>")
+        detail = _record(page, "tap_target", "top")["checks"][1]["detail"]
+        assert detail.endswith('smaller than 40px: button#top "a" 10x10')
+        page.set_content(f"{HEAD}<style>button{{padding:0;border:0}}</style><body style='margin:0'><button style='width:10px;height:10px'>a</button>"
+                         "<div><div><div><button class=k style='width:10px;height:10px'>b</button></div></div></div></body>")
+        detail = uc.check(page, {"contract": "tap_target"}, touch=True)["checks"][1]["detail"]
+        assert "html > body > button \"a\" 10x10; div > div > button.k \"b\" 10x10" in detail, detail
     finally:
         context.close()

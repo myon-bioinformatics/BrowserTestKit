@@ -60,11 +60,11 @@ section[id^=ok-]{outline:0}
   <div class="rel"><iframe title="枠" srcdoc="<p>x</p>" width="100" height="40" style="display:block"></iframe><p class="abs">iframe</p></div>
   <div class="rel"><object data="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" type="image/gif" width="100" height="40" style="display:block"></object><p class="abs">object</p></div>
   <div class="rel"><embed src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" type="image/gif" width="100" height="40" style="display:block"><p class="abs">embed</p></div></section>
-<section id="lift-kinds">
-  <div class="rel"><div class="under" style="background:#000"></div><p class="abs">absolute</p></div>
-  <div class="rel"><div class="under" style="background:#000"></div><p style="position:relative;top:8px;left:8px;margin:0">relative</p></div>
-  <div class="rel"><div class="under" style="background:#000"></div><p style="transform:translateY(8px);margin:0">transform</p></div>
-  <div class="rel"><div class="under" style="background:#000"></div><p style="translate:0 8px;margin:0">translate</p></div></section>
+<section id="lift-kinds"><!-- nothing above these is positioned: each text is lifted by its own style over the black block before it -->
+  <div style="background:#000;height:60px"></div><p style="position:absolute;margin:-40px 0 0">absolute</p>
+  <div style="background:#000;height:60px"></div><p style="position:relative;top:-40px;margin:0">relative</p>
+  <div style="background:#000;height:60px"></div><p style="transform:translateY(-40px);margin:0">transform</p>
+  <div style="background:#000;height:60px"></div><p style="translate:0 -40px;margin:0">translate</p></section>
 <section id="painted-kinds">
   <div class="rel"><div class="under" style="background:linear-gradient(#000,#000)"></div><p class="abs">背景画像だけ</p></div>
   <div class="rel"><div class="under" style="background:rgba(0,0,0,.5)"></div><p class="abs">半透明の色</p></div>
