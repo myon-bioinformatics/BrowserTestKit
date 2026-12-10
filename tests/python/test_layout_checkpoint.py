@@ -499,6 +499,41 @@ def test_html_scroll_clipping_still_fails(checkpoint_page):
     assert result["complete"] and result["failed"] == ["clipped:#box"], result
 
 
+def test_horizontal_scroll_requires_boolean():
+    with pytest.raises(ValueError, match="require_scroll"):
+        pa.horizontal_scroll_checkpoint(object(), require_scroll=1)
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize("direction", ["ltr", "rtl"])
+def test_intentional_local_scroll_distinguishes_document_overflow(checkpoint_page, direction):
+    page = checkpoint_page
+    page.set_content(f"""<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>body{{margin:0}}#local{{width:100%;overflow-x:auto;height:600px;direction:{direction}}}
+        #wide{{width:800px;height:100px}}#leak{{width:100%;height:1px}}</style>
+        <div id="local"><div id="wide">🔋</div></div><div id="leak"></div>""")
+    local = page.locator("#local")
+    state = pa.horizontal_scroll_checkpoint(local, require_scroll=True)
+    assert state["ok"] and state["moved"] and state["restored"], state
+    assert local.evaluate("e => e.scrollLeft") == state["offset"]
+
+    local.evaluate("e => e.style.overflowX = 'hidden'")
+    hidden = pa.horizontal_scroll_checkpoint(local, require_scroll=True)
+    assert not hidden["ok"] and "not_local_scroller" in hidden["failed"], hidden
+    local.evaluate("e => e.style.overflowX = 'auto'")
+    page.locator("#leak").evaluate("e => e.style.width = '800px'")
+    leaked = pa.horizontal_scroll_checkpoint(local, require_scroll=True)
+    assert not leaked["ok"] and "horizontal_overflow" in leaked["failed"], leaked
+    page.locator("#leak").evaluate("e => e.style.width = '100%'")
+    page.locator("#wide").evaluate("e => e.style.width = '100%'")
+    fits = pa.horizontal_scroll_checkpoint(local)
+    assert fits["ok"] and not fits["moved"], fits
+    required = pa.horizontal_scroll_checkpoint(local, require_scroll=True)
+    assert required["failed"] == ["missing_scroll_extent"], required
+    local.evaluate("e => e.style.opacity = '0'")
+    assert "invisible" in pa.horizontal_scroll_checkpoint(local)["failed"]
+
+
 @pytest.mark.parametrize("inner,expected", [
     ({"x": 10, "y": 20, "width": 100, "height": 50}, True),
     ({"x": 9.5, "y": 20, "width": 100, "height": 50}, True),
