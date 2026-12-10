@@ -142,6 +142,8 @@ A control that appears only on hover fails.
 | `disclosure` | `{"contract": "disclosure", "opener": "css:#summary", "panel": "css:#content"}` | a native first `<summary>` toggles its `<details>` content open/closed using pointer, Enter and Space; the declared content belongs to that details. Starts closed. No modal/focus-trap/Escape requirement, no simulated application state. |
 | `tabs` | `{"contract": "tabs", "tablist": "css:#tabs"}` | ARIA tabs: `tablist`/`tab`/`tabpanel`, exactly one `aria-selected`, every `aria-controls` names an element. Radio tabs (radios sharing a name, each labelled; the container's other children, or `panels`, are the panels in order; no script needed) are accepted too. Arrow keys (Up/Down when `aria-orientation="vertical"`) move the selection, wrapping, and the shown panel follows |
 | `gesture` | `{"gesture": "swipe:css:.row", "alternative": "click:role:button[name=削除]", "state": "css:#list"}` | the alternative is there and usable without hover, changes `state`, and (from a fresh page each) gives the same `state` text as the gesture |
+| `contrast` | `{"contract": "contrast", "scope": "css:#sample"}` | every visible text element reaches WCAG contrast 4.5:1 (`normal`), or 3:1 (`large`) for large text: 24px, or 14pt (18.67px) and bold. See below |
+| `tap_target` | `{"contract": "tap_target", "scope": "css:#sample", "min": 44}` | every interactive element is at least `min` CSS px (default 40) wide and tall, is perceivable and does not cross the right edge of the viewport. See below |
 
 Locators are btk's (`id:`, `testid:`, `css:` (first match), `role:ROLE/NAME#N`)
 plus `role:ROLE[name=NAME]`. Gestures and alternatives are btk steps run by
@@ -159,7 +161,7 @@ for size in VIEWPORTS:                       # 390x844 (is_mobile, has_touch) an
 
 ```bash
 python -S -m btklib.ui_contracts check records.json               # 0 pass/unsupported, 1 a failure, 2 bad input
-python -S -m btklib.ui_contracts check --viewports records.json   # also 1 when a contract lacks 390x844 or 1440x900
+python -S -m btklib.ui_contracts check --viewports records.json   # also 1 when a contract lacks 390x844 or 1440x900 (contrast and tap_target: or 320x568)
 ```
 
 `check` also refuses (exit 2) a record whose `status` does not follow from its
@@ -167,6 +169,64 @@ python -S -m btklib.ui_contracts check --viewports records.json   # also 1 when 
 ends with the failed checks, the unsupported reason and `not checked: …`, so a part
 that was not checked never reads as checked. Steppers, an expanding search and split views will follow as further
 contracts in `CONTRACTS`.
+
+### Post-render quality: `contrast` and `tap_target`
+
+These two need no opener or gesture. They read any rendered page, or any fragment of one,
+as it stands: `scope` is a btk locator (default `css:body`, first match), so a page of state
+samples (empty, error, long title, narrow width) is checked by giving each sample's container.
+They run at `NARROW_VIEWPORTS` too, `320x568` (is_mobile, has_touch; WCAG 1.4.10 reflow), and
+`check --viewports` asks for it for these two contracts only (`required_viewports(contract)`).
+The pages need `<meta name="viewport" content="width=device-width, initial-scale=1">` for 320 to mean 320.
+
+| check | passes when |
+| --- | --- |
+| `scope_present` | the scope matches an element |
+| `contrast_normal`, `contrast_large` | no judged text is below `normal` (4.5) / `large` (3) |
+| `contrast_observed` | at least one text element was judged across either size class. The detail also counts the inactive text that was exempt |
+| `tap_target_observed` | at least one non-skipped target was judged; inline size-exempt targets still count for visibility and reachability |
+| `tap_target_size` | no judged target is smaller than `min` in width or height, in the element or in a label that activates it. 0x0 fails. 0.5px of layout rounding is allowed. Inline links inside running text are exempt (WCAG 2.5.8) and counted |
+| `tap_target_visible` | no target is focusable but not perceivable: opacity 0, `pointer-events: none`, `aria-hidden`, clipped (`clip`, `clip-path: inset(50%)`, an `overflow: hidden` ancestor that excludes it), or left of / above / right of the page. A hidden input (a custom checkbox or radio: `opacity: 0`, `clip`, off-page, `pointer-events: none`) passes when a visible label with a box (wrapping it, or `for=`) is the target, and that label's own reach is the one checked; `aria-hidden` on a focusable input still fails |
+| `tap_target_reachable` | no target crosses the right edge of the layout viewport (the 320px overflow) |
+
+Plan keys: `scope`; `exclude` (a CSS selector left out, for example a skip link that is meant to be hidden until focused);
+contrast: `normal`, `large` (1 to 21); tap_target: `min` (1 to 200), `selector` (replaces `TAP_SELECTOR`: links, buttons,
+form controls, `summary`, and the usual interactive roles). A bad value is a failed `error` check.
+
+Contrast is computed from computed styles: each ancestor's background and opacity form a group, the root group lands on a
+white canvas, and the text colour (alpha included) is painted on the result, so nested opacity is exact. The luminance maths is
+`element_overlay.contrast_ratio`, shared with `svg_text` (which keeps judging SVG text). Text that is not painted (display:none,
+visibility:hidden, opacity 0, 1px or off-page "screen reader only" text) is not judged. Large text is 18pt (24px) or 14pt (14 * 96 / 72 px) and bold; a computed font-size is read as the engine prints it (18.6667px or 18.666666px), with 0.001px of rounding allowed.
+
+**Inactive controls are exempt** (WCAG 1.4.3) and counted, not listed: text of a `:disabled` control, of anything inside `aria-disabled="true"`, of a disabled `<fieldset>`'s descendants (except those in its first `<legend>`, which HTML does not disable), and of a `<label>` whose control is inactive. `tap_target` skips the same controls (reason `disabled`), so the two contracts agree; `inert` is skipped only by `tap_target` (inert text is still visible, so it is still judged). Text that is hidden by `hidden`, `display:none`, a closed `<details>` or `content-visibility` is in neither contract.
+
+**Text that is painted but not in the text nodes** is listed under `not_checked` and never passed, by what it is: `placeholder` (a shown `::placeholder`), `generated_content` (`::before` / `::after` with a string, `attr()` or counter; an empty `""` decoration and an `url()` image are not text), `marker` (a `::marker` whose colour differs from its item's), `first_letter` / `first_line` (the pseudo-element's `color`, or `-webkit-text-fill-color`, differs from its element's; Chromium does not report a pseudo-element's `-webkit-text-fill-color`, so a change of that one alone is seen in Firefox and WebKit only), `svg_text` (painted with `fill`, not `color`: `svg_text` judges it), `file_input` (the browser's own button and file name). They are not evaluated because the colour and the background of a pseudo-element can differ from the host's in ways computed styles of the host do not show, and each engine paints a placeholder with its own default opacity. **`text-shadow` and `-webkit-text-stroke` are ignored**: the text is judged by its colour alone, so a shadow or an outline never makes text pass, which is the conservative reading (a shadow that is itself dark enough to help is not credited). What styles cannot decide is **not
+checked, never passed**: the record's `not_checked` says how many text elements and gives an example under one of
+`background_image` (gradients and images, unless a later opaque layer covers them), `compositing` (filter, backdrop-filter,
+mix-blend-mode), `backdrop_media` / `backdrop_painted` (positioned text over an `<img>`/`<video>`/`<canvas>`/`<svg>` or over another
+element's background, found by hit-testing the middle of the text), `backdrop_unknown` (nothing could be hit there),
+`canvas_color_scheme` (a dark canvas under `color-scheme: dark`), `color_format` (not sRGB: lab, oklch, display-p3), the text kinds above, and, for
+both contracts, `shadow_dom` (open shadow roots are not entered) and `iframe`. A record can therefore be `pass` with parts
+listed under `not_checked`; the CLI prints them. A quality record with zero judged elements fails its observation check even when the scope exists. An empty or entirely excluded scope is not evidence of quality; an all-unchecked or all-skipped scope also fails. Saved passing quality records must contain all required checks without duplicate names, the page identity, and the effective `plan` including numeric defaults. `counts` contains nonnegative integers `total`, `observed`, `skipped`, and `unchecked` for the collected items; the last three must sum to `total`, and the observation check must agree with `observed > 0`. Frames and shadow roots outside the collection remain separately reported in `not_checked`. `check --viewports` groups quality records by page URL, contract, name, browser and effective plan; it rejects duplicate quality viewports and cannot complete a matrix by mixing different pages or thresholds. URLs still omit query and fragment; use distinct declared names for distinct states or content at the same URL. An unsupported quality record is not a successful observation.
+
+```python
+from btklib.ui_contracts import ALL_VIEWPORTS, context_options, run
+plan = [{"contract": "contrast", "scope": "css:#sample"}, {"contract": "tap_target", "scope": "css:#sample"}]
+for size in ALL_VIEWPORTS:                   # 320x568, 390x844, 1440x900
+    context = browser.new_context(**context_options(size, browser_name))
+    page = context.new_page(); page.goto(url)
+    records += run(page, plan, touch="has_touch" in ALL_VIEWPORTS[size])
+```
+
+```bash
+# a page, a file or a fragment's container, in a browser the command starts (Playwright is imported only here)
+python -m btklib.ui_contracts run page.html                                  # both contracts, three sizes, Chromium
+python -m btklib.ui_contracts run https://example.org/ --scope css:#sample --min 44 --exclude .skip-link \
+    --size 320x568 --browser webkit --contract tap_target --out records.json
+python -m btklib.ui_contracts check --viewports records.json                 # the saved records, later
+```
+
+`run` exits 0 when every record passed, 1 when one failed, 2 when the page could not be opened or Playwright is missing.
 
 ## Source and adoption
 

@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>contrast cases</title>
+<style>
+body{margin:0;font:16px/1.5 sans-serif;color:#222;background:#fff}
+section{padding:6px 12px;border-bottom:1px solid #ccc}
+section[id^=ok-]{outline:0}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;color:#eee}
+.card{background:#0b3d91;color:#fff;padding:8px}
+.rel{position:relative;height:60px}
+.abs{position:absolute;left:8px;top:8px;margin:0}
+.under{position:absolute;inset:0}
+.ph::placeholder{color:#ccc;opacity:1}
+.g::before{content:"★ ";color:#eee}
+.g::after{content:attr(data-after);color:#eee}
+.d::before{content:"";display:block;width:8px;height:8px;background:#eee}
+.u::before{content:url(data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7)}
+.mk li::marker{color:#eee}
+.fl::first-letter{color:#eee}
+.fn::first-line{color:#eee}
+.fx::first-letter{-webkit-text-fill-color:#eee}
+.pic{position:absolute;left:0;top:0}
+</style></head>
+<body>
+<!-- One section per case. A section is a fragment: the tests give its id as the contract's scope.
+     ok-* pass with nothing left unchecked; the others break one rule each, or cannot be judged from styles (not_checked). -->
+<section id="ok-plain"><p>濃い文字（#222）を白い背景に置いた段落。</p></section>
+<section id="ok-large"><h2 style="font-size:28px;color:#8a8a8a">大きな見出し（3.45:1、大きい文字なら合格）</h2></section>
+<section id="ok-edge"><p style="color:#767676">境目の文字（#767676、4.54:1）</p></section>
+<section id="ok-bold-large"><p style="font-size:19px;font-weight:700;color:#8a8a8a">太字の 19px（大きい文字の扱い）</p></section>
+<section id="ok-card"><div style="background:linear-gradient(90deg,#fff,#000)"><div class="card">不透明なカードは下のグラデーションを覆う</div></div></section>
+<section id="ok-opacity"><p style="opacity:.8;color:#333">opacity 0.8 の #333</p></section>
+<section id="ok-form"><input value="入力済みの文字" style="color:#222;background:#fff"> <select style="color:#222;background:#fff"><option>選択肢</option></select>
+  <button style="color:#fff;background:#0b3d91;border:0;padding:8px 16px">送信</button></section>
+<section id="ok-hidden">
+  <p style="display:none;color:#eee">display:none の薄い文字</p>
+  <p style="visibility:hidden;color:#eee">visibility:hidden の薄い文字</p>
+  <p style="opacity:0;color:#eee">opacity:0 の薄い文字</p>
+  <span class="sr">画面外のスクリーンリーダー用の文字</span>
+  <p style="position:absolute;left:-9999px;color:#eee">画面の左へ出した薄い文字</p>
+  <span style="display:inline-block;width:1px;height:20px;overflow:hidden;color:#eee">幅1px</span>
+  <span style="display:inline-block;width:100px;height:1px;overflow:hidden;color:#eee">高さ1px</span>
+  <span style="position:absolute;left:-100px;top:0;width:100px;height:20px;color:#eee">右端がちょうど0</span>
+  <span style="position:absolute;left:0;top:-20px;width:100px;height:20px;color:#eee">下端がちょうど0</span>
+  <select style="color:#eee"><option value="x"></option></select>
+  <p style="color:#222">見えている文字だけが対象</p></section>
+<section id="low"><p style="color:#999">薄い文字（#999、2.85:1）</p></section>
+<section id="edge"><p style="color:#777">境目の少し下（#777、4.48:1）</p></section>
+<section id="large-low"><p style="font-size:30px;color:#bbb">薄い大きな文字（1.9:1）</p></section>
+<section id="bold-low"><p style="font-size:19px;font-weight:700;color:#aaa">薄い太字の 19px（大きい文字）</p><p style="font-size:19px;color:#aaa">薄い通常の 19px（普通の文字）</p></section>
+<section id="alpha"><p style="color:rgba(0,0,0,.3)">半透明の文字（アルファ 0.3）</p></section>
+<section id="faded"><div style="opacity:.35"><p style="color:#333">親の opacity 0.35 で薄くなる</p></div></section>
+<section id="dark-on-dark"><div style="background:#333;padding:8px"><p style="color:#444;margin:0">暗い背景の暗い文字</p></div></section>
+<section id="nested"><div style="opacity:.5"><div style="background:#000;padding:8px"><p style="color:#fff;margin:0">入れ子の opacity（白＋黒＝約 3.97:1）</p></div></div></section>
+<section id="input-low"><input value="薄い入力値" style="color:#aaa;background:#fff"></section>
+<section id="gradient"><div style="background:linear-gradient(90deg,#fff,#000);padding:8px"><p style="color:#222;margin:0">グラデーションの上の文字</p></div></section>
+<section id="media"><div class="rel"><img alt="" width="200" height="60" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"><p class="abs" style="color:#fff">画像の上に重ねた文字</p></div></section>
+<section id="painted"><div class="rel"><div style="position:absolute;inset:0;background:#000"></div><p class="abs" style="color:#222">別の要素の背景に重ねた文字</p></div></section>
+<section id="filter"><div style="filter:invert(1)"><p style="color:#222">フィルターの下の文字</p></div></section>
+<section id="blend"><p style="mix-blend-mode:difference;color:#222">合成モードの文字</p></section>
+<section id="thin"><span style="display:inline-block;width:2px;height:20px;overflow:hidden;color:#eee">幅2px</span>
+  <span style="display:inline-block;width:100px;height:2px;overflow:hidden;color:#eee">高さ2px</span></section>
+<section id="fill"><p style="color:#222;-webkit-text-fill-color:#eee">塗りだけが薄い文字</p></section>
+<section id="long"><p style="color:#999">0123456789012345678901234567890123456789ABCDEFGHIJ</p></section>
+<section id="backdrop"><div style="backdrop-filter:blur(2px)"><p style="color:#222">背景フィルターの下の文字</p></div></section>
+<section id="media-types">
+  <div class="rel"><video width="100" height="40" style="display:block"></video><p class="abs">video</p></div>
+  <div class="rel"><canvas width="100" height="40" style="display:block"></canvas><p class="abs">canvas</p></div>
+  <div class="rel"><svg width="100" height="40" style="display:block"></svg><p class="abs">svg</p></div>
+  <div class="rel"><iframe title="枠" srcdoc="<p>x</p>" width="100" height="40" style="display:block"></iframe><p class="abs">iframe</p></div>
+  <div class="rel"><object data="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" type="image/gif" width="100" height="40" style="display:block"></object><p class="abs">object</p></div>
+  <div class="rel"><embed src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" type="image/gif" width="100" height="40" style="display:block"><p class="abs">embed</p></div></section>
+<section id="lift-kinds"><!-- nothing above these is positioned: each text is lifted by its own style over the black block before it -->
+  <div style="background:#000;height:60px"></div><p style="position:absolute;margin:-40px 0 0">absolute</p>
+  <div style="background:#000;height:60px"></div><p style="position:relative;top:-40px;margin:0">relative</p>
+  <div style="background:#000;height:60px"></div><p style="transform:translateY(-40px);margin:0">transform</p>
+  <div style="background:#000;height:60px"></div><p style="translate:0 -40px;margin:0">translate</p></section>
+<section id="painted-kinds">
+  <div class="rel"><div class="under" style="background:linear-gradient(#000,#000)"></div><p class="abs">背景画像だけ</p></div>
+  <div class="rel"><div class="under" style="background:rgba(0,0,0,.5)"></div><p class="abs">半透明の色</p></div>
+  <div class="rel"><div class="under" style="background:transparent"></div><p class="abs">透明</p></div>
+  <div class="rel"><div class="under" style="background:rgba(0,0,0,0)"></div><p class="abs">アルファ 0</p></div></section>
+<section id="ok-covered"><div class="rel"><img class="pic" alt="" width="200" height="60" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"><div class="under" style="background:#fff"><p class="abs">不透明な面が下の画像を覆う</p></div></div></section>
+<section id="stack-order"><div class="rel"><div class="under" style="background:#000"></div><img class="pic" alt="" width="200" height="60" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"><p class="abs">画像が最前面</p></div></section>
+<section id="ok-translucent-card"><div class="rel" style="background:rgba(0,0,0,.6)"><p class="abs" style="color:#fff">半透明の親の上の白い文字</p></div></section>
+<section id="ok-margin-overlap"><img alt="" style="display:block" width="200" height="60" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"><p style="margin:-30px 0 0;color:#222">負のマージンで画像に重なる文字</p></section>
+<section id="center-narrow"><div class="rel" style="width:100px"><img alt="" style="position:absolute;left:45px;top:25px" width="10" height="10" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"><p class="abs" style="left:0;top:0;width:100px;height:60px">中央だけ画像</p></div></section>
+<section id="ok-inactive"><p>操作できる文字だけが判定される。</p>
+  <button disabled>無効なボタン</button> <button aria-disabled="true" style="color:#ccc;background:#fff">aria-disabled のボタン</button>
+  <input value="無効な入力" disabled> <label for="d1" style="color:#ccc">無効な入力のラベル</label><input id="d1" disabled>
+  <div aria-disabled="true"><span style="color:#ccc">aria-disabled の中</span></div>
+  <fieldset disabled><legend style="color:#222">凡例</legend><p style="color:#ccc">無効な fieldset の中</p><input value="中の入力" style="color:#ccc"></fieldset></section>
+<section id="inactive-legend"><button disabled>無効</button> <button style="color:#ccc;background:#fff">有効だが薄い</button>
+  <fieldset disabled><legend style="color:#bbb">先頭の legend は無効にならない</legend><p style="color:#bbb">無効</p><legend style="color:#bbb">二つ目の legend</legend></fieldset></section>
+<section id="inert-judged"><div inert><p style="color:#bbb">inert でも見えている文字は判定する</p></div></section>
+<section id="lg-14pt"><p style="font-size:14pt;font-weight:700;color:#8a8a8a">14pt の太字（3.45:1、大きい文字）</p><p style="font-size:14pt;color:#8a8a8a">14pt の通常（普通の文字）</p></section>
+<section id="placeholder"><p>観測用の文字</p><input class="ph" placeholder="0123456789012345678901234567890123456789ABCDEFGHIJ" style="color:#222"> <textarea class="ph" placeholder="薄い説明" style="color:#222"></textarea>
+  <input class="ph" placeholder="値があれば出ない" value="値" style="color:#222"></section>
+<section id="generated"><p class="g" data-after="後ろ">本文</p><p class="d">飾りの箱だけ</p><p class="u">画像だけ</p></section>
+<section id="marker"><ul class="mk"><li style="color:#222">薄い印の項目</li></ul><ul><li>既定の印の項目</li></ul><ul class="mk" style="list-style:none"><li>印のない項目</li></ul></section>
+<section id="first-letter"><p class="fl">先頭の一字だけ薄い文</p><p class="fn">一行目だけ薄い文。</p></section>
+<section id="first-fill"><p class="fx">塗りだけ薄い先頭の一字</p></section>
+<section id="svg-text"><p>観測用の文字</p><svg width="200" height="30"><text x="4" y="20" fill="#eee">SVG の文字</text></svg></section>
+<section id="file-input"><p>観測用の文字</p><input type="file"></section>
+<section id="listbox"><select size="3" style="color:#222"><option style="color:#ccc">薄い選択肢</option><option>濃い選択肢</option><option disabled style="color:#ccc">無効な選択肢</option></select></section>
+<section id="shadow"><div id="host"></div></section>
+<section id="frame"><iframe title="枠" srcdoc="<p>枠の中の文字</p>" width="200" height="40"></iframe></section>
+<section id="format"><p style="color:color(display-p3 1 0 0)">sRGB ではない色の文字</p></section>
+<script>document.getElementById('host').attachShadow({mode: 'open'}).innerHTML = '<p>シャドウ DOM の中の文字</p>';</script>
+</body></html>
