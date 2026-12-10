@@ -417,6 +417,95 @@ def test_quality_viewports_cannot_mix_page_or_effective_plan(tmp_path, capsys, c
     assert _cli(tmp_path, capsys, unsupported)[0] == 1
 
 
+@pytest.mark.parametrize("contract", ["contrast", "tap_target"])
+def test_quality_scope_defaults_to_body_and_must_be_a_locator(contract):
+    for entry in ({}, {"scope": ""}, {"scope": None}):
+        assert uc._quality_plan(entry, contract)["scope"] == "css:body"
+    assert uc._quality_plan({"scope": "css:#main"}, contract)["scope"] == "css:#main"
+    for bad in (5, ["css:p"], {"a": 1}, "  ", True):
+        with pytest.raises(ValueError, match="^scope must be a locator$"):
+            uc._quality_plan({"scope": bad}, contract)
+
+
+@pytest.mark.parametrize("contract", ["contrast", "tap_target"])
+def test_quality_pass_names_what_is_wrong_with_its_identity(contract):
+    record = _quality_record(contract)
+    for plan in (None, "plan", {}, dict(record["plan"], scope="  "), dict(record["plan"], extra=1),
+                 {k: v for k, v in record["plan"].items() if k != "exclude"}):
+        with pytest.raises(uc.InputError, match="^a passing quality record must contain its effective plan$") as caught:
+            uc.validate(dict(record, plan=plan))
+        assert isinstance(caught.value.__cause__, ValueError)
+    for key in ("url", "name", "browser"):
+        for bad in (None, "", "  ", 5):
+            with pytest.raises(uc.InputError, match="^a passing quality record must identify its page, name and browser$"):
+                uc.validate(dict(record, **{key: bad}))
+    for bad in (None, "plan", 5):                                       # whatever the plan holds, it is the receipt's identity
+        with pytest.raises(uc.InputError, match="^a passing quality record must contain its effective plan$") as caught:
+            uc.validate(dict(record, plan=bad))
+        assert str(caught.value.__cause__) == "incomplete plan"
+
+
+@pytest.mark.parametrize("contract", ["contrast", "tap_target"])
+def test_quality_counts_are_checked_even_without_an_observation_check(contract):
+    failing = _quality_record(contract, status="fail", checks=[{"name": f"{contract}_size", "ok": False}])
+    assert failing["counts"]
+    with pytest.raises(uc.InputError, match="^quality observation counts do not follow from its checks$"):
+        uc.validate(failing)                                            # counts claim an observation that no check reports
+    del failing["counts"]
+    assert uc.validate(failing) == "fail"                               # a failure before observation has no counts
+    observed = _quality_record(contract)
+    for counts in (None, [], "x", {"total": 1}):
+        with pytest.raises(uc.InputError, match="^quality observation counts do not follow from its checks$"):
+            uc.validate(dict(observed, counts=counts))
+
+
+def _write(tmp_path, capsys, records, *args):
+    from test_ui_contracts import _cli
+    return _cli(tmp_path, capsys, records, *args)
+
+
+def test_check_without_viewports_does_not_match_sizes(tmp_path, capsys):
+    twice = [_quality_record(size=(390, 844)), _quality_record(size=(390, 844))]
+    code, out, _ = _write(tmp_path, capsys, twice)
+    assert code == 0 and "duplicate" not in out and "missing" not in out
+
+
+def test_check_viewports_names_a_duplicate_and_fails(tmp_path, capsys):
+    sizes = [(320, 568), (390, 844), (1440, 900)]
+    code, out, _ = _write(tmp_path, capsys, [_quality_record(size=s) for s in sizes] + [_quality_record(size=(390, 844))], "--viewports")
+    assert code == 1 and out.splitlines()[-1] == "pass contrast css:#sample chromium 390x844"
+    assert "duplicate contrast css:#sample chromium 390x844" in out.splitlines()
+    assert "missing" not in out
+
+
+def test_check_viewports_only_counts_passing_quality_records(tmp_path, capsys):
+    sizes = [(320, 568), (390, 844), (1440, 900)]
+    passing = [_quality_record(size=s) for s in sizes]
+    failing = _quality_record(size=(390, 844), status="fail", checks=[{"name": "contrast_normal", "ok": False}])
+    del failing["counts"]
+    code, out, _ = _write(tmp_path, capsys, [*passing, failing], "--viewports")
+    assert code == 1 and "duplicate" not in out and "missing" not in out   # the failure is its own finding, not a repeated size
+    code, out, _ = _write(tmp_path, capsys, [failing], "--viewports")
+    assert code == 1 and "missing" not in out                              # a failed quality run does not claim a viewport
+    code, out, _ = _write(tmp_path, capsys, [_record_of("dialog", (390, 844))] * 2, "--viewports")
+    assert code == 1 and out.splitlines()[-1] == "missing dialog #open chromium 1440x900"
+    failed_dialog = dict(_record_of("dialog", (390, 844)), status="fail", checks=[{"name": "opens", "ok": False}])
+    code, out, _ = _write(tmp_path, capsys, [failed_dialog], "--viewports")
+    assert code == 1 and out.splitlines()[-1] == "missing dialog #open chromium 1440x900"
+
+
+@pytest.mark.parametrize("contract", ["contrast", "tap_target"])
+def test_check_viewports_groups_by_plan_content_not_key_order(tmp_path, capsys, contract):
+    sizes = [(320, 568), (390, 844), (1440, 900)]
+    records = [_quality_record(contract, size) for size in sizes]
+    records[1]["plan"] = dict(reversed(list(records[1]["plan"].items())))
+    code, out, _ = _write(tmp_path, capsys, records, "--viewports")
+    assert code == 0 and "missing" not in out and "duplicate" not in out
+    records[2]["plan"]["scope"] = "css:#あ"                                # a different plan is a different receipt, whatever its spelling
+    code, out, _ = _write(tmp_path, capsys, records, "--viewports")
+    assert code == 1 and out.count("missing") == 2
+
+
 def _record_of(contract, size):
     return {"schema": "ui-contract/1", "contract": contract, "name": "#open", "browser": "chromium",
             "viewport": {"width": size[0], "height": size[1]}, "status": "pass", "checks": [{"name": "opens", "ok": True}]}
