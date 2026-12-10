@@ -101,13 +101,13 @@ def test_contrast_is_judged_per_text_size_class():
     items = [_text(), _text(color="rgb(153, 153, 153)", path="p#low"), _text(color="rgb(138, 138, 138)", size=24.0, path="h1#big"),
              _text(color="rgb(187, 187, 187)", size=24.0, path="h1#bigger")]
     checks, not_checked = uc.judge_contrast(items)
-    assert [name for name, _ok, _detail in checks] == ["contrast_normal", "contrast_large"] and not_checked == {}
-    assert _verdicts(checks) == {"contrast_normal": False, "contrast_large": False}
+    assert [name for name, _ok, _detail in checks] == ["contrast_normal", "contrast_large", "contrast_observed"] and not_checked == {}
+    assert _verdicts(checks) == {"contrast_normal": False, "contrast_large": False, "contrast_observed": True}
     assert checks[0][2] == '2 judged, 1 below 4.5:1: p#low "文字" 2.84:1 (#999999 on #ffffff)'
     assert checks[1][2] == '2 judged, 1 below 3:1: h1#bigger "文字" 1.91:1 (#bbbbbb on #ffffff)'
     checks, _ = uc.judge_contrast(items[:1] + items[2:3])
-    assert _verdicts(checks) == {"contrast_normal": True, "contrast_large": True}
-    assert [detail for _n, _o, detail in checks] == ["1 judged, 0 below 4.5:1", "1 judged, 0 below 3:1"]
+    assert _verdicts(checks) == {"contrast_normal": True, "contrast_large": True, "contrast_observed": True}
+    assert [detail for _n, _o, detail in checks] == ["1 judged, 0 below 4.5:1", "1 judged, 0 below 3:1", "2 judged of 2 text element(s)"]
 
 
 def test_contrast_threshold_is_inclusive_and_configurable():
@@ -126,10 +126,10 @@ def test_contrast_threshold_is_inclusive_and_configurable():
 
 def test_contrast_names_few_offenders_and_counts_the_rest():
     items = [_text(color="rgb(153, 153, 153)", path=f"p#{i}") for i in range(7)]
-    (normal, _large), _ = uc.judge_contrast(items)
+    (normal, _large, _observed), _ = uc.judge_contrast(items)
     one = ' "文字" 2.84:1 (#999999 on #ffffff)'
     assert normal[2] == "7 judged, 7 below 4.5:1: " + "; ".join(f"p#{i}{one}" for i in range(5)) + "; +2 more"
-    (normal, _large), _ = uc.judge_contrast(items[:5])
+    (normal, _large, _observed), _ = uc.judge_contrast(items[:5])
     assert normal[2].endswith(f"p#4{one}")
 
 
@@ -150,7 +150,8 @@ def test_contrast_that_styles_cannot_decide_is_not_checked(changes, reason):
     checks, not_checked = uc.judge_contrast([_text(**changes)])
     assert list(not_checked) == [reason]
     assert not_checked[reason] == '1 text element(s), e.g. p#t "文字"'
-    assert [detail for _n, _o, detail in checks] == ["0 judged, 0 below 4.5:1", "0 judged, 0 below 3:1"]
+    assert [detail for _n, _o, detail in checks] == ["0 judged, 0 below 4.5:1", "0 judged, 0 below 3:1", "0 judged of 1 text element(s)"]
+    assert _verdicts(checks)["contrast_observed"] is False
 
 
 def test_an_opaque_layer_covers_what_is_beneath_it_but_a_translucent_one_does_not():
@@ -184,8 +185,11 @@ def test_contrast_groups_what_it_could_not_check_by_reason():
     assert uc.judge_contrast([_text(compositing=True, backdrop="media")])[1].keys() == {"compositing"}
 
 
-def test_contrast_of_nothing_is_an_empty_pass():
-    assert uc.judge_contrast([]) == ([("contrast_normal", True, "0 judged, 0 below 4.5:1"), ("contrast_large", True, "0 judged, 0 below 3:1")], {})
+def test_contrast_requires_at_least_one_judged_element():
+    assert uc.judge_contrast([]) == ([("contrast_normal", True, "0 judged, 0 below 4.5:1"), ("contrast_large", True, "0 judged, 0 below 3:1"),
+                                     ("contrast_observed", False, "0 judged of 0 text element(s)")], {})
+    for item in (_text(), _text(size=24)):
+        assert all(_verdicts(uc.judge_contrast([item])[0]).values())
 
 
 # ═══ · judge_tap_targets ══════════════════════════════════════════════════════════════════════════════════
@@ -204,7 +208,8 @@ def test_tap_target_size_needs_both_directions():
     assert uc.judge_tap_targets([], 320) == [
         ("tap_target_size", True, "0 targets: 0 judged, 0 inline in text (exempt), 0 skipped; 0 smaller than 40px"),
         ("tap_target_visible", True, "0 judged, 0 focusable but not perceivable"),
-        ("tap_target_reachable", True, "0 judged, 0 cross the right edge of the 320px viewport")]
+        ("tap_target_reachable", True, "0 judged, 0 cross the right edge of the 320px viewport"),
+        ("tap_target_observed", False, "0 judged of 0 target(s)")]
     assert _tap([_target(40, 40)])["tap_target_size"][0] is True
     for box in ((39, 44), (44, 39), (0, 0), (0, 44), (44, 0), (30, 30)):
         ok, detail = _tap([_target(*box)])["tap_target_size"]
@@ -236,6 +241,7 @@ def test_inline_targets_in_text_are_exempt_unless_they_have_no_size():
     assert _tap([_target(0, 18, inline=True)])["tap_target_size"][0] is False
     assert _tap([_target(1, 1, inline=True)])["tap_target_size"][0] is True and _tap([_target(0.5, 0.5, inline=True)])["tap_target_size"][0] is True
     assert _tap([_target(30, 18)])["tap_target_size"][0] is False
+    assert _tap([small])["tap_target_observed"] == (True, "1 judged of 1 target(s)")
     assert _tap([small])["tap_target_visible"][1].startswith("1 judged")        # an exempt target must still be perceivable
 
 
@@ -246,6 +252,8 @@ def test_targets_that_are_not_rendered_are_counted_not_judged():
     assert result["tap_target_size"] == (True, "5 targets: 1 judged, 0 inline in text (exempt), 4 skipped (not_rendered 2, disabled 1, inert 1); 0 smaller than 40px")
     assert result["tap_target_visible"] == (True, "1 judged, 0 focusable but not perceivable")
     assert result["tap_target_reachable"] == (True, "1 judged, 0 cross the right edge of the 320px viewport")
+    assert result["tap_target_observed"] == (True, "1 judged of 5 target(s)")
+    assert _tap(items[1:])["tap_target_observed"] == (False, "0 judged of 4 target(s)")
 
 
 def test_targets_that_are_there_but_cannot_be_seen_or_tapped_fail():
@@ -317,11 +325,27 @@ def test_narrow_viewport_is_for_the_quality_contracts():
 
 
 def _quality_record(contract="contrast", size=(390, 844), **changes):
-    names = {"contrast": ("contrast_normal", "contrast_large"), "tap_target": ("tap_target_size", "tap_target_visible", "tap_target_reachable")}
+    names = {"contrast": ("scope_present", "contrast_normal", "contrast_large", "contrast_observed"),
+             "tap_target": ("scope_present", "tap_target_size", "tap_target_visible", "tap_target_reachable", "tap_target_observed")}
     record = {"schema": "ui-contract/1", "contract": contract, "name": "css:#sample", "browser": "chromium",
               "viewport": {"width": size[0], "height": size[1]}, "status": "pass", "checks": [{"name": n, "ok": True} for n in names[contract]]}
     record.update(changes)
     return record
+
+
+@pytest.mark.parametrize("contract", ["contrast", "tap_target"])
+def test_quality_pass_requires_observation_evidence(contract):
+    record = _quality_record(contract=contract)
+    assert uc.validate(record) == "pass"
+    for name in ("scope_present", f"{contract}_observed"):
+        with pytest.raises(uc.InputError, match="each required check exactly once"):
+            uc.validate(dict(record, checks=[c for c in record["checks"] if c["name"] != name]))
+    with pytest.raises(uc.InputError, match="each required check exactly once"):
+        uc.validate(dict(record, checks=record["checks"] + [record["checks"][-1]]))
+    record["checks"][-1]["ok"] = False
+    with pytest.raises(uc.InputError, match="does not follow"):
+        uc.validate(record)
+    assert uc.validate(dict(record, status="fail")) == "fail"
 
 
 def test_check_viewports_asks_the_quality_contracts_for_320(tmp_path, capsys):
@@ -386,7 +410,8 @@ def test_contrast_contract_on_fragments(browsers, browser_name, size):
         page.goto(CONTRAST.as_uri())
         for scope, (failed, not_checked, normal, large) in CONTRAST_CASES.items():
             record = _record(page, "contrast", scope)
-            assert [c["name"] for c in record["checks"]] == ["scope_present", "contrast_normal", "contrast_large"], scope
+            assert [c["name"] for c in record["checks"]] == ["scope_present", "contrast_normal", "contrast_large", "contrast_observed"], scope
+            failed = failed | ({"contrast_observed"} if normal + large == 0 else set())
             assert _failed(record) == failed and set(record.get("not_checked", {})) == not_checked, (scope, record)
             assert record["status"] == ("fail" if failed else "pass") and record["name"] == f"css:#{scope}", scope
             assert record["checks"][1]["detail"].startswith(f"{normal} judged,") and record["checks"][2]["detail"].startswith(f"{large} judged,"), scope
@@ -406,8 +431,8 @@ def test_contrast_contract_on_fragments(browsers, browser_name, size):
         # thresholds, exclusion and the default scope (the whole page)
         assert _failed(_record(page, "contrast", "edge", normal=4.4)) == set() and _failed(_record(page, "contrast", "ok-edge", normal=4.6)) == {"contrast_normal"}
         assert _failed(_record(page, "contrast", "large-low", large=1.9)) == set() and _failed(_record(page, "contrast", "ok-large", large=3.5)) == {"contrast_large"}
-        assert _failed(_record(page, "contrast", "low", exclude="p")) == set() and _failed(_record(page, "contrast", "low", exclude="#nothing")) == {"contrast_normal"}
-        assert _failed(_record(page, "contrast", "low", exclude="section")) == set()                  # the scope itself can be excluded
+        assert _failed(_record(page, "contrast", "low", exclude="p")) == {"contrast_observed"} and _failed(_record(page, "contrast", "low", exclude="#nothing")) == {"contrast_normal"}
+        assert _failed(_record(page, "contrast", "low", exclude="section")) == {"contrast_observed"}                  # the scope itself can be excluded
         whole = uc.check(page, {"contract": "contrast"}, touch=True)
         assert whole["name"] == "contrast" and whole["status"] == "fail" and set(whole["not_checked"]) >= {
             "background_image", "backdrop_media", "backdrop_painted", "compositing", "color_format", "shadow_dom", "iframe"}
@@ -483,7 +508,8 @@ def test_tap_target_contract_on_fragments(browsers, browser_name, size):
         width = uc.ALL_VIEWPORTS[size]["viewport"]["width"]
         for scope, (failed, targets, skipped) in TAP_CASES.items():
             record = _record(page, "tap_target", scope)
-            assert [c["name"] for c in record["checks"]] == ["scope_present", "tap_target_size", "tap_target_visible", "tap_target_reachable"], scope
+            assert [c["name"] for c in record["checks"]] == ["scope_present", "tap_target_size", "tap_target_visible", "tap_target_reachable", "tap_target_observed"], scope
+            failed = failed | ({"tap_target_observed"} if targets == sum(skipped.values()) else set())
             assert _failed(record) == failed, (scope, record)
             assert record["checks"][1]["detail"].startswith(f"{targets} targets: "), (scope, record)
             assert f", {sum(skipped.values())} skipped{' (' + ', '.join(f'{k} {v}' for k, v in skipped.items()) + ')' if skipped else ''};" in record["checks"][1]["detail"], scope
@@ -522,10 +548,10 @@ def test_tap_target_contract_on_fragments(browsers, browser_name, size):
         assert _failed(_record(page, "tap_target", "ok-sizes", min=44)) == set()
         assert _failed(_record(page, "tap_target", "small", selector="a")) == {"tap_target_size"}
         assert "1 targets: 1 judged" in _record(page, "tap_target", "small", selector="a")["checks"][1]["detail"]
-        assert _failed(_record(page, "tap_target", "small", selector="input")) == set()
+        assert _failed(_record(page, "tap_target", "small", selector="input")) == {"tap_target_observed"}
         assert _failed(_record(page, "tap_target", "small", exclude="button")) == {"tap_target_size"}
-        assert _failed(_record(page, "tap_target", "small", exclude="section")) == set()
-        assert _failed(_record(page, "tap_target", "transparent", exclude="button")) == set()
+        assert _failed(_record(page, "tap_target", "small", exclude="section")) == {"tap_target_observed"}
+        assert _failed(_record(page, "tap_target", "transparent", exclude="button")) == {"tap_target_observed"}
         whole = uc.check(page, {"contract": "tap_target"}, touch=True)
         assert whole["name"] == "tap_target" and whole["status"] == "fail" and set(whole["not_checked"]) == {"shadow_dom", "iframe"}
         missing = uc.check(page, {"contract": "tap_target", "scope": "css:#nope"}, touch=True)

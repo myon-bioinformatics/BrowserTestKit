@@ -19,7 +19,9 @@ SIZES = ["320x568", "390x844", "1440x900"]
 
 def _record(contract, size, ok=True, scope="css:body", browser="chromium"):
     width, height = map(int, size.split("x"))
-    names = ("contrast_normal", "contrast_large") if contract == "contrast" else ("tap_target_size",)
+    names = ("contrast_normal", "contrast_large") if contract == "contrast" else ("tap_target_size", "tap_target_visible", "tap_target_reachable")
+    if ok:
+        names = ("scope_present", *names, f"{contract}_observed")
     return {"schema": "ui-contract/1", "contract": contract, "name": scope, "browser": browser, "viewport": {"width": width, "height": height},
             "status": "pass" if ok else "fail", "checks": [{"name": n, "ok": ok} for n in names]}
 
@@ -193,13 +195,15 @@ def test_run_audits_a_page_at_three_sizes_and_writes_records(tmp_path, capsys):
     out = tmp_path / "records.json"
     code = uc.main(["run", str(CONTRAST), "--scope", "css:#ok-plain", "--out", str(out)])
     lines = capsys.readouterr().out.splitlines()
-    assert code == 0 and len(lines) == 6
-    assert lines[0] == "pass contrast css:#ok-plain chromium 320x568" and lines[1] == "pass tap_target css:#ok-plain chromium 320x568"
+    assert code == 1 and len(lines) == 6
+    assert lines[0] == "pass contrast css:#ok-plain chromium 320x568"
+    assert lines[1] == "fail tap_target css:#ok-plain chromium 320x568 (tap_target_observed)"
     assert [line.rsplit(" ", 1)[1] for line in lines[::2]] == SIZES
     records = json.loads(out.read_text(encoding="utf-8"))
-    assert [r["contract"] for r in records] == ["contrast", "tap_target"] * 3 and all(uc.validate(r) == "pass" for r in records)
+    assert [r["contract"] for r in records] == ["contrast", "tap_target"] * 3
+    assert [uc.validate(r) for r in records] == ["pass", "fail"] * 3
     assert records[0]["plan"] == {"contract": "contrast", "scope": "css:#ok-plain"} and records[1]["touch"] is True
-    assert uc.main(["check", "--viewports", str(out)]) == 0                            # the records satisfy `check --viewports`
+    assert uc.main(["check", "--viewports", str(out)]) == 1  # complete viewport coverage is not sufficient
     capsys.readouterr()
 
 
@@ -210,18 +214,17 @@ def test_run_fails_on_a_failed_contract_and_takes_options(capsys):
                                                      "fail contrast css:#low chromium 1440x900 (contrast_normal)\n")
     code = uc.main(["run", str(TAP), "--scope", "css:#small", "--contract", "tap_target", "--size", "390x844", "--min", "24"])
     assert code == 0 and capsys.readouterr().out == "pass tap_target css:#small chromium 390x844\n"
-    for exclude, want in (("button", 0), (None, 1)):
+    for exclude, failure in (("button", "tap_target_observed"), (None, "tap_target_visible")):
         argv = ["run", str(TAP), "--scope", "css:#transparent", "--contract", "tap_target", "--size", "390x844", "--browser", "chromium"]
-        assert uc.main(argv + ["--exclude", exclude] * (exclude is not None)) == want
-        assert capsys.readouterr().out == ("pass" if want == 0 else "fail") + " tap_target css:#transparent chromium 390x844" + (
-            "" if want == 0 else " (tap_target_visible)") + "\n"
+        assert uc.main(argv + ["--exclude", exclude] * (exclude is not None)) == 1
+        assert capsys.readouterr().out == f"fail tap_target css:#transparent chromium 390x844 ({failure})\n"
 
 
 @pytest.mark.browser
 @pytest.mark.parametrize("browser_name", ENGINES)
 def test_run_takes_the_browser_option(capsys, browser_name):
     code = uc.main(["run", str(TAP), "--scope", "css:#shadow", "--contract", "tap_target", "--size", "320x568", "--browser", browser_name])
-    assert code == 0 and capsys.readouterr().out == f"pass tap_target css:#shadow {browser_name} 320x568 (not checked: shadow_dom)\n"
+    assert code == 1 and capsys.readouterr().out == f"fail tap_target css:#shadow {browser_name} 320x568 (tap_target_observed; not checked: shadow_dom)\n"
 
 
 @pytest.mark.browser

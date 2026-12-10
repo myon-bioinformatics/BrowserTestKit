@@ -183,6 +183,8 @@ The pages need `<meta name="viewport" content="width=device-width, initial-scale
 | --- | --- |
 | `scope_present` | the scope matches an element |
 | `contrast_normal`, `contrast_large` | no judged text is below `normal` (4.5) / `large` (3) |
+| `contrast_observed` | at least one text element was judged across either size class |
+| `tap_target_observed` | at least one non-skipped target was judged; inline size-exempt targets still count for visibility and reachability |
 | `tap_target_size` | no judged target is smaller than `min` in width or height, in the element or in a label that activates it. 0x0 fails. 0.5px of layout rounding is allowed. Inline links inside running text are exempt (WCAG 2.5.8) and counted |
 | `tap_target_visible` | no target is focusable but not perceivable: opacity 0, `pointer-events: none`, `aria-hidden`, clipped (`clip`, `clip-path: inset(50%)`, an `overflow: hidden` ancestor that excludes it), or left of / above / right of the page |
 | `tap_target_reachable` | no target crosses the right edge of the layout viewport (the 320px overflow) |
@@ -201,7 +203,7 @@ mix-blend-mode), `backdrop_media` / `backdrop_painted` (positioned text over an 
 element's background, found by hit-testing the middle of the text), `backdrop_unknown` (nothing could be hit there),
 `canvas_color_scheme` (a dark canvas under `color-scheme: dark`), `color_format` (not sRGB: lab, oklch, display-p3), and, for
 both contracts, `shadow_dom` (open shadow roots are not entered) and `iframe`. A record can therefore be `pass` with parts
-listed under `not_checked`; the CLI prints them.
+listed under `not_checked`; the CLI prints them. A quality record with zero judged elements fails its observation check even when the scope exists. An empty or entirely excluded scope is not evidence of quality; an all-unchecked or all-skipped scope also fails. Saved passing quality records must contain all required checks without duplicate names.
 
 ```python
 from btklib.ui_contracts import ALL_VIEWPORTS, context_options, run

@@ -28,6 +28,7 @@ contrast: the effective background of each text element is composited from its a
 (24px, or 18.66px and bold) needs `large` (default 3), the rest `normal` (default 4.5). Text on an image or gradient, under
 filters or blends, over a painted sibling or media, in a frame, a shadow root or a colour that is not sRGB cannot be known from
 styles: it is listed under `not_checked` with the count and an example, never counted as passing. `exclude` is a CSS selector.
+Both quality contracts fail their observation check when no applicable element can be judged, including after exclusions.
 tap_target: `min` (default 40) CSS px in width and height, from the element or from a label that activates it (a 0x0 box
 fails), for `selector` (default TAP_SELECTOR). Inline links inside running text are exempt, as in WCAG 2.5.8. Focusable
 but not perceivable (opacity 0, no pointer events, aria-hidden, clipped, off the page) fails `tap_target_visible`; a
@@ -677,6 +678,8 @@ def judge_contrast(items, normal=NORMAL_RATIO, large=LARGE_RATIO):
         bad = [row for row in judged[kind] if row[1] < limit]
         listing = [f"{i['path']} \"{i['text']}\" {math.floor(ratio * 100) / 100:.2f}:1 ({_hex(ink)} on {_hex(ground)})" for i, ratio, ink, ground in bad]
         checks.append((f"contrast_{kind}", not bad, f"{len(judged[kind])} judged, {len(bad)} below {limit:g}:1" + (": " + _listing(listing) if bad else "")))
+    observed = sum(len(rows) for rows in judged.values())
+    checks.append(("contrast_observed", observed > 0, f"{observed} judged of {len(items)} text element(s)"))
     return checks, {reason: f"{len(group)} text element(s), e.g. {group[0]['path']} \"{group[0]['text']}\"" for reason, group in unchecked.items()}
 
 
@@ -709,6 +712,7 @@ def judge_tap_targets(items, width, minimum=TAP_MIN_PX):
         ("tap_target_reachable", not over,
          f"{len(live)} judged, {len(over)} cross the right edge of the {width:g}px viewport" + (": " + _listing([
              f"{i['path']} \"{i['name']}\" by {i['overflow']:g}px" for i in over]) if over else "")),
+        ("tap_target_observed", bool(live), f"{len(live)} judged of {len(items)} target(s)"),
     ]
 
 
@@ -851,6 +855,12 @@ def validate(record) -> str:
         raise InputError("a record without checks must be unsupported")
     if status_of(checks, unsupported) != status:
         raise InputError(f"status {status} does not follow from its checks")
+    if status == "pass" and record["contract"] in QUALITY:
+        required = {"scope_present", "contrast_normal", "contrast_large", "contrast_observed"} if record["contract"] == "contrast" else {
+            "scope_present", "tap_target_size", "tap_target_visible", "tap_target_reachable", "tap_target_observed"}
+        names = [c["name"] for c in checks]
+        if not required.issubset(names) or len(names) != len(set(names)):
+            raise InputError("a passing quality record must include each required check exactly once")
     return status
 
 
