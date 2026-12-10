@@ -596,9 +596,8 @@ def parse_color(text):
     return (red, green, blue, alpha) if all(0 <= v <= 255 for v in (red, green, blue)) and 0 <= alpha <= 1 else None
 
 
-def _premultiplied(color, opacity=1.0):
-    alpha = color[3] * opacity
-    return (color[0] * alpha, color[1] * alpha, color[2] * alpha, alpha)
+def _premultiplied(color):
+    return (color[0] * color[3], color[1] * color[3], color[2] * color[3], color[3])
 
 
 def _faded(pixel, opacity):
@@ -686,7 +685,7 @@ def _exempt(item) -> bool:
     return item["inline"] and item["boxes"][0][0] > 0 and item["boxes"][0][1] > 0
 
 
-def judge_tap_targets(items, minimum=TAP_MIN_PX, width=0):
+def judge_tap_targets(items, width, minimum=TAP_MIN_PX):
     """Observed interactive elements → [(check name, ok, detail)]. `width` is the layout viewport width, for the detail."""
     live = [item for item in items if not item["skip"]]
     exempt = [item for item in live if _exempt(item)]
@@ -761,7 +760,7 @@ def _tap_target(run: _Run) -> None:
     if scope is None:
         return
     observed = scope.evaluate(_TAP, selectors)
-    for name, ok, detail in judge_tap_targets(observed["items"], minimum, observed["width"]):
+    for name, ok, detail in judge_tap_targets(observed["items"], observed["width"], minimum):
         run.ok(name, ok, detail)
     _unseen(run, observed)
 

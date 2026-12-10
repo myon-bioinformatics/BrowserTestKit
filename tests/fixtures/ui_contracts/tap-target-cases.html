@@ -29,6 +29,13 @@ a.blk{display:inline-block;padding:10px}
 <section id="offscreen-left"><button style="position:absolute;left:-9999px;top:0">左の外</button></section>
 <section id="off-canvas"><button style="position:absolute;top:0;left:0;transform:translateX(100vw)">右の外</button></section>
 <section id="overflow"><button style="width:520px">幅 520px のボタン</button></section>
+<section id="roles"><!-- everything TAP_SELECTOR knows, 20px square so each is also a size failure; the last four are not targets -->
+  <a href="#1">a</a><area href="#2"><button>b</button><input type="text" style="width:100px"><input type="checkbox"><select><option>s</option></select><textarea style="width:100px;height:20px"></textarea>
+  <details><summary>summary</summary></details><div contenteditable="">e1</div><div contenteditable="true">e2</div>
+  <div role="button">r1</div><div role="link">r2</div><div role="checkbox">r3</div><div role="radio">r4</div><div role="switch">r5</div><div role="tab">r6</div>
+  <div role="menuitem">r7</div><div role="menuitemcheckbox">r8</div><div role="menuitemradio">r9</div><div role="option">r10</div><div role="slider">r11</div>
+  <div role="spinbutton">r12</div><div role="combobox">r13</div><div role="textbox">r14</div>
+  <a>no href</a><div>plain</div><input type="hidden" value="x"><span role="presentation">p</span></section>
 <section id="shadow"><div id="host"></div></section>
 <section id="frame"><iframe title="枠" srcdoc="<a href=#>枠の中</a>" width="200" height="40"></iframe></section>
 <script>document.getElementById('host').attachShadow({mode: 'open'}).innerHTML = '<button style="min-width:44px;min-height:44px">影</button>';</script>

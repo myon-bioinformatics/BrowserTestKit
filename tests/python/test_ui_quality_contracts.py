@@ -127,10 +127,10 @@ def test_contrast_threshold_is_inclusive_and_configurable():
 def test_contrast_names_few_offenders_and_counts_the_rest():
     items = [_text(color="rgb(153, 153, 153)", path=f"p#{i}") for i in range(7)]
     (normal, _large), _ = uc.judge_contrast(items)
-    assert normal[2].startswith("7 judged, 7 below 4.5:1: p#0 ") and normal[2].endswith("; +2 more")
-    assert normal[2].count("p#") == 5
+    one = ' "文字" 2.84:1 (#999999 on #ffffff)'
+    assert normal[2] == "7 judged, 7 below 4.5:1: " + "; ".join(f"p#{i}{one}" for i in range(5)) + "; +2 more"
     (normal, _large), _ = uc.judge_contrast(items[:5])
-    assert normal[2].count("p#") == 5 and "more" not in normal[2]
+    assert normal[2].endswith(f"p#4{one}")
 
 
 @pytest.mark.parametrize("changes,reason", [
@@ -197,15 +197,19 @@ def _target(width=44, height=44, **changes):
 
 
 def _tap(items, minimum=40, width=320):
-    return {name: (ok, detail) for name, ok, detail in uc.judge_tap_targets(items, minimum, width)}
+    return {name: (ok, detail) for name, ok, detail in uc.judge_tap_targets(items, width, minimum)}
 
 
 def test_tap_target_size_needs_both_directions():
-    assert [n for n, _o, _d in uc.judge_tap_targets([])] == ["tap_target_size", "tap_target_visible", "tap_target_reachable"]
+    assert uc.judge_tap_targets([], 320) == [
+        ("tap_target_size", True, "0 targets: 0 judged, 0 inline in text (exempt), 0 not rendered or disabled; 0 smaller than 40px"),
+        ("tap_target_visible", True, "0 judged, 0 focusable but not perceivable"),
+        ("tap_target_reachable", True, "0 judged, 0 cross the right edge of the 320px viewport")]
     assert _tap([_target(40, 40)])["tap_target_size"][0] is True
     for box in ((39, 44), (44, 39), (0, 0), (0, 44), (44, 0), (30, 30)):
         ok, detail = _tap([_target(*box)])["tap_target_size"]
-        assert ok is False and detail.endswith(f': button#b "保存" {box[0]}x{box[1]}'), box
+        assert ok is False and detail == ("1 targets: 1 judged, 0 inline in text (exempt), 0 not rendered or disabled; "
+                                          f'1 smaller than 40px: button#b "保存" {box[0]}x{box[1]}'), box
     assert _tap([_target(30, 30)], minimum=30)["tap_target_size"][0] is True
     assert _tap([_target(30, 30)], minimum=31)["tap_target_size"][0] is False
 
@@ -230,6 +234,7 @@ def test_inline_targets_in_text_are_exempt_unless_they_have_no_size():
     assert _tap([_target(0, 0, inline=True)])["tap_target_size"][0] is False
     assert _tap([_target(30, 0, inline=True)])["tap_target_size"][0] is False
     assert _tap([_target(0, 18, inline=True)])["tap_target_size"][0] is False
+    assert _tap([_target(1, 1, inline=True)])["tap_target_size"][0] is True and _tap([_target(0.5, 0.5, inline=True)])["tap_target_size"][0] is True
     assert _tap([_target(30, 18)])["tap_target_size"][0] is False
     assert _tap([small])["tap_target_visible"][1].startswith("1 judged")        # an exempt target must still be perceivable
 
@@ -259,8 +264,11 @@ def test_targets_across_the_right_edge_fail_with_how_far():
 
 def test_tap_target_details_name_five_offenders_then_the_count():
     items = [_target(10, 10, path=f"b#{i}") for i in range(8)]
-    detail = _tap(items)["tap_target_size"][1]
-    assert detail.count("b#") == 5 and detail.endswith("; +3 more") and "8 smaller than 40px" in detail
+    one = ' "保存" 10x10'
+    assert _tap(items)["tap_target_size"][1] == (
+        "8 targets: 8 judged, 0 inline in text (exempt), 0 not rendered or disabled; 8 smaller than 40px: "
+        + "; ".join(f"b#{i}{one}" for i in range(5)) + "; +3 more")
+    assert _tap(items[:5])["tap_target_size"][1].endswith("b#4" + one)
 
 
 # ═══ · plan options, viewports, CLI ═══════════════════════════════════════════════════════════════════
@@ -445,7 +453,7 @@ TAP_CASES = {                  # section id → (failed checks at every width, t
     "small": ({"tap_target_size"}, 2, 0), "zero": ({"tap_target_size"}, 1, 0), "collapsed": ({"tap_target_visible"}, 1, 0),
     "transparent": ({"tap_target_visible"}, 1, 0), "no-pointer": ({"tap_target_visible"}, 1, 0), "aria-hidden": ({"tap_target_visible"}, 1, 0),
     "sr-only": ({"tap_target_size", "tap_target_visible"}, 1, 0), "offscreen-left": ({"tap_target_visible"}, 1, 0),
-    "off-canvas": ({"tap_target_visible"}, 1, 0), "shadow": (set(), 0, 0), "frame": (set(), 0, 0),
+    "off-canvas": ({"tap_target_visible"}, 1, 0), "roles": ({"tap_target_size"}, 24, 1), "shadow": (set(), 0, 0), "frame": (set(), 0, 0),
 }
 HIDDEN = {"collapsed": "clipped", "transparent": "opacity", "no-pointer": "pointer_events", "aria-hidden": "aria_hidden",
           "sr-only": "clipped", "offscreen-left": "offscreen", "off-canvas": "offscreen"}
@@ -482,6 +490,9 @@ def test_tap_target_contract_on_fragments(browsers, browser_name, size):
         assert _record(page, "tap_target", "small")["checks"][1]["detail"].endswith('button "小" 30x30; section#small > a.blk "低い" 60x24')
         assert _record(page, "tap_target", "ok-inline")["checks"][1]["detail"] == (
             "1 targets: 0 judged, 1 inline in text (exempt), 0 not rendered or disabled; 0 smaller than 40px")
+        # the default selector finds each native control and each role it lists, and not a link without href or a plain div
+        names = [item["name"] for item in page.locator("#roles").evaluate(uc._TAP, {"selector": uc.TAP_SELECTOR})["items"]]
+        assert names == ["a", "", "b", "", "on", "s", "", "summary", "e1", "e2"] + [f"r{i}" for i in range(1, 15)]
         # options: the size, the selector, the exclusion and the whole page
         assert _failed(_record(page, "tap_target", "small", min=30)) == {"tap_target_size"}          # 60x24 is still low
         assert _failed(_record(page, "tap_target", "small", min=24)) == set()
