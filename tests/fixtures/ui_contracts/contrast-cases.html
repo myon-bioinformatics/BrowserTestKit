@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>contrast cases</title>
+<style>
+body{margin:0;font:16px/1.5 sans-serif;color:#222;background:#fff}
+section{padding:6px 12px;border-bottom:1px solid #ccc}
+section[id^=ok-]{outline:0}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;color:#eee}
+.card{background:#0b3d91;color:#fff;padding:8px}
+.rel{position:relative;height:60px}
+.abs{position:absolute;left:8px;top:8px;margin:0}
+</style></head>
+<body>
+<!-- One section per case. A section is a fragment: the tests give its id as the contract's scope.
+     ok-* pass with nothing left unchecked; the others break one rule each, or cannot be judged from styles (not_checked). -->
+<section id="ok-plain"><p>濃い文字（#222）を白い背景に置いた段落。</p></section>
+<section id="ok-large"><h2 style="font-size:28px;color:#8a8a8a">大きな見出し（3.45:1、大きい文字なら合格）</h2></section>
+<section id="ok-edge"><p style="color:#767676">境目の文字（#767676、4.54:1）</p></section>
+<section id="ok-bold-large"><p style="font-size:19px;font-weight:700;color:#8a8a8a">太字の 19px（大きい文字の扱い）</p></section>
+<section id="ok-card"><div style="background:linear-gradient(90deg,#fff,#000)"><div class="card">不透明なカードは下のグラデーションを覆う</div></div></section>
+<section id="ok-opacity"><p style="opacity:.8;color:#333">opacity 0.8 の #333</p></section>
+<section id="ok-form"><input value="入力済みの文字" style="color:#222;background:#fff"> <select style="color:#222;background:#fff"><option>選択肢</option></select>
+  <button style="color:#fff;background:#0b3d91;border:0;padding:8px 16px">送信</button></section>
+<section id="ok-hidden">
+  <p style="display:none;color:#eee">display:none の薄い文字</p>
+  <p style="visibility:hidden;color:#eee">visibility:hidden の薄い文字</p>
+  <p style="opacity:0;color:#eee">opacity:0 の薄い文字</p>
+  <span class="sr">画面外のスクリーンリーダー用の文字</span>
+  <p style="position:absolute;left:-9999px;color:#eee">画面の左へ出した薄い文字</p>
+  <p style="color:#222">見えている文字だけが対象</p></section>
+<section id="low"><p style="color:#999">薄い文字（#999、2.85:1）</p></section>
+<section id="edge"><p style="color:#777">境目の少し下（#777、4.48:1）</p></section>
+<section id="large-low"><p style="font-size:30px;color:#bbb">薄い大きな文字（1.9:1）</p></section>
+<section id="bold-low"><p style="font-size:19px;font-weight:700;color:#aaa">薄い太字の 19px（大きい文字）</p><p style="font-size:19px;color:#aaa">薄い通常の 19px（普通の文字）</p></section>
+<section id="alpha"><p style="color:rgba(0,0,0,.3)">半透明の文字（アルファ 0.3）</p></section>
+<section id="faded"><div style="opacity:.35"><p style="color:#333">親の opacity 0.35 で薄くなる</p></div></section>
+<section id="dark-on-dark"><div style="background:#333;padding:8px"><p style="color:#444;margin:0">暗い背景の暗い文字</p></div></section>
+<section id="nested"><div style="opacity:.5"><div style="background:#000;padding:8px"><p style="color:#fff;margin:0">入れ子の opacity（白＋黒＝約 3.97:1）</p></div></div></section>
+<section id="input-low"><input value="薄い入力値" style="color:#aaa;background:#fff"></section>
+<section id="gradient"><div style="background:linear-gradient(90deg,#fff,#000);padding:8px"><p style="color:#222;margin:0">グラデーションの上の文字</p></div></section>
+<section id="media"><div class="rel"><img alt="" width="200" height="60" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"><p class="abs" style="color:#fff">画像の上に重ねた文字</p></div></section>
+<section id="painted"><div class="rel"><div style="position:absolute;inset:0;background:#000"></div><p class="abs" style="color:#222">別の要素の背景に重ねた文字</p></div></section>
+<section id="filter"><div style="filter:invert(1)"><p style="color:#222">フィルターの下の文字</p></div></section>
+<section id="blend"><p style="mix-blend-mode:difference;color:#222">合成モードの文字</p></section>
+<section id="shadow"><div id="host"></div></section>
+<section id="frame"><iframe title="枠" srcdoc="<p>枠の中の文字</p>" width="200" height="40"></iframe></section>
+<section id="format"><p style="color:color(display-p3 1 0 0)">sRGB ではない色の文字</p></section>
+<script>document.getElementById('host').attachShadow({mode: 'open'}).innerHTML = '<p>シャドウ DOM の中の文字</p>';</script>
+</body></html>
