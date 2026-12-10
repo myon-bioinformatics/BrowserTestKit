@@ -221,6 +221,8 @@ class _Run:
         self.touch = bool(page.evaluate("navigator.maxTouchPoints > 0")) if touch is None else bool(touch)
         self.reset = reset or (lambda: page.reload(wait_until="load"))
         self.checks, self.unsupported, self.not_checked, self.form = [], None, {}, None
+        self.plan = {key: value for key, value in entry.items() if isinstance(value, str)}
+        self.counts = None
 
     def ok(self, name: str, passed, detail: str = "") -> bool:
         item = {"name": name, "ok": bool(passed)}
@@ -257,7 +259,7 @@ class _Run:
             "browser": self.browser,
             "viewport": {"width": viewport.get("width"), "height": viewport.get("height")},
             "touch": self.touch, "url": urllib.parse.urlunsplit((parts.scheme, parts.netloc, parts.path, "", "")),
-            "plan": {key: value for key, value in self.entry.items() if isinstance(value, str)},
+            "plan": self.plan,
             "status": status_of(self.checks, self.unsupported), "checks": self.checks,
         }
         if self.unsupported:
@@ -266,6 +268,8 @@ class _Run:
             result["not_checked"] = self.not_checked
         if self.form:
             result["form"] = self.form
+        if self.counts is not None:
+            result["counts"] = self.counts
         return result
 
 
@@ -713,7 +717,7 @@ def _listing(rows):
 
 
 def judge_contrast(items, normal=NORMAL_RATIO, large=LARGE_RATIO):
-    """Observed text elements → ([(check name, ok, detail)], not_checked). Pure: the page is not needed."""
+    """Observed text elements → (checks, not_checked, counts). Pure: the page is not needed."""
     judged = {"normal": [], "large": []}
     unchecked, skipped = {}, 0
     for item in items:
@@ -737,7 +741,9 @@ def judge_contrast(items, normal=NORMAL_RATIO, large=LARGE_RATIO):
         checks.append((f"contrast_{kind}", not bad, f"{len(judged[kind])} judged, {len(bad)} below {limit:g}:1" + (": " + _listing(listing) if bad else "")))
     observed = sum(len(rows) for rows in judged.values())
     checks.append(("contrast_observed", observed > 0, f"{observed} judged of {len(items)} text element(s)" + (f"; {skipped} inactive (exempt)" if skipped else "")))
-    return checks, {reason: f"{len(group)} text element(s), e.g. {group[0]['path']} \"{group[0]['text']}\"" for reason, group in unchecked.items()}
+    counts = {"total": len(items), "observed": observed, "skipped": skipped,
+              "unchecked": sum(len(group) for group in unchecked.values())}
+    return checks, {reason: f"{len(group)} text element(s), e.g. {group[0]['path']} \"{group[0]['text']}\"" for reason, group in unchecked.items()}, counts
 
 
 def _exempt(item) -> bool:
@@ -746,7 +752,7 @@ def _exempt(item) -> bool:
 
 
 def judge_tap_targets(items, width, minimum=TAP_MIN_PX):
-    """Observed interactive elements → [(check name, ok, detail)]. `width` is the layout viewport width, for the detail."""
+    """Observed interactive elements → (checks, counts). `width` is the layout viewport width, for the detail."""
     live = [item for item in items if not item["skip"]]
     skipped = {}
     for item in items:
@@ -770,7 +776,7 @@ def judge_tap_targets(items, width, minimum=TAP_MIN_PX):
          f"{len(live)} judged, {len(over)} cross the right edge of the {width:g}px viewport" + (": " + _listing([
              f"{i['path']} \"{i['name']}\" by {i['overflow']:g}px" for i in over]) if over else "")),
         ("tap_target_observed", bool(live), f"{len(live)} judged of {len(items)} target(s)"),
-    ]
+    ], {"total": len(items), "observed": len(live), "skipped": len(items) - len(live), "unchecked": 0}
 
 
 def _unseen(run: _Run, observed: dict) -> None:
@@ -790,7 +796,7 @@ def _quality_scope(run: _Run):
 
 def _quality_option(entry: dict, key: str, default, low: float, high: float):
     value = entry.get(key, default)
-    if type(value) not in (int, float) or not math.isfinite(value) or not low <= value <= high:
+    if type(value) not in (int, float) or not low <= value <= high:
         raise ValueError(f"{key} must be a number from {low:g} to {high:g}")
     return value
 
@@ -804,29 +810,44 @@ def _quality_selectors(entry: dict, **defaults) -> dict:
     return found
 
 
+def _quality_plan(entry: dict, contract: str) -> dict:
+    """Effective quality options, including defaults, form the receipt identity."""
+    scope = entry.get("scope") or "css:body"
+    if not isinstance(scope, str) or not scope.strip():
+        raise ValueError("scope must be a locator")
+    plan = {"contract": contract, "scope": scope}
+    if contract == "contrast":
+        return {**plan, "normal": float(_quality_option(entry, "normal", NORMAL_RATIO, 1, 21)),
+                "large": float(_quality_option(entry, "large", LARGE_RATIO, 1, 21)),
+                **_quality_selectors(entry, exclude=None)}
+    return {**plan, "min": float(_quality_option(entry, "min", TAP_MIN_PX, 1, 200)),
+            **_quality_selectors(entry, selector=TAP_SELECTOR, exclude=None)}
+
+
 def _contrast(run: _Run) -> None:
-    entry = run.entry
-    normal, large = _quality_option(entry, "normal", NORMAL_RATIO, 1, 21), _quality_option(entry, "large", LARGE_RATIO, 1, 21)
-    selectors = _quality_selectors(entry, exclude=None)
+    run.plan = _quality_plan(run.entry, "contrast")
+    normal, large = run.plan["normal"], run.plan["large"]
+    selectors = {"exclude": run.plan["exclude"]}
     scope = _quality_scope(run)
     if scope is None:
         return
     observed = scope.evaluate(_CONTRAST, selectors)
-    checks, run.not_checked = judge_contrast(observed["items"], normal, large)
+    checks, run.not_checked, run.counts = judge_contrast(observed["items"], normal, large)
     for name, ok, detail in checks:
         run.ok(name, ok, detail)
     _unseen(run, observed)
 
 
 def _tap_target(run: _Run) -> None:
-    entry = run.entry
-    minimum = _quality_option(entry, "min", TAP_MIN_PX, 1, 200)
-    selectors = _quality_selectors(entry, selector=TAP_SELECTOR, exclude=None)
+    run.plan = _quality_plan(run.entry, "tap_target")
+    minimum = run.plan["min"]
+    selectors = {key: run.plan[key] for key in ("selector", "exclude")}
     scope = _quality_scope(run)
     if scope is None:
         return
     observed = scope.evaluate(_TAP, selectors)
-    for name, ok, detail in judge_tap_targets(observed["items"], observed["width"], minimum):
+    checks, run.counts = judge_tap_targets(observed["items"], observed["width"], minimum)
+    for name, ok, detail in checks:
         run.ok(name, ok, detail)
     _unseen(run, observed)
 
@@ -912,12 +933,31 @@ def validate(record) -> str:
         raise InputError("a record without checks must be unsupported")
     if status_of(checks, unsupported) != status:
         raise InputError(f"status {status} does not follow from its checks")
-    if status == "pass" and record["contract"] in QUALITY:
-        required = {"scope_present", "contrast_normal", "contrast_large", "contrast_observed"} if record["contract"] == "contrast" else {
-            "scope_present", "tap_target_size", "tap_target_visible", "tap_target_reachable", "tap_target_observed"}
+    if record["contract"] in QUALITY:
+        contract = record["contract"]
         names = [c["name"] for c in checks]
-        if not required.issubset(names) or len(names) != len(set(names)):
-            raise InputError("a passing quality record must include each required check exactly once")
+        observed = [c for c in checks if c["name"] == f"{contract}_observed"]
+        if status == "pass":
+            required = {"scope_present", "contrast_normal", "contrast_large", "contrast_observed"} if contract == "contrast" else {
+                "scope_present", "tap_target_size", "tap_target_visible", "tap_target_reachable", "tap_target_observed"}
+            if not required.issubset(names) or len(names) != len(set(names)):
+                raise InputError("a passing quality record must include each required check exactly once")
+            plan = record.get("plan")
+            try:
+                if not isinstance(plan, dict) or plan != _quality_plan(plan, contract):
+                    raise ValueError("incomplete plan")
+            except ValueError as exc:
+                raise InputError("a passing quality record must contain its effective plan") from exc
+            if any(not isinstance(record.get(k), str) or not record[k].strip() for k in ("url", "name", "browser")):
+                raise InputError("a passing quality record must identify its page, name and browser")
+        if observed or "counts" in record:
+            counts = record.get("counts")
+            if (len(observed) != 1 or not isinstance(counts, dict)
+                    or set(counts) != {"total", "observed", "skipped", "unchecked"}
+                    or any(type(value) is not int or value < 0 for value in counts.values())
+                    or counts["total"] != counts["observed"] + counts["skipped"] + counts["unchecked"]
+                    or observed[0]["ok"] != (counts["observed"] > 0)):
+                raise InputError("quality observation counts do not follow from its checks")
     return status
 
 
@@ -969,7 +1009,7 @@ def _audit(args) -> int:
     for record in records:
         status = validate(record)
         print(_line(record, status))
-        failed += status == "fail"
+        failed += status != "pass"
     if args.out:
         Path(args.out).write_text(json.dumps(records, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
     return 1 if failed else 0
@@ -980,8 +1020,8 @@ def main(argv=None) -> int:
     sub = parser.add_subparsers(dest="command", required=True)
     checker = sub.add_parser("check", help="exit 0 pass/unsupported, 1 a failed record, 2 input error")
     checker.add_argument("files", nargs="+")
-    checker.add_argument("--viewports", action="store_true", help="require 390x844 and 1440x900 (and 320x568 for contrast and tap_target) for every contract, name and browser")
-    runner = sub.add_parser("run", help=f"run {' and '.join(QUALITY)} on a page: exit 0 pass/unsupported, 1 a failed record, 2 input error")
+    checker.add_argument("--viewports", action="store_true", help="require 390x844 and 1440x900 (and 320x568 for contrast and tap_target) for every contract, name and browser; quality records must also agree on page and plan")
+    runner = sub.add_parser("run", help=f"run {' and '.join(QUALITY)} on a page: exit 0 pass, 1 a failed or unsupported record, 2 input error")
     runner.add_argument("page", help="a file path or a URL (to check a fragment, give its container as --scope)")
     runner.add_argument("--contract", action="append", choices=QUALITY, help="repeat to choose; default both")
     runner.add_argument("--scope", default="css:body", help="btk locator of the element to check (its first match); default css:body")
@@ -1009,14 +1049,24 @@ def main(argv=None) -> int:
                 except InputError as exc:
                     raise InputError(f"{path}[{index}]: {exc}") from exc
                 size = f"{record['viewport']['width']}x{record['viewport']['height']}"
-                seen.setdefault((record["contract"], record.get("name", ""), record.get("browser", "")), set()).add(size)
+                contract = record["contract"]
+                quality = contract in QUALITY
+                if args.viewports and (not quality or status == "pass"):
+                    key = (contract, record.get("name", ""), record.get("browser", ""),
+                           record["url"] if quality else "",
+                           json.dumps(_quality_plan(record["plan"], contract), sort_keys=True, ensure_ascii=False) if quality else "")
+                    sizes = seen.setdefault(key, set())
+                    if quality and size in sizes:
+                        print(f"duplicate {contract} {key[1]} {key[2]} {size}")
+                        failed += 1
+                    sizes.add(size)
                 print(_line(record, status))
-                failed += status == "fail"
+                failed += status == "fail" or (quality and status == "unsupported")
         except InputError as exc:
             print(f"ui_contracts: {exc}", file=sys.stderr)
             return 2
     if args.viewports:
-        for (contract, name, browser), sizes in sorted(seen.items()):
+        for (contract, name, browser, _url, _plan), sizes in sorted(seen.items()):
             missing = sorted(set(required_viewports(contract)) - sizes)
             if missing:
                 print(f"missing {contract} {name} {browser} {' '.join(missing)}")

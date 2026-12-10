@@ -17,13 +17,17 @@ TAP = FIXTURES / "tap-target-cases.html"
 SIZES = ["320x568", "390x844", "1440x900"]
 
 
-def _record(contract, size, ok=True, scope="css:body", browser="chromium"):
+def _record(contract, size, ok=True, scope="css:body", browser="chromium", entry=None):
     width, height = map(int, size.split("x"))
     names = ("contrast_normal", "contrast_large") if contract == "contrast" else ("tap_target_size", "tap_target_visible", "tap_target_reachable")
     if ok:
         names = ("scope_present", *names, f"{contract}_observed")
-    return {"schema": "ui-contract/1", "contract": contract, "name": scope, "browser": browser, "viewport": {"width": width, "height": height},
-            "status": "pass" if ok else "fail", "checks": [{"name": n, "ok": ok} for n in names]}
+    record = {"schema": "ui-contract/1", "contract": contract, "name": scope, "browser": browser, "viewport": {"width": width, "height": height},
+              "status": "pass" if ok else "fail", "checks": [{"name": n, "ok": ok} for n in names],
+              "url": "https://example.test/page", "plan": uc._quality_plan(entry or {"scope": scope}, contract)}
+    if ok:
+        record["counts"] = {"total": 1, "observed": 1, "skipped": 0, "unchecked": 0}
+    return record
 
 
 class _Stage:
@@ -91,7 +95,7 @@ class _Stage:
             stage.plans.append(plan)
             stage.touch.append(options.get("touch"))
             size = f"{page.options['viewport']['width']}x{page.options['viewport']['height']}"
-            return stage.records(size, plan) if stage.records else [_record(entry["contract"], size, scope=entry["scope"], browser=page.engine) for entry in plan]
+            return stage.records(size, plan) if stage.records else [_record(entry["contract"], size, scope=entry["scope"], browser=page.engine, entry=entry) for entry in plan]
 
         monkeypatch.setattr(uc, "run", fake_run)
 
@@ -119,7 +123,7 @@ def test_run_takes_its_options_from_the_command_line(monkeypatch, capsys, tmp_pa
     assert stage.log == [("launch", "webkit"), ("context", uc.context_options("390x844", "webkit")), ("goto", "https://example.org/a?b=1", "load"),
                          "context.close", ("context", uc.context_options("1440x900", "webkit")), ("goto", "https://example.org/a?b=1", "load"),
                          "context.close", "browser.close", "stop"]
-    records = [_record("tap_target", "390x844", scope="css:#低い", browser="webkit"), _record("tap_target", "1440x900", scope="css:#低い", browser="webkit")]
+    records = [_record("tap_target", size, scope="css:#低い", browser="webkit", entry=stage.plans[0][0]) for size in ("390x844", "1440x900")]
     assert out.read_text(encoding="utf-8") == json.dumps(records, ensure_ascii=False, indent=1) + "\n" and "低い" in out.read_text(encoding="utf-8")
     code = uc.main(["run", "http://127.0.0.1/x", "--contract", "contrast", "--contract", "tap_target", "--size", "320x568", "--browser", "firefox"])
     assert code == 0 and stage.plans[-1] == [{"contract": "contrast", "scope": "css:body"}, {"contract": "tap_target", "scope": "css:body", "min": 40.0}]
@@ -202,7 +206,8 @@ def test_run_audits_a_page_at_three_sizes_and_writes_records(tmp_path, capsys):
     records = json.loads(out.read_text(encoding="utf-8"))
     assert [r["contract"] for r in records] == ["contrast", "tap_target"] * 3
     assert [uc.validate(r) for r in records] == ["pass", "fail"] * 3
-    assert records[0]["plan"] == {"contract": "contrast", "scope": "css:#ok-plain"} and records[1]["touch"] is True
+    assert records[0]["plan"] == {"contract": "contrast", "scope": "css:#ok-plain", "normal": 4.5, "large": 3.0, "exclude": None}
+    assert records[0]["counts"]["observed"] == 1 and records[1]["counts"]["observed"] == 0 and records[1]["touch"] is True
     assert uc.main(["check", "--viewports", str(out)]) == 1  # complete viewport coverage is not sufficient
     capsys.readouterr()
 
