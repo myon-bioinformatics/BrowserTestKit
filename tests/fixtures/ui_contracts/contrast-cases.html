@@ -19,6 +19,7 @@ section[id^=ok-]{outline:0}
 .fn::first-line{color:#eee}
 .fx::first-letter{-webkit-text-fill-color:#eee}
 .pic{position:absolute;left:0;top:0}
+.nm::marker{content:"M";color:#eee}
 </style></head>
 <body>
 <!-- One section per case. A section is a fragment: the tests give its id as the contract's scope.
@@ -97,6 +98,24 @@ section[id^=ok-]{outline:0}
   <input class="ph" placeholder="値があれば出ない" value="値" style="color:#222"></section>
 <section id="generated"><p class="g" data-after="後ろ">本文</p><p class="d">飾りの箱だけ</p><p class="u">画像だけ</p></section>
 <section id="marker"><ul class="mk"><li style="color:#222">薄い印の項目</li></ul><ul><li>既定の印の項目</li></ul><ul class="mk" style="list-style:none"><li>印のない項目</li></ul></section>
+<section id="marker-content"><style>
+#marker-content .none{list-style-type:none}
+#marker-content .x::marker{content:"X";color:#eee}
+#marker-content .same::marker{content:"Y"}
+#marker-content .cnt::marker{content:counter(list-item) ".";color:#eee}
+#marker-content .img{list-style-image:url(data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7)}
+#marker-content .mimg::marker{content:url(data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7);color:#eee}
+#marker-content .off::marker{content:none;color:#eee}
+#marker-content .blank::marker{content:"";color:#eee}
+#marker-content .div{display:list-item}
+#marker-content .div::marker{color:#eee}
+</style><ul><li class="none x">type none で content の印</li><li class="none same">type none で同じ色の content の印</li><li class="cnt">counter の印</li>
+<li class="none img">画像の印（list-style-image）</li><li class="mimg">画像の印（content: url）</li><li class="off">content:none で消した印</li><li class="blank">空の content の印</li></ul>
+<div class="div">li でない list-item</div></section>
+<section id="marker-alone"><style>
+#marker-alone .x::marker{content:"XXXXXX ";color:#bbb}
+</style><p>観測用の濃い文字</p><ul><li class="x" style="list-style-type:none;color:#bbb"></li><li style="color:#bbb"></li><li class="x" style="list-style-type:none;color:#bbb"><span style="color:#222">入れ子の濃い文字</span></li></ul></section>
+<section id="marker-not-item"><p class="nm">段落</p><div class="nm">箱</div></section>
 <section id="first-letter"><p class="fl">先頭の一字だけ薄い文</p><p class="fn">一行目だけ薄い文。</p></section>
 <section id="first-fill"><p class="fx">塗りだけ薄い先頭の一字</p></section>
 <section id="svg-text"><p>観測用の文字</p><svg width="200" height="30"><text x="4" y="20" fill="#eee">SVG の文字</text></svg></section>

@@ -493,8 +493,9 @@ const inactive = (el) => {
   }
   return false;
 };
-const unseen = (root) => ({shadow: [...root.querySelectorAll('*')].filter((e) => e.shadowRoot).length,
-                           frames: root.querySelectorAll('iframe, frame').length});
+// The selected scope itself can be an unentered shadow host or frame.
+const unseen = (root) => ({shadow: Number(Boolean(root.shadowRoot)) + [...root.querySelectorAll('*')].filter((e) => e.shadowRoot).length,
+                           frames: Number(root.matches('iframe, frame')) + root.querySelectorAll('iframe, frame').length});
 """
 _CONTRAST = "async (root, opts) => {" + _QJS + """
   await document.fonts.ready;
@@ -518,7 +519,14 @@ _CONTRAST = "async (root, opts) => {" + _QJS + """
       const c = getComputedStyle(el, pseudo).content;
       if (!['none', '""', "''", '-moz-alt-content'].includes(c) && !/^url\\(/.test(c)) found.push(['generated_content', pseudo + ' ' + c]);
     }
-    if (s.display === 'list-item' && s.listStyleType !== 'none' && getComputedStyle(el, '::marker').color !== s.color) found.push(['marker', s.listStyleType]);
+    if (/\\blist-item\\b/.test(s.display)) {
+      const m = getComputedStyle(el, '::marker'), blank = (v) => /^(['"])\\s*\\1$/.test(v);
+      // ::marker content, when given, replaces list-style-type and list-style-image; none and an empty or blank string paint nothing
+      let marker = '';
+      if (!['none', 'normal'].includes(m.content)) marker = /^url\\(/.test(m.content) || blank(m.content) ? '' : m.content;
+      else if (m.content === 'normal' && s.listStyleImage === 'none' && s.listStyleType !== 'none' && !blank(s.listStyleType)) marker = s.listStyleType;
+      if (marker && (m.color !== s.color || !text)) found.push(['marker', marker]);    // with no text of its own, nothing else of the item is judged
+    }
     if (text) for (const [pseudo, reason] of [['::first-letter', 'first_letter'], ['::first-line', 'first_line']]) {
       const c = getComputedStyle(el, pseudo);
       if (c.color !== s.color || c.webkitTextFillColor !== s.webkitTextFillColor) found.push([reason, text]);
