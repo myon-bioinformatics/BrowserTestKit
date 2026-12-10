@@ -525,7 +525,7 @@ _CONTRAST = "async (root, opts) => {" + _QJS + """
       let marker = '';
       if (!['none', 'normal'].includes(m.content)) marker = /^url\\(/.test(m.content) || blank(m.content) ? '' : m.content;
       else if (m.content === 'normal' && s.listStyleImage === 'none' && s.listStyleType !== 'none' && !blank(s.listStyleType)) marker = s.listStyleType;
-      if (marker && m.color !== s.color) found.push(['marker', marker]);
+      if (marker && (m.color !== s.color || !text)) found.push(['marker', marker]);    // with no text of its own, nothing else of the item is judged
     }
     if (text) for (const [pseudo, reason] of [['::first-letter', 'first_letter'], ['::first-line', 'first_line']]) {
       const c = getComputedStyle(el, pseudo);
