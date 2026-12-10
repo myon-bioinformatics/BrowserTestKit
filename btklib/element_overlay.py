@@ -22,7 +22,7 @@ Exit codes: 0 OK; 1 assertion failure or no search match; 2 usage or input error
 """
 from __future__ import annotations
 
-import argparse, html, json, math, re, sys, unicodedata
+import argparse, html, json, math, random, re, sys, unicodedata
 from decimal import Decimal, localcontext, ROUND_HALF_UP
 from typing import Any, Dict, List, NamedTuple, Optional, Union
 
@@ -521,6 +521,156 @@ def mark_svg(marks: List[Dict[str, Any]], viewport: Union[tuple, list], *, attri
                 f'viewBox="0 -{num(band_height)} {num(vw)} {num(vh + band_height)}">{dim}{"".join(layers)}{band}</svg>')
     return (f'<svg xmlns="http://www.w3.org/2000/svg"{attributes} width="{num(vw)}" height="{num(vh)}" '
             f'viewBox="0 0 {num(vw)} {num(vh)}">{dim}{"".join(layers)}</svg>')
+
+
+def mark_to_strokes(mark: Dict[str, Any], *, steps: int = 24) -> List[List[tuple[float, float]]]:
+    """Convert one mark (box + shape + pad) into pen-plotter polyline strokes."""
+    if type(steps) is not int or not 4 <= steps <= 360:
+        raise ValueError("steps must be an integer in 4..360")
+    box = mark.get("box")
+    if not isinstance(box, dict):
+        raise ValueError("mark must contain a box dict")
+    bx, by, bw, bh = box.get("x"), box.get("y"), box.get("width"), box.get("height")
+    if not all(_finite_number(v) for v in (bx, by, bw, bh)) or bw <= 0 or bh <= 0:
+        raise ValueError("box coordinates must be finite with positive width and height")
+    pad = mark.get("pad", 8)
+    if type(pad) is not int or not 0 <= pad <= 64:
+        raise ValueError("pad must be an integer in 0..64")
+    shape = mark.get("shape", "rect")
+    if shape not in MARK_SHAPES:
+        raise ValueError(f"shape must be one of {MARK_SHAPES}")
+
+    x, y, w, h = float(bx) - pad, float(by) - pad, float(bw) + 2 * pad, float(bh) + 2 * pad
+    cx, cy = x + w / 2.0, y + h / 2.0
+    if shape == "ellipse":
+        rx, ry = w / math.sqrt(2.0), h / math.sqrt(2.0)
+        pts = [(cx + rx * math.cos(2.0 * math.pi * i / steps), cy + ry * math.sin(2.0 * math.pi * i / steps))
+               for i in range(steps + 1)]
+        return [pts]
+    if shape == "triangle":
+        return [[(cx, y - h), (x - w / 2.0, y + h), (x + w + w / 2.0, y + h), (cx, y - h)]]
+    if shape == "arrow":
+        width = mark.get("width", 4)
+        line = width if type(width) is int and 1 <= width <= 32 else 4
+        head, tail = 4.0 * line, 64.0
+        tip = x
+        end = tip - tail
+        return [
+            [(end, cy), (tip - head, cy)],
+            [(tip - head, cy - head / 2.0), (tip, cy), (tip - head, cy + head / 2.0)],
+        ]
+    return [[(x, y), (x + w, y), (x + w, y + h), (x, y + h), (x, y)]]
+
+
+def pen_draw_svg(
+    strokes: List[List[tuple[float, float]]],
+    viewport: Union[tuple, list],
+    *,
+    progress: float = 1.0,
+    jitter: float = 0.0,
+    seed: int = 0,
+    color: str = "#e53935",
+    width: int = 3,
+    show_pen: bool = True,
+    attributes: str = "",
+) -> str:
+    """Render pen-plotter polyline strokes up to ``progress`` in [0, 1] as SVG."""
+    if not isinstance(viewport, (tuple, list)) or len(viewport) != 2:
+        raise ValueError("viewport must be a 2-tuple (width, height)")
+    vw, vh = viewport[0], viewport[1]
+    if not _finite_number(vw) or not _finite_number(vh) or vw <= 0 or vh <= 0:
+        raise ValueError("viewport dimensions must be finite and positive")
+    if not _finite_number(progress) or not 0.0 <= float(progress) <= 1.0:
+        raise ValueError("progress must be a finite number in [0, 1]")
+    if not _finite_number(jitter) or not 0.0 <= float(jitter) <= 16.0:
+        raise ValueError("jitter must be a finite number in [0, 16]")
+    if type(seed) is not int:
+        raise ValueError("seed must be an integer")
+    if type(width) is not int or not 1 <= width <= 32:
+        raise ValueError("width must be an integer in 1..32")
+    if type(show_pen) is not bool:
+        raise ValueError("show_pen must be a bool")
+    colour = str(color)
+    if len(colour) not in (4, 7) or colour[0] != "#" or any(c not in "0123456789abcdefABCDEF" for c in colour[1:]):
+        raise ValueError("color must be #rgb or #rrggbb")
+    if not isinstance(strokes, list):
+        raise ValueError("strokes must be a list of polylines")
+
+    rng = random.Random(seed)
+    jit = float(jitter)
+    clean_strokes: List[List[tuple[float, float]]] = []
+    for stroke in strokes:
+        if not isinstance(stroke, (list, tuple)) or len(stroke) < 2:
+            raise ValueError("each stroke must have at least 2 points")
+        pts: List[tuple[float, float]] = []
+        for pt in stroke:
+            if not isinstance(pt, (list, tuple)) or len(pt) != 2 or not _finite_number(pt[0]) or not _finite_number(pt[1]):
+                raise ValueError("each point must be a pair of finite numbers")
+            px, py = float(pt[0]), float(pt[1])
+            if jit > 0.0:
+                px += rng.uniform(-jit, jit)
+                py += rng.uniform(-jit, jit)
+            pts.append((px, py))
+        clean_strokes.append(pts)
+
+    total_len = 0.0
+    seg_lengths: List[List[float]] = []
+    for pts in clean_strokes:
+        lens = [math.hypot(pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1]) for i in range(len(pts) - 1)]
+        seg_lengths.append(lens)
+        total_len += sum(lens)
+
+    target = float(progress) * total_len
+    drawn = 0.0
+    num = _svg_number
+    layers: List[str] = []
+    pen_pos: Optional[tuple[float, float]] = None
+    prev_end: Optional[tuple[float, float]] = None
+
+    for pts, lens in zip(clean_strokes, seg_lengths):
+        if drawn >= target and target < total_len:
+            break
+        if prev_end is not None:
+            layers.append(
+                f'<line x1="{num(prev_end[0])}" y1="{num(prev_end[1])}" '
+                f'x2="{num(pts[0][0])}" y2="{num(pts[0][1])}" '
+                f'stroke="{colour}" stroke-width="1" stroke-opacity="0.25" stroke-dasharray="4 4"/>'
+            )
+        partial: List[tuple[float, float]] = [pts[0]]
+        for i, seg_len in enumerate(lens):
+            p0, p1 = pts[i], pts[i + 1]
+            if drawn + seg_len <= target or target == total_len:
+                partial.append(p1)
+                drawn += seg_len
+                pen_pos = p1
+            else:
+                rem = max(0.0, target - drawn)
+                t = rem / seg_len if seg_len > 0.0 else 0.0
+                mid = (p0[0] + (p1[0] - p0[0]) * t, p0[1] + (p1[1] - p0[1]) * t)
+                partial.append(mid)
+                drawn = target
+                pen_pos = mid
+                break
+        if len(partial) >= 2:
+            d = "M" + " L".join(f"{num(px)} {num(py)}" for px, py in partial)
+            layers.append(
+                f'<path d="{d}" fill="none" stroke="{colour}" stroke-width="{width}" '
+                f'stroke-linecap="round" stroke-linejoin="round"/>'
+            )
+            prev_end = partial[-1]
+
+    if show_pen and pen_pos is not None and 0.0 < float(progress) < 1.0:
+        px, py = pen_pos
+        layers.append(
+            f'<circle cx="{num(px)}" cy="{num(py)}" r="{num(width + 3)}" '
+            f'fill="#ffffff" stroke="{colour}" stroke-width="2"/>'
+        )
+
+    return (
+        f'<svg xmlns="http://www.w3.org/2000/svg"{attributes} '
+        f'width="{num(float(vw))}" height="{num(float(vh))}" '
+        f'viewBox="0 0 {num(float(vw))} {num(float(vh))}">{"".join(layers)}</svg>'
+    )
 
 
 def render_svg_overlay(
