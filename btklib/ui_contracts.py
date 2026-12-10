@@ -28,12 +28,16 @@ contrast: the effective background of each text element is composited from its a
 (18pt = 24px, or 14pt = 18.67px and bold) needs `large` (default 3), the rest `normal` (default 4.5). Text on an image or gradient, under
 filters or blends, over a painted sibling or media, in a frame, a shadow root or a colour that is not sRGB cannot be known from
 styles: it is listed under `not_checked` with the count and an example, never counted as passing. `exclude` is a CSS selector.
+Text of an inactive control (disabled, aria-disabled, in a disabled fieldset, or the label of one) is exempt and counted. Text styles
+do not show (a shown placeholder, ::before / ::after content, a customised ::marker, ::first-letter / ::first-line colours, SVG
+text, a file input) is also listed under `not_checked`. text-shadow and text-stroke are ignored: colour alone is judged.
 Both quality contracts fail their observation check when no applicable element can be judged, including after exclusions.
 tap_target: `min` (default 40) CSS px in width and height, from the element or from a label that activates it (a 0x0 box
 fails), for `selector` (default TAP_SELECTOR). Inline links inside running text are exempt, as in WCAG 2.5.8. Focusable
 but not perceivable (opacity 0, no pointer events, aria-hidden, clipped, off the page) fails `tap_target_visible`; a
-target that crosses the right edge of the viewport fails `tap_target_reachable` (the 320px overflow); an element that is not
-rendered, disabled or inert is not a target: it is only counted, by reason, in the detail.
+target that crosses the right edge of the viewport fails `tap_target_reachable` (the 320px overflow). A hidden input (custom
+checkbox or radio) passes when a visible label operates it, unless it is aria-hidden. An element that is not
+rendered, disabled (also aria-disabled, or in a disabled fieldset) or inert is not a target: it is only counted, by reason, in the detail.
 
 CLI (offline, assert-late): check saved `ui-contract/1` records.
 

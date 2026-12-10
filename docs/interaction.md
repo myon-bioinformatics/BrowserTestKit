@@ -183,10 +183,10 @@ The pages need `<meta name="viewport" content="width=device-width, initial-scale
 | --- | --- |
 | `scope_present` | the scope matches an element |
 | `contrast_normal`, `contrast_large` | no judged text is below `normal` (4.5) / `large` (3) |
-| `contrast_observed` | at least one text element was judged across either size class |
+| `contrast_observed` | at least one text element was judged across either size class. The detail also counts the inactive text that was exempt |
 | `tap_target_observed` | at least one non-skipped target was judged; inline size-exempt targets still count for visibility and reachability |
 | `tap_target_size` | no judged target is smaller than `min` in width or height, in the element or in a label that activates it. 0x0 fails. 0.5px of layout rounding is allowed. Inline links inside running text are exempt (WCAG 2.5.8) and counted |
-| `tap_target_visible` | no target is focusable but not perceivable: opacity 0, `pointer-events: none`, `aria-hidden`, clipped (`clip`, `clip-path: inset(50%)`, an `overflow: hidden` ancestor that excludes it), or left of / above / right of the page |
+| `tap_target_visible` | no target is focusable but not perceivable: opacity 0, `pointer-events: none`, `aria-hidden`, clipped (`clip`, `clip-path: inset(50%)`, an `overflow: hidden` ancestor that excludes it), or left of / above / right of the page. A hidden input (a custom checkbox or radio: `opacity: 0`, `clip`, off-page, `pointer-events: none`) passes when a visible label with a box (wrapping it, or `for=`) is the target, and that label's own reach is the one checked; `aria-hidden` on a focusable input still fails |
 | `tap_target_reachable` | no target crosses the right edge of the layout viewport (the 320px overflow) |
 
 Plan keys: `scope`; `exclude` (a CSS selector left out, for example a skip link that is meant to be hidden until focused);
@@ -196,12 +196,16 @@ form controls, `summary`, and the usual interactive roles). A bad value is a fai
 Contrast is computed from computed styles: each ancestor's background and opacity form a group, the root group lands on a
 white canvas, and the text colour (alpha included) is painted on the result, so nested opacity is exact. The luminance maths is
 `element_overlay.contrast_ratio`, shared with `svg_text` (which keeps judging SVG text). Text that is not painted (display:none,
-visibility:hidden, opacity 0, 1px or off-page "screen reader only" text) is not judged. What styles cannot decide is **not
+visibility:hidden, opacity 0, 1px or off-page "screen reader only" text) is not judged. Large text is 18pt (24px) or 14pt (14 * 96 / 72 px) and bold; a computed font-size is read as the engine prints it (18.6667px or 18.666666px), with 0.001px of rounding allowed.
+
+**Inactive controls are exempt** (WCAG 1.4.3) and counted, not listed: text of a `:disabled` control, of anything inside `aria-disabled="true"`, of a disabled `<fieldset>`'s descendants (except those in its first `<legend>`, which HTML does not disable), and of a `<label>` whose control is inactive. `tap_target` skips the same controls (reason `disabled`), so the two contracts agree; `inert` is skipped only by `tap_target` (inert text is still visible, so it is still judged). Text that is hidden by `hidden`, `display:none`, a closed `<details>` or `content-visibility` is in neither contract.
+
+**Text that is painted but not in the text nodes** is listed under `not_checked` and never passed, by what it is: `placeholder` (a shown `::placeholder`), `generated_content` (`::before` / `::after` with a string, `attr()` or counter; an empty `""` decoration and an `url()` image are not text), `marker` (a `::marker` whose colour differs from its item's), `first_letter` / `first_line` (the pseudo-element's colour differs from its element's), `svg_text` (painted with `fill`, not `color`: `svg_text` judges it), `file_input` (the browser's own button and file name). They are not evaluated because the colour and the background of a pseudo-element can differ from the host's in ways computed styles of the host do not show, and each engine paints a placeholder with its own default opacity. **`text-shadow` and `-webkit-text-stroke` are ignored**: the text is judged by its colour alone, so a shadow or an outline never makes text pass, which is the conservative reading (a shadow that is itself dark enough to help is not credited). What styles cannot decide is **not
 checked, never passed**: the record's `not_checked` says how many text elements and gives an example under one of
 `background_image` (gradients and images, unless a later opaque layer covers them), `compositing` (filter, backdrop-filter,
 mix-blend-mode), `backdrop_media` / `backdrop_painted` (positioned text over an `<img>`/`<video>`/`<canvas>`/`<svg>` or over another
 element's background, found by hit-testing the middle of the text), `backdrop_unknown` (nothing could be hit there),
-`canvas_color_scheme` (a dark canvas under `color-scheme: dark`), `color_format` (not sRGB: lab, oklch, display-p3), and, for
+`canvas_color_scheme` (a dark canvas under `color-scheme: dark`), `color_format` (not sRGB: lab, oklch, display-p3), the text kinds above, and, for
 both contracts, `shadow_dom` (open shadow roots are not entered) and `iframe`. A record can therefore be `pass` with parts
 listed under `not_checked`; the CLI prints them. A quality record with zero judged elements fails its observation check even when the scope exists. An empty or entirely excluded scope is not evidence of quality; an all-unchecked or all-skipped scope also fails. Saved passing quality records must contain all required checks without duplicate names.
 

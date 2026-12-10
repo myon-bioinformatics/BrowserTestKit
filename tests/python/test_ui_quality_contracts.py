@@ -188,6 +188,24 @@ def test_contrast_groups_what_it_could_not_check_by_reason():
     assert uc.judge_contrast([_text(compositing=True, backdrop="media")])[1].keys() == {"compositing"}
 
 
+def test_inactive_text_is_counted_and_never_judged_or_listed():
+    gone = {"path": "button#off", "text": "無効", "skip": "inactive"}
+    checks, not_checked = uc.judge_contrast([_text(), gone, dict(gone, path="button#off2")])
+    assert checks == [("contrast_normal", True, "1 judged, 0 below 4.5:1"), ("contrast_large", True, "0 judged, 0 below 3:1"),
+                      ("contrast_observed", True, "1 judged of 3 text element(s); 2 inactive (exempt)")] and not_checked == {}
+    only = uc.judge_contrast([gone])[0]                       # nothing left to judge is not a pass
+    assert only[2] == ("contrast_observed", False, "0 judged of 1 text element(s); 1 inactive (exempt)")
+    assert uc.judge_contrast([_text(skip=None, unevaluated=None)])[0][-1] == ("contrast_observed", True, "1 judged of 1 text element(s)")   # the keys may be there, empty
+
+
+def test_text_that_styles_cannot_read_is_listed_by_what_it_is():
+    items = [_text(), {"path": "input#a", "text": "薄い", "unevaluated": "placeholder"}, {"path": "p#b", "text": "★", "unevaluated": "generated_content"},
+             {"path": "p#c", "text": "☆", "unevaluated": "generated_content"}]
+    checks, not_checked = uc.judge_contrast(items)
+    assert not_checked == {"placeholder": '1 text element(s), e.g. input#a "薄い"', "generated_content": '2 text element(s), e.g. p#b "★"'}
+    assert checks[-1] == ("contrast_observed", True, "1 judged of 4 text element(s)") and all(ok for _n, ok, _d in checks)
+
+
 def test_contrast_requires_at_least_one_judged_element():
     assert uc.judge_contrast([]) == ([("contrast_normal", True, "0 judged, 0 below 4.5:1"), ("contrast_large", True, "0 judged, 0 below 3:1"),
                                      ("contrast_observed", False, "0 judged of 0 text element(s)")], {})
