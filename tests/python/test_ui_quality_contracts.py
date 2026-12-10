@@ -548,7 +548,9 @@ CONTRAST_CASES = {            # section id → (failed checks, not_checked keys,
     "stack-order": (set(), {"backdrop_media"}, 0, 0), "center-narrow": (set(), {"backdrop_media"}, 0, 0),
     "gradient": (set(), {"background_image"}, 0, 0), "media": (set(), {"backdrop_media"}, 0, 0),
     "painted": (set(), {"backdrop_painted"}, 0, 0), "filter": (set(), {"compositing"}, 0, 0), "blend": (set(), {"compositing"}, 0, 0),
-    "shadow": (set(), {"shadow_dom"}, 0, 0), "frame": (set(), {"iframe"}, 0, 0), "format": (set(), {"color_format"}, 0, 0),
+    "shadow": (set(), {"shadow_dom"}, 0, 0), "frame": (set(), {"iframe"}, 0, 0),
+    "host": (set(), {"shadow_dom"}, 0, 0), "frame > iframe": (set(), {"iframe"}, 0, 0),
+    "format": (set(), {"color_format"}, 0, 0),
 }
 
 
@@ -668,6 +670,7 @@ TAP_CASES = {                  # section id → (failed checks at every width, t
     "custom-aria-hidden": ({"tap_target_visible"}, 1, {}), "custom-empty-label": ({"tap_target_visible"}, 1, {}),
     "clip-fixed": ({"tap_target_visible"}, 1, {}), "clip-path": ({"tap_target_visible"}, 3, {}),
     "shadow": (set(), 0, {}), "frame": (set(), 0, {}),
+    "host": (set(), 0, {}), "frame > iframe": (set(), 0, {}),
 }
 HIDDEN = {"custom-no-label": "opacity", "custom-hidden-label": "opacity", "custom-aria-hidden": "aria_hidden", "custom-empty-label": "opacity", "collapsed": "clipped", "transparent": "opacity", "no-pointer": "pointer_events", "aria-hidden": "aria_hidden",
           "sr-only": "clipped", "offscreen-left": "offscreen", "off-canvas": "offscreen"}
@@ -692,8 +695,8 @@ def test_tap_target_contract_on_fragments(browsers, browser_name, size):
             assert record["counts"]["observed"] == targets - sum(skipped.values())
             if scope in HIDDEN:
                 assert f"({HIDDEN[scope]}" in record["checks"][2]["detail"] or f", {HIDDEN[scope]}" in record["checks"][2]["detail"], (scope, record)
-            if scope in ("shadow", "frame"):
-                assert set(record["not_checked"]) == {"shadow_dom" if scope == "shadow" else "iframe"}
+            if scope in ("shadow", "frame", "host", "frame > iframe"):
+                assert set(record["not_checked"]) == {"shadow_dom" if scope in ("shadow", "host") else "iframe"}
             else:
                 assert "not_checked" not in record, scope
         # a button 520px wide crosses the edge of a narrow viewport (#413), not of a wide one

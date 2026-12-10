@@ -493,8 +493,9 @@ const inactive = (el) => {
   }
   return false;
 };
-const unseen = (root) => ({shadow: [...root.querySelectorAll('*')].filter((e) => e.shadowRoot).length,
-                           frames: root.querySelectorAll('iframe, frame').length});
+// The selected scope itself can be an unentered shadow host or frame.
+const unseen = (root) => ({shadow: Number(Boolean(root.shadowRoot)) + [...root.querySelectorAll('*')].filter((e) => e.shadowRoot).length,
+                           frames: Number(root.matches('iframe, frame')) + root.querySelectorAll('iframe, frame').length});
 """
 _CONTRAST = "async (root, opts) => {" + _QJS + """
   await document.fonts.ready;
