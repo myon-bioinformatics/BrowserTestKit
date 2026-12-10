@@ -616,11 +616,13 @@ def test_contrast_uses_page_coordinates_and_looks_at_the_middle_of_the_text(brow
                          "<p id=lx style='margin:400px 0 0 50px;width:100px;color:#eee'>左</p><p id=ly style='margin:-300px 0 0 400px;width:100px;color:#eee'>上</p></div></body>")
         page.evaluate("window.scrollTo(200, 300)")
         assert [_failed(_record(page, "contrast", scope)) for scope in ("lx", "ly")] == [{"contrast_normal"}] * 2
-        # a box whose right or bottom edge is 1px inside the page is painted; at 0 it is not (nor is one 1px wide or high)
+        # A box 1px inside the page is observed; at 0 no text is judged.
+        # An empty observation is not a successful contrast test.
         page.set_content(f"{HEAD}<body style='margin:0;color:#eee'><p id=r1 style='margin:0 0 0 -99px;width:100px;height:20px'>右</p>"
                          "<p id=r0 style='margin:0 0 0 -100px;width:100px;height:20px'>零</p></body>")
-        assert _failed(_record(page, "contrast", "r1")) == {"contrast_normal"} and _failed(_record(page, "contrast", "r0")) == set()
-        for id_, up, want in (("b1", 19, {"contrast_normal"}), ("b0", 20, set())):
+        assert _failed(_record(page, "contrast", "r1")) == {"contrast_normal"}
+        assert _failed(_record(page, "contrast", "r0")) == {"contrast_observed"}
+        for id_, up, want in (("b1", 19, {"contrast_normal"}), ("b0", 20, {"contrast_observed"})):
             page.set_content(f"{HEAD}<body style='margin:0;color:#eee'><p id={id_} style='margin:-{up}px 0 0;height:20px'>下</p></body>")
             assert _failed(_record(page, "contrast", id_)) == want, id_
     finally:
