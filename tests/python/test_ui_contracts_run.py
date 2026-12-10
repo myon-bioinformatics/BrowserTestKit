@@ -10,7 +10,7 @@ import types
 
 import pytest
 
-from test_ui_contracts import FIXTURES, uc
+from test_ui_contracts import ENGINES, FIXTURES, uc
 
 CONTRAST = FIXTURES / "contrast-cases.html"
 TAP = FIXTURES / "tap-target-cases.html"
@@ -215,8 +215,13 @@ def test_run_fails_on_a_failed_contract_and_takes_options(capsys):
         assert uc.main(argv + ["--exclude", exclude] * (exclude is not None)) == want
         assert capsys.readouterr().out == ("pass" if want == 0 else "fail") + " tap_target css:#transparent chromium 390x844" + (
             "" if want == 0 else " (tap_target_visible)") + "\n"
-    code = uc.main(["run", str(TAP), "--scope", "css:#shadow", "--contract", "tap_target", "--size", "320x568", "--browser", "firefox"])
-    assert code == 0 and capsys.readouterr().out == "pass tap_target css:#shadow firefox 320x568 (not checked: shadow_dom)\n"
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize("browser_name", ENGINES)
+def test_run_takes_the_browser_option(capsys, browser_name):
+    code = uc.main(["run", str(TAP), "--scope", "css:#shadow", "--contract", "tap_target", "--size", "320x568", "--browser", browser_name])
+    assert code == 0 and capsys.readouterr().out == f"pass tap_target css:#shadow {browser_name} 320x568 (not checked: shadow_dom)\n"
 
 
 @pytest.mark.browser
