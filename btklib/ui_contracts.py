@@ -25,7 +25,7 @@ any fragment of it (`scope`, default css:body), as it stands, and are meant to r
 
 contrast: the effective background of each text element is composited from its ancestors' computed colours
 (group opacity included) on a white canvas; the text colour's alpha and opacity are applied the same way. Large text
-(24px, or 18.66px and bold) needs `large` (default 3), the rest `normal` (default 4.5). Text on an image or gradient, under
+(18pt = 24px, or 14pt = 18.67px and bold) needs `large` (default 3), the rest `normal` (default 4.5). Text on an image or gradient, under
 filters or blends, over a painted sibling or media, in a frame, a shadow root or a colour that is not sRGB cannot be known from
 styles: it is listed under `not_checked` with the count and an example, never counted as passing. `exclude` is a CSS selector.
 Both quality contracts fail their observation check when no applicable element can be judged, including after exclusions.
@@ -454,7 +454,8 @@ def _gesture(run: _Run) -> None:
 # ─── post-render quality: contrast and tap_target ────────────────────────────────────────────────────
 
 NORMAL_RATIO, LARGE_RATIO = 4.5, 3.0                  # WCAG 1.4.3 (AA)
-LARGE_PX, LARGE_BOLD_PX, BOLD_WEIGHT = 24.0, 18.66, 700  # 18pt, and 14pt bold, in CSS px
+LARGE_PX, LARGE_BOLD_PX, BOLD_WEIGHT = 18 * 96 / 72, 14 * 96 / 72, 700  # 18pt, and 14pt bold, in CSS px (96 px per inch, 72 pt per inch)
+FONT_SIZE_ROUNDING_PX = 0.001  # engines print a computed font-size with 4 to 6 decimals (14pt is 18.6667px or 18.666666px)
 TAP_MIN_PX, SIZE_TOLERANCE_PX = 40, 0.5               # WCAG 2.5.8 asks 24px, 2.5.5 asks 44px; half a pixel is layout rounding
 LISTED = 5                                            # offenders named in a check's detail
 TAP_SELECTOR = ", ".join([
@@ -475,6 +476,15 @@ const describe = (el) => {
   }
   return parts.join(' > ');
 };
+// A control the user cannot operate: disabled (alone, or through a disabled fieldset, except in its first legend) or aria-disabled.
+const inactive = (el) => {
+  if (el.matches(':disabled') || el.closest('[aria-disabled="true"]')) return true;
+  for (let f = el.closest('fieldset:disabled'); f; f = f.parentElement && f.parentElement.closest('fieldset:disabled')) {
+    const legend = [...f.children].find((c) => c.localName === 'legend');
+    if (!legend || !legend.contains(el)) return true;
+  }
+  return false;
+};
 const unseen = (root) => ({shadow: [...root.querySelectorAll('*')].filter((e) => e.shadowRoot).length,
                            frames: root.querySelectorAll('iframe, frame').length});
 """
@@ -491,14 +501,38 @@ _CONTRAST = "async (root, opts) => {" + _QJS + """
   const opaque = (t) => /^rgb\\(/.test(t.backgroundColor) && t.backgroundImage === 'none';
   const scheme = style(document.documentElement).colorScheme || '';
   const darkCanvas = /\\bdark\\b/.test(scheme) && (!/\\blight\\b/.test(scheme) || matchMedia('(prefers-color-scheme: dark)').matches);
+  // What is painted as text but that styles and text nodes do not tell: listed as not_checked, never judged.
+  const unevaluated = (el, s, text) => {
+    const found = [];
+    if (el.matches(':placeholder-shown') && (el.getAttribute('placeholder') || '').trim()) found.push(['placeholder', el.getAttribute('placeholder')]);
+    if (el.matches('input[type=file]')) found.push(['file_input', 'file input']);
+    for (const pseudo of ['::before', '::after']) {
+      const c = getComputedStyle(el, pseudo).content;
+      if (!['none', 'normal', '""', "''", '-moz-alt-content'].includes(c) && !/^url\\(/.test(c)) found.push(['generated_content', pseudo + ' ' + c]);
+    }
+    if (s.display === 'list-item' && s.listStyleType !== 'none' && getComputedStyle(el, '::marker').color !== s.color) found.push(['marker', s.listStyleType]);
+    if (text) for (const [pseudo, reason] of [['::first-letter', 'first_letter'], ['::first-line', 'first_line']]) {
+      const c = getComputedStyle(el, pseudo);
+      if (c.color !== s.color || c.webkitTextFillColor !== s.webkitTextFillColor) found.push([reason, text]);
+    }
+    return found;
+  };
   const x0 = scrollX, y0 = scrollY, items = [];
   for (const el of [root, ...root.querySelectorAll('*')]) {
-    const text = ownText(el) || faceText(el).trim();
-    if (!text || (opts.exclude && el.closest(opts.exclude))) continue;
+    if (opts.exclude && el.closest(opts.exclude)) continue;
     const s = style(el);
+    let text = ownText(el) || faceText(el).trim();
+    const extra = unevaluated(el, s, text);
+    if (text && el instanceof SVGElement) { extra.push(['svg_text', text]); text = ''; }    // painted with fill, not color
+    if (!text && !extra.length) continue;
     if (s.visibility !== 'visible' || !el.checkVisibility()) continue;
     let r = el.getBoundingClientRect();
     if (r.width <= 1 || r.height <= 1 || r.right + scrollX <= 0 || r.bottom + scrollY <= 0) continue;   // not painted, or visually hidden
+    const label = el.closest('label');
+    if (inactive(el) || (label && label.control && inactive(label.control))) {    // WCAG 1.4.3: inactive components are exempt
+      items.push({path: describe(el), text: (text || extra[0][1]).slice(0, 40), skip: 'inactive'});
+      continue;
+    }
     const chain = [];
     let compositing = false, cover = null, lifted = false;
     for (let n = el; n; n = n.parentElement) {
@@ -510,6 +544,8 @@ _CONTRAST = "async (root, opts) => {" + _QJS + """
       else lifted = lifted || t.position !== 'static' || t.transform !== 'none' || t.translate !== 'none';
     }
     if (chain.some((c) => c.opacity === 0)) continue;
+    for (const [reason, what] of extra) items.push({path: describe(el), text: what.slice(0, 40), unevaluated: reason});
+    if (!text) continue;
     let backdrop = null;
     if (lifted) {    // text that can sit over something else: look at what is really painted under its middle
       let cx = r.left + r.width / 2, cy = r.top + r.height / 2;
@@ -538,20 +574,9 @@ _TAP = "async (root, opts) => {" + _QJS + """
   const width = document.documentElement.clientWidth, round = (v) => Math.round(v * 100) / 100;
   const found = new Set(root.matches(opts.selector) ? [root] : []);
   root.querySelectorAll(opts.selector).forEach((e) => found.add(e));
-  const items = [];
-  for (const el of found) {
-    if (opts.exclude && el.closest(opts.exclude)) continue;
-    const item = {path: describe(el), name: (el.getAttribute('aria-label') || el.textContent || el.value || el.title || '').replace(/\\s+/g, ' ').trim().slice(0, 30),
-                  boxes: [], inline: false, skip: null, hidden: [], overflow: null};
-    items.push(item);
-    if (!el.checkVisibility({visibilityProperty: true})) { item.skip = 'not_rendered'; continue; }
-    if (el.matches(':disabled')) { item.skip = 'disabled'; continue; }
-    if (el.closest('[inert]')) { item.skip = 'inert'; continue; }
+  // Why an element cannot be perceived or operated where it is (page coordinates, so a scrolled page reads the same), and how far it crosses the right edge.
+  const seen = (el) => {
     const s = style(el), r = el.getBoundingClientRect(), page = {left: r.left + scrollX, right: r.right + scrollX, bottom: r.bottom + scrollY};
-    const labels = [...(el.labels || [])].filter((l) => l.checkVisibility());
-    item.boxes = [el, ...labels].map((e) => { const b = e.getBoundingClientRect(); return [round(b.width), round(b.height)]; });
-    item.inline = s.display === 'inline' && !!el.parentElement &&
-      [...el.parentElement.childNodes].some((c) => c.nodeType === 3 && c.nodeValue.trim() !== '');
     let invisible = false, clipped = false, scroller = false;
     for (let n = el; n; n = n.parentElement) invisible = invisible || Number(style(n).opacity) === 0;
     for (let n = el.parentElement; n && n !== document.body && n !== document.documentElement; n = n.parentElement) {
@@ -560,12 +585,34 @@ _TAP = "async (root, opts) => {" + _QJS + """
       scroller = true;
       if ([x, y].some((v) => v === 'hidden' || v === 'clip') && (r.left >= a.right || r.right <= a.left || r.top >= a.bottom || r.bottom <= a.top)) clipped = true;
     }
-    if (invisible) item.hidden.push('opacity');
-    if (s.pointerEvents === 'none') item.hidden.push('pointer_events');
-    if (el.closest('[aria-hidden="true"]')) item.hidden.push('aria_hidden');
-    if (clipped || (s.clip !== 'auto' && ['absolute', 'fixed'].includes(s.position)) || /^inset\\((?:50|100)%/.test(s.clipPath)) item.hidden.push('clipped');
-    if (!scroller && (page.right <= 0 || page.bottom <= 0 || page.left >= width)) item.hidden.push('offscreen');
-    if (!scroller && page.left < width && page.right > width + 1) item.overflow = round(page.right - width);
+    const hidden = [];
+    if (invisible) hidden.push('opacity');
+    if (s.pointerEvents === 'none') hidden.push('pointer_events');
+    if (el.closest('[aria-hidden="true"]')) hidden.push('aria_hidden');
+    if (clipped || (s.clip !== 'auto' && ['absolute', 'fixed'].includes(s.position)) || /^inset\\((?:50|100)%/.test(s.clipPath)) hidden.push('clipped');
+    if (!scroller && (page.right <= 0 || page.bottom <= 0 || page.left >= width)) hidden.push('offscreen');
+    return {hidden, overflow: !scroller && page.left < width && page.right > width + 1 ? round(page.right - width) : null};
+  };
+  const items = [];
+  for (const el of found) {
+    if (opts.exclude && el.closest(opts.exclude)) continue;
+    const item = {path: describe(el), name: (el.getAttribute('aria-label') || [...(el.labels || [])].map((l) => l.textContent).join(' ') || el.textContent || el.value || el.title || '').replace(/\\s+/g, ' ').trim().slice(0, 30),
+                  boxes: [], inline: false, skip: null, hidden: [], overflow: null};
+    items.push(item);
+    if (!el.checkVisibility({visibilityProperty: true})) { item.skip = 'not_rendered'; continue; }
+    if (inactive(el)) { item.skip = 'disabled'; continue; }
+    if (el.closest('[inert]')) { item.skip = 'inert'; continue; }
+    const labels = [...(el.labels || [])].filter((l) => l.checkVisibility());
+    item.boxes = [el, ...labels].map((e) => { const b = e.getBoundingClientRect(); return [round(b.width), round(b.height)]; });
+    item.inline = style(el).display === 'inline' && !!el.parentElement &&
+      [...el.parentElement.childNodes].some((c) => c.nodeType === 3 && c.nodeValue.trim() !== '');
+    const own = seen(el);
+    item.hidden = own.hidden;
+    item.overflow = own.overflow;
+    if (own.hidden.some((h) => h !== 'aria_hidden')) {    // a hidden input is operated through its visible label (custom checkbox, radio)
+      const via = labels.filter((l) => l.getBoundingClientRect().width > 0 && l.getBoundingClientRect().height > 0).map(seen).find((v) => !v.hidden.length);
+      if (via) { item.hidden = own.hidden.filter((h) => h === 'aria_hidden'); item.overflow = via.overflow; }
+    }
   }
   return {items, width, ...unseen(root)};
 }"""
@@ -647,8 +694,8 @@ def _undetermined(item, layers):
 
 
 def is_large(size, weight) -> bool:
-    """WCAG large text: 18pt (24px), or 14pt (18.66px) and bold."""
-    return size >= LARGE_PX or (size >= LARGE_BOLD_PX and weight >= BOLD_WEIGHT)
+    """WCAG large text: 18pt (24px), or 14pt (18.67px) and bold; `size` is as an engine reports it, so a rounding of 0.001px is allowed."""
+    return size + FONT_SIZE_ROUNDING_PX >= LARGE_PX or (size + FONT_SIZE_ROUNDING_PX >= LARGE_BOLD_PX and weight >= BOLD_WEIGHT)
 
 
 def _hex(rgb):
@@ -664,8 +711,14 @@ def _listing(rows):
 def judge_contrast(items, normal=NORMAL_RATIO, large=LARGE_RATIO):
     """Observed text elements → ([(check name, ok, detail)], not_checked). Pure: the page is not needed."""
     judged = {"normal": [], "large": []}
-    unchecked = {}
+    unchecked, skipped = {}, 0
     for item in items:
+        if item.get("skip"):                       # an inactive control: exempt from WCAG 1.4.3, counted
+            skipped += 1
+            continue
+        if item.get("unevaluated"):                # painted as text but not readable from the text nodes and styles
+            unchecked.setdefault(item["unevaluated"], []).append(item)
+            continue
         text, layers = parse_color(item["color"]), [(parse_color(l["bg"]), l["opacity"], l["image"]) for l in item["chain"]]
         reason = "color_format" if text is None or any(c is None for c, _o, _i in layers) else _undetermined(item, layers)
         if reason:
@@ -679,7 +732,7 @@ def judge_contrast(items, normal=NORMAL_RATIO, large=LARGE_RATIO):
         listing = [f"{i['path']} \"{i['text']}\" {math.floor(ratio * 100) / 100:.2f}:1 ({_hex(ink)} on {_hex(ground)})" for i, ratio, ink, ground in bad]
         checks.append((f"contrast_{kind}", not bad, f"{len(judged[kind])} judged, {len(bad)} below {limit:g}:1" + (": " + _listing(listing) if bad else "")))
     observed = sum(len(rows) for rows in judged.values())
-    checks.append(("contrast_observed", observed > 0, f"{observed} judged of {len(items)} text element(s)"))
+    checks.append(("contrast_observed", observed > 0, f"{observed} judged of {len(items)} text element(s)" + (f"; {skipped} inactive (exempt)" if skipped else "")))
     return checks, {reason: f"{len(group)} text element(s), e.g. {group[0]['path']} \"{group[0]['text']}\"" for reason, group in unchecked.items()}
 
 

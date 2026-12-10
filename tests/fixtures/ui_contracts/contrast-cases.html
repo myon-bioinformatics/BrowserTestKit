@@ -9,6 +9,14 @@ section[id^=ok-]{outline:0}
 .rel{position:relative;height:60px}
 .abs{position:absolute;left:8px;top:8px;margin:0}
 .under{position:absolute;inset:0}
+.ph::placeholder{color:#ccc;opacity:1}
+.g::before{content:"★ ";color:#eee}
+.g::after{content:attr(data-after);color:#eee}
+.d::before{content:"";display:block;width:8px;height:8px;background:#eee}
+.u::before{content:url(data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7)}
+.mk li::marker{color:#eee}
+.fl::first-letter{color:#eee}
+.fn::first-line{color:#eee}
 .pic{position:absolute;left:0;top:0}
 </style></head>
 <body>
@@ -75,6 +83,22 @@ section[id^=ok-]{outline:0}
 <section id="ok-translucent-card"><div class="rel" style="background:rgba(0,0,0,.6)"><p class="abs" style="color:#fff">半透明の親の上の白い文字</p></div></section>
 <section id="ok-margin-overlap"><img alt="" style="display:block" width="200" height="60" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"><p style="margin:-30px 0 0;color:#222">負のマージンで画像に重なる文字</p></section>
 <section id="center-narrow"><div class="rel" style="width:100px"><img alt="" style="position:absolute;left:45px;top:25px" width="10" height="10" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"><p class="abs" style="left:0;top:0;width:100px;height:60px">中央だけ画像</p></div></section>
+<section id="ok-inactive"><p>操作できる文字だけが判定される。</p>
+  <button disabled>無効なボタン</button> <button aria-disabled="true" style="color:#ccc;background:#fff">aria-disabled のボタン</button>
+  <input value="無効な入力" disabled> <label for="d1" style="color:#ccc">無効な入力のラベル</label><input id="d1" disabled>
+  <div aria-disabled="true"><span style="color:#ccc">aria-disabled の中</span></div>
+  <fieldset disabled><legend style="color:#222">凡例</legend><p style="color:#ccc">無効な fieldset の中</p><input value="中の入力" style="color:#ccc"></fieldset></section>
+<section id="inactive-legend"><button disabled>無効</button> <button style="color:#ccc;background:#fff">有効だが薄い</button>
+  <fieldset disabled><legend style="color:#bbb">先頭の legend は無効にならない</legend><p style="color:#bbb">無効</p><legend style="color:#bbb">二つ目の legend</legend></fieldset></section>
+<section id="inert-judged"><div inert><p style="color:#bbb">inert でも見えている文字は判定する</p></div></section>
+<section id="lg-14pt"><p style="font-size:14pt;font-weight:700;color:#8a8a8a">14pt の太字（3.45:1、大きい文字）</p><p style="font-size:14pt;color:#8a8a8a">14pt の通常（普通の文字）</p></section>
+<section id="placeholder"><p>観測用の文字</p><input class="ph" placeholder="薄いプレースホルダー" style="color:#222"> <textarea class="ph" placeholder="薄い説明" style="color:#222"></textarea>
+  <input class="ph" placeholder="値があれば出ない" value="値" style="color:#222"></section>
+<section id="generated"><p class="g" data-after="後ろ">本文</p><p class="d">飾りの箱だけ</p><p class="u">画像だけ</p></section>
+<section id="marker"><ul class="mk"><li style="color:#222">薄い印の項目</li></ul><ul><li>既定の印の項目</li></ul></section>
+<section id="first-letter"><p class="fl">先頭の一字だけ薄い文</p><p class="fn">一行目だけ薄い文。</p></section>
+<section id="svg-text"><p>観測用の文字</p><svg width="200" height="30"><text x="4" y="20" fill="#eee">SVG の文字</text></svg></section>
+<section id="file-input"><p>観測用の文字</p><input type="file"></section>
 <section id="shadow"><div id="host"></div></section>
 <section id="frame"><iframe title="枠" srcdoc="<p>枠の中の文字</p>" width="200" height="40"></iframe></section>
 <section id="format"><p style="color:color(display-p3 1 0 0)">sRGB ではない色の文字</p></section>

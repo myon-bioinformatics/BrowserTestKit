@@ -42,10 +42,13 @@ def test_parse_color_refuses_everything_else(text):
     assert uc.parse_color(text) is None
 
 
-def test_large_text_is_24px_or_18_66px_bold():
+def test_large_text_is_18pt_or_14pt_bold_in_css_px():
+    assert (uc.LARGE_PX, uc.LARGE_BOLD_PX) == (24.0, 14 * 96 / 72) and uc.LARGE_BOLD_PX == 18.666666666666668   # exactly 18pt and 14pt
     assert uc.is_large(24, 400) and uc.is_large(24.01, 100) and not uc.is_large(23.99, 400)
-    assert uc.is_large(18.66, 700) and uc.is_large(30, 900) and not uc.is_large(18.65, 700)
-    assert not uc.is_large(18.66, 699) and not uc.is_large(16, 700) and not uc.is_large(18.66, 400)
+    assert uc.is_large(14 * 96 / 72, 700) and uc.is_large(30, 900) and not uc.is_large(18.66, 700)             # 18.66px is a hair under 14pt
+    assert uc.is_large(18.6667, 700) and uc.is_large(18.666666, 700) and uc.is_large(23.9995, 400)           # what engines print for 14pt and 18pt
+    assert not uc.is_large(18.665, 700) and not uc.is_large(23.99, 400) and not uc.is_large(23.9985, 400)    # but not a hundredth less
+    assert not uc.is_large(14 * 96 / 72, 699) and not uc.is_large(16, 700) and not uc.is_large(14 * 96 / 72, 400)
 
 
 def _px(top, below=(0.0, 0.0, 0.0, 0.0)):
@@ -389,7 +392,11 @@ CONTRAST_CASES = {            # section id → (failed checks, not_checked keys,
     "large-low": ({"contrast_large"}, set(), 0, 1), "bold-low": ({"contrast_normal", "contrast_large"}, set(), 1, 1),
     "alpha": ({"contrast_normal"}, set(), 1, 0), "faded": ({"contrast_normal"}, set(), 1, 0),
     "dark-on-dark": ({"contrast_normal"}, set(), 1, 0), "nested": ({"contrast_normal"}, set(), 1, 0),
-    "input-low": ({"contrast_normal"}, set(), 1, 0), "thin": ({"contrast_normal"}, set(), 2, 0), "fill": ({"contrast_normal"}, set(), 1, 0),
+    "input-low": ({"contrast_normal"}, set(), 1, 0),
+    "ok-inactive": (set(), set(), 2, 0), "inactive-legend": ({"contrast_normal"}, set(), 2, 0), "inert-judged": ({"contrast_normal"}, set(), 1, 0),
+    "lg-14pt": ({"contrast_normal"}, set(), 1, 1), "placeholder": (set(), {"placeholder"}, 2, 0),
+    "generated": (set(), {"generated_content"}, 3, 0), "marker": (set(), {"marker"}, 2, 0),
+    "first-letter": (set(), {"first_letter", "first_line"}, 2, 0), "svg-text": (set(), {"svg_text"}, 1, 0), "file-input": (set(), {"file_input"}, 1, 0), "thin": ({"contrast_normal"}, set(), 2, 0), "fill": ({"contrast_normal"}, set(), 1, 0),
     "long": ({"contrast_normal"}, set(), 1, 0), "ok-covered": (set(), set(), 1, 0), "ok-translucent-card": (set(), set(), 1, 0),
     "ok-margin-overlap": (set(), set(), 1, 0),
     "backdrop": (set(), {"compositing"}, 0, 0), "media-types": (set(), {"backdrop_media", "iframe"}, 0, 0),
@@ -420,6 +427,21 @@ def test_contrast_contract_on_fragments(browsers, browser_name, size):
         low = _record(page, "contrast", "low")["checks"][1]["detail"]
         assert low == '1 judged, 1 below 4.5:1: section#low > p "薄い文字（#999、2.85:1）" 2.84:1 (#999999 on #ffffff)'
         assert _record(page, "contrast", "nested")["checks"][1]["detail"].endswith('3.97:1 (#ffffff on #808080)')
+        # inactive controls are exempt and counted; the first legend of a disabled fieldset, and inert text, are not inactive
+        assert _record(page, "contrast", "ok-inactive")["checks"][3] == {"name": "contrast_observed", "ok": True, "detail": "2 judged of 9 text element(s); 7 inactive (exempt)"}
+        assert _record(page, "contrast", "inactive-legend")["checks"][3]["detail"] == "2 judged of 5 text element(s); 3 inactive (exempt)"
+        assert _record(page, "contrast", "inert-judged")["checks"][3]["detail"] == "1 judged of 1 text element(s)"
+        # text that styles cannot tell is listed with what it is, never passed
+        for scope, key, want in (
+                ("placeholder", "placeholder", '2 text element(s), e.g. section#placeholder > input.ph "薄いプレースホルダー"'),
+                ("generated", "generated_content", '2 text element(s), e.g. section#generated > p.g "::before "★ ""'),
+                ("marker", "marker", '1 text element(s), e.g. section#marker > ul.mk > li "disc"'),
+                ("first-letter", "first_letter", '1 text element(s), e.g. section#first-letter > p.fl "先頭の一字だけ薄い文"'),
+                ("first-letter", "first_line", '1 text element(s), e.g. section#first-letter > p.fn "一行目だけ薄い文。"'),
+                ("svg-text", "svg_text", '1 text element(s), e.g. section#svg-text > svg > text "SVG の文字"'),
+                ("file-input", "file_input", '1 text element(s), e.g. section#file-input > input "file input"')):
+            assert _record(page, "contrast", scope)["not_checked"][key] == want, (scope, key)
+        assert _record(page, "contrast", "lg-14pt")["checks"][2]["detail"] == "1 judged, 0 below 3:1"          # 14pt bold is large
         assert _record(page, "contrast", "long")["checks"][1]["detail"].split('"')[1] == "0123456789" * 4          # 40 characters of the text
         assert _record(page, "contrast", "thin")["checks"][1]["detail"].startswith("2 judged, 2 below 4.5:1: ")
         for scope, key, count in (("media-types", "backdrop_media", 6), ("lift-kinds", "backdrop_painted", 4), ("painted-kinds", "backdrop_painted", 2)):
@@ -484,17 +506,19 @@ def test_contrast_reads_the_canvas_and_the_overlap_of_positioned_text(browsers, 
 
 TAP_CASES = {                  # section id → (failed checks at every width, targets, skipped by reason)
     "ok-sizes": (set(), 5, {}), "ok-label": (set(), 1, {}), "ok-inline": (set(), 1, {}), "ok-inline-first": (set(), 1, {}),
-    "ok-skipped": (set(), 9, {"disabled": 2, "not_rendered": 5, "inert": 1}), "ok-absolute": (set(), 1, {}), "ok-scroller": (set(), 3, {}),
+    "ok-skipped": (set(), 14, {"disabled": 6, "not_rendered": 5, "inert": 1}), "ok-absolute": (set(), 1, {}), "ok-scroller": (set(), 3, {}),
     "small": ({"tap_target_size"}, 2, {}), "zero": ({"tap_target_size"}, 1, {}), "collapsed": ({"tap_target_visible"}, 1, {}),
     "transparent": ({"tap_target_visible"}, 1, {}), "no-pointer": ({"tap_target_visible"}, 1, {}), "aria-hidden": ({"tap_target_visible"}, 1, {}),
     "sr-only": ({"tap_target_size", "tap_target_visible"}, 1, {}), "offscreen-left": ({"tap_target_visible"}, 1, {}),
     "off-canvas": ({"tap_target_visible"}, 1, {}), "roles": ({"tap_target_size"}, 24, {"not_rendered": 1}),
-    "inline-alone": ({"tap_target_size"}, 1, {}), "inline-block": ({"tap_target_size"}, 1, {}), "names": (set(), 4, {}),
+    "inline-alone": ({"tap_target_size"}, 1, {}), "inline-block": ({"tap_target_size"}, 1, {}), "names": (set(), 5, {}),
     "clip-x": ({"tap_target_visible"}, 1, {}), "clip-overflow": ({"tap_target_visible"}, 1, {}), "adjacent": ({"tap_target_visible"}, 5, {}),
+    "ok-custom-controls": (set(), 4, {}), "custom-no-label": ({"tap_target_visible"}, 1, {}), "custom-hidden-label": ({"tap_target_visible"}, 1, {}),
+    "custom-aria-hidden": ({"tap_target_visible"}, 1, {}), "custom-empty-label": ({"tap_target_visible"}, 1, {}),
     "clip-fixed": ({"tap_target_visible"}, 1, {}), "clip-path": ({"tap_target_visible"}, 3, {}),
     "shadow": (set(), 0, {}), "frame": (set(), 0, {}),
 }
-HIDDEN = {"collapsed": "clipped", "transparent": "opacity", "no-pointer": "pointer_events", "aria-hidden": "aria_hidden",
+HIDDEN = {"custom-no-label": "opacity", "custom-hidden-label": "opacity", "custom-aria-hidden": "aria_hidden", "custom-empty-label": "opacity", "collapsed": "clipped", "transparent": "opacity", "no-pointer": "pointer_events", "aria-hidden": "aria_hidden",
           "sr-only": "clipped", "offscreen-left": "offscreen", "off-canvas": "offscreen"}
 
 
@@ -526,6 +550,13 @@ def test_tap_target_contract_on_fragments(browsers, browser_name, size):
         if width < 520:
             assert overflow["checks"][3]["detail"] == (f'1 judged, 1 cross the right edge of the {width}px viewport: '
                                                        f'section#overflow > button "幅 520px のボタン" by {520 + 12 - width}px')
+        # a hidden input is judged through its visible label, but a focusable aria-hidden one stays a failure, and the label's own reach counts
+        assert _record(page, "tap_target", "custom-aria-hidden")["checks"][2]["detail"].endswith("(aria_hidden)")
+        custom = _record(page, "tap_target", "custom-overflow")
+        assert _failed(custom) == ({"tap_target_reachable"} if width < 520 else set())
+        if width < 520:
+            assert custom["checks"][3]["detail"].endswith(f'input#co1 "幅 520px の label" by {520 + 12 - width}px')
+        assert _record(page, "tap_target", "ok-custom-controls")["checks"][1]["detail"].startswith("4 targets: 4 judged, ")
         assert _record(page, "tap_target", "zero")["checks"][1]["detail"].endswith('section#zero > button "ゼロ" 0x0')
         assert _record(page, "tap_target", "small")["checks"][1]["detail"].endswith('button "小" 30x30; section#small > a.blk "低い" 60x24')
         assert _record(page, "tap_target", "ok-inline")["checks"][1]["detail"] == (
@@ -535,7 +566,7 @@ def test_tap_target_contract_on_fragments(browsers, browser_name, size):
         assert names == ["a", "", "b", "", "on", "s", "", "summary", "e1", "e2"] + [f"r{i}" for i in range(1, 15)]
         # a control is named by its aria-label, else its text, value or title, and the name is cut at 30 characters
         assert [item["name"] for item in page.locator("#names").evaluate(uc._TAP, {"selector": uc.TAP_SELECTOR})["items"]] == [
-            "ラベル", "題名", "値", "0123456789" * 3]
+            "ラベル", "題名", "値", "0123456789" * 3, "ラベルの文字"]
         # the 4 exact edges of a clipping box, and the inside
         assert _record(page, "tap_target", "adjacent")["checks"][2]["detail"].startswith("5 judged, 4 focusable but not perceivable: ")
         assert "(clipped)" in _record(page, "tap_target", "clip-path")["checks"][2]["detail"]
