@@ -397,8 +397,8 @@ def test_contrast_contract_on_fragments(browsers, browser_name, size):
         assert _record(page, "contrast", "nested")["checks"][1]["detail"].endswith('3.97:1 (#ffffff on #808080)')
         assert _record(page, "contrast", "long")["checks"][1]["detail"].split('"')[1] == "0123456789" * 4          # 40 characters of the text
         assert _record(page, "contrast", "thin")["checks"][1]["detail"].startswith("2 judged, 2 below 4.5:1: ")
-        for scope, count in (("media-types", 6), ("lift-kinds", 4), ("painted-kinds", 2)):
-            assert _record(page, "contrast", scope)["not_checked"][next(iter(CONTRAST_CASES[scope][1]))].startswith(f"{count} text element(s)"), scope
+        for scope, key, count in (("media-types", "backdrop_media", 6), ("lift-kinds", "backdrop_painted", 4), ("painted-kinds", "backdrop_painted", 2)):
+            assert _record(page, "contrast", scope)["not_checked"][key].startswith(f"{count} text element(s)"), scope
         for scope in ("gradient", "media", "painted", "filter", "blend", "format"):
             assert "section#" + scope in _record(page, "contrast", scope)["not_checked"][next(iter(CONTRAST_CASES[scope][1]))]
         assert _record(page, "contrast", "shadow")["not_checked"]["shadow_dom"] == "1 open shadow root(s) are not entered (closed ones cannot be seen)"
