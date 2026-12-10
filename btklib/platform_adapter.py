@@ -236,12 +236,14 @@ def layout_checkpoint(page, selectors, *, duration_ms=250, reference=None, targe
 def evaluate_layout_checkpoint(receipt, *, allow_overlap=False) -> dict:
     """Apply an overlap acceptance policy to an existing layout checkpoint.
 
+    False rejects overlap, True allows every witnessed pair (e.g. graph labels),
+    or pass a sequence of pairs of declared selectors to allow only those pairs.
     The receipt is never mutated; accepted overlaps retain their original
     witnesses. Incomplete sampling, missing elements and all other failures
     still fail, including occlusion when hit testing is requested.
     """
-    if type(allow_overlap) is not bool:
-        raise ValueError("allow_overlap must be true or false")
+    if type(allow_overlap) is not bool and not isinstance(allow_overlap, (list, tuple)):
+        raise ValueError("allow_overlap must be a boolean or a sequence of selector pairs")
     if (not isinstance(receipt, dict)
             or type(receipt.get("complete")) is not bool
             or type(receipt.get("ok")) is not bool
@@ -270,13 +272,26 @@ def evaluate_layout_checkpoint(receipt, *, allow_overlap=False) -> dict:
             or receipt["ok"] != (receipt["complete"] and not failed)
             or (receipt["complete"] and receipt["frames"] == 0)):
         raise ValueError("inconsistent layout checkpoint receipt")
+    pairs = set()
+    allow_all = allow_overlap is True
+    if type(allow_overlap) is not bool:
+        for pair in allow_overlap:
+            if (not isinstance(pair, (tuple, list)) or len(pair) != 2
+                    or not all(isinstance(s, str) and s in receipt["selectors"] for s in pair)
+                    or pair[0] == pair[1]):
+                raise ValueError("allow_overlap pairs must contain two distinct declared selectors")
+            key = tuple(sorted(pair))
+            if key in pairs:
+                raise ValueError("allow_overlap pairs must be unique")
+            pairs.add(key)
+        allow_overlap = [list(pair) for pair in sorted(pairs)]
     accepted = []
     remaining = []
     for event in receipt["events"]:
         reason = event["reason"]
         witnesses = event.get("overlaps", [])
         # Only a reason with an actual pairwise witness can be waived.
-        if (allow_overlap and reason.startswith("overlap:")
+        if ((allow_all or pairs) and reason.startswith("overlap:")
                 and isinstance(witnesses, list) and witnesses
                 and all(isinstance(w, dict)
                         and isinstance(w.get("selectors"), list)
@@ -285,6 +300,7 @@ def evaluate_layout_checkpoint(receipt, *, allow_overlap=False) -> dict:
                         and w["selectors"][0] != w["selectors"][1]
                         and _positive_box(w)
                         and reason == "overlap:" + ":".join(w["selectors"])
+                        and (allow_all or tuple(sorted(w["selectors"])) in pairs)
                         for w in witnesses)):
             accepted.append(reason)
         else:

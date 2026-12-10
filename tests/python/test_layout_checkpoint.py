@@ -317,6 +317,14 @@ def test_overlap_policy_reuses_real_receipt_without_waiving_clipping(checkpoint_
     assert not strict["ok"] and strict["failed"] == receipt["failed"]
     assert allowed["ok"] and allowed["accepted"] == receipt["failed"]
     assert not allowed["failed"] and receipt == original
+    pair = pa.evaluate_layout_checkpoint(receipt, allow_overlap=[("#b", "#a")])
+    assert pair == {**allowed, "allow_overlap": [["#a", "#b"]]}
+    assert not pa.evaluate_layout_checkpoint(receipt, allow_overlap=[])["ok"]
+    for invalid in (["#a", "#b"], [("#a", "#missing")], [("#a", "#a")],
+                    [("#a", "#b"), ("#b", "#a")], [(1, "#b")]):
+        with pytest.raises(ValueError, match="allow_overlap"):
+            pa.evaluate_layout_checkpoint(receipt, allow_overlap=invalid)
+    assert receipt == original
     assert receipt["overlaps"] and not receipt["ok"]
 
     # Mutate only copies of the native receipt; no additional browser sampling.
@@ -381,6 +389,44 @@ def test_overlap_policy_never_passes_incomplete_or_inconsistent_receipts():
             pa.evaluate_layout_checkpoint(invalid, allow_overlap=True)
     with pytest.raises(ValueError, match="allow_overlap"):
         pa.evaluate_layout_checkpoint(missing, allow_overlap=1)
+
+
+@pytest.mark.browser
+def test_selected_overlap_pairs_do_not_waive_other_pairs_or_blocked_input(checkpoint_page):
+    from copy import deepcopy
+
+    page = checkpoint_page
+    page.evaluate("""() => {
+      document.querySelector('#b').style.left = '166px';
+      const c = document.createElement('button');
+      c.id = 'c'; c.textContent = 'C'; c.style.left = '252px';
+      document.body.append(c);
+      window.clicked = [];
+      document.addEventListener('click', e => window.clicked.push(e.target.closest('button')?.id));
+    }""")
+    selectors = ["#a", "#b", "#c"]
+    receipt = pa.layout_checkpoint(page, selectors, duration_ms=48)
+    assert receipt["complete"] and receipt["failed"] == ["overlap:#a:#b", "overlap:#b:#c"], receipt
+    original = deepcopy(receipt)
+    selected = pa.evaluate_layout_checkpoint(receipt, allow_overlap=[("#b", "#a")])
+    assert selected["accepted"] == ["overlap:#a:#b"]
+    assert not selected["ok"] and selected["failed"] == ["overlap:#b:#c"]
+    policy = [("#a", "#b"), ("#b", "#c")]
+    assert pa.evaluate_layout_checkpoint(receipt, allow_overlap=policy)["ok"]
+    assert receipt == original
+    for x in (128, 214, 300):
+        page.mouse.click(x, 56)
+    assert page.evaluate("window.clicked") == ["a", "b", "c"]
+
+    # An allowed pair cannot hide the loss of the underlying control.
+    page.locator("#b").evaluate("e => e.style.left = '80px'")
+    blocked = pa.layout_checkpoint(page, selectors, duration_ms=48)
+    assert blocked["complete"] and "occluded:#a" in blocked["failed"], blocked
+    result = pa.evaluate_layout_checkpoint(blocked, allow_overlap=policy)
+    assert not result["ok"] and result["accepted"] == ["overlap:#a:#b"]
+    assert "occluded:#a" in result["failed"]
+    page.mouse.click(128, 56)
+    assert page.evaluate("window.clicked") == ["a", "b", "c", "b"]
 
 
 @pytest.mark.browser
