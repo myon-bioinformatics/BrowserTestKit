@@ -37,6 +37,51 @@ def assert_in_view(locator, page) -> None:
         "target outside viewport", box, viewport)
 
 
+def horizontal_scroll_checkpoint(locator, *, require_scroll=False):
+    """Observe an intentional local horizontal scroller in a real browser.
+
+    A tall document block need not fit vertically in one viewport. Its horizontal
+    bounds must fit, the document must not overflow, and overflow must be reachable
+    through auto/scroll rather than hidden/clip. Exercise both directions to include
+    RTL and restore the original local offset. No theme or content assumptions.
+    """
+    if type(require_scroll) is not bool:
+        raise ValueError("require_scroll must be boolean")
+    return locator.evaluate("""(e, required) => {
+        const de = document.documentElement, r = e.getBoundingClientRect();
+        const style = getComputedStyle(e), width = e.clientWidth, extent = e.scrollWidth;
+        const viewport = de.clientWidth, documentWidth = de.scrollWidth;
+        const offset = e.scrollLeft, failed = [];
+        const overflow = style.overflowX;
+        const visible = r.width > 0 && r.height > 0 &&
+            e.checkVisibility({opacityProperty:true, visibilityProperty:true});
+        if (!visible) failed.push('invisible');
+        if (r.left < -.5 || r.right > viewport + .5) failed.push('outside_horizontal');
+        if (documentWidth > viewport + .5) failed.push('horizontal_overflow');
+        if (!['auto', 'scroll'].includes(overflow)) failed.push('not_local_scroller');
+        const needsScroll = extent > width + .5;
+        if (required && !needsScroll) failed.push('missing_scroll_extent');
+        let moved = false, restored = true;
+        if (needsScroll && ['auto', 'scroll'].includes(overflow)) {
+            try {
+                e.scrollTo({left: extent, behavior: 'instant'});
+                const positive = e.scrollLeft;
+                e.scrollTo({left: -extent, behavior: 'instant'});
+                const negative = e.scrollLeft;
+                moved = Math.abs(positive - negative) > .5;
+            } finally {
+                e.scrollTo({left: offset, behavior: 'instant'});
+                restored = Math.abs(e.scrollLeft - offset) <= .5;
+            }
+            if (!moved) failed.push('unreachable_scroll_extent');
+            if (!restored) failed.push('scroll_not_restored');
+        }
+        return {ok: failed.length === 0, failed, width, extent, offset, overflow,
+            documentWidth, viewport, visible, moved, restored,
+            bounds: {left:r.left, right:r.right}};
+    }""", require_scroll)
+
+
 LAYOUT_JS = r"""cfg => {
   const failed = [], boxes = [], overlaps = [], unmatched = [], occlusions = [];
   const rectBox = r => ({x:r.x, y:r.y, width:r.width, height:r.height});

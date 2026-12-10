@@ -190,3 +190,7 @@ existing input error; page filtering is not permission to hide invalid receipts.
 Generation uses BrowserTestKit's bundled page/environment-aware screenshot
 selection by default. The digest still uses the PySaiyanWeBoo renderer from the
 `pages` dependency group. Both reports retain platform verdicts and provenance.
+
+### Intentional local horizontal scrolling
+
+For a caller-selected real locator, `platform_adapter.horizontal_scroll_checkpoint(locator, require_scroll=True)` measures the document and the local horizontal bounds, verifies `auto`/`scroll`, exercises both scroll directions and restores the prior offset. Use it for long figures, code and formula blocks that may extend vertically across the viewport. The returned `ok` and `failed` distinguish intentional local scroll from document overflow, hidden clipping, or an unreachable scroll extent. At wide viewports omit `require_scroll` when fitting without a scrollbar is valid. This is a separate geometry contract from `layout_checkpoint` (which continues to reject clipped ordinary elements). The caller supplies the selector, theme, content expectations and viewport; BTK does not select PSWB palettes or interpret emoji routes differently.
