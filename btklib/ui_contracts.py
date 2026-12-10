@@ -518,7 +518,7 @@ _CONTRAST = "async (root, opts) => {" + _QJS + """
       }
       const stack = document.elementsFromPoint(cx, cy), related = (e) => e === el || e.contains(el) || el.contains(e);
       const at = stack.findIndex(related);
-      if (at < 0) backdrop = 'occluded';
+      if (at < 0) backdrop = 'unknown';
       else for (const e of stack.slice(at + 1)) {
         if (e === cover) break;
         if (!related(e) && painted(e)) { backdrop = MEDIA.has(e.localName) ? 'media' : 'painted'; break; }
@@ -540,7 +540,7 @@ _TAP = "async (root, opts) => {" + _QJS + """
   const items = [];
   for (const el of found) {
     if (opts.exclude && el.closest(opts.exclude)) continue;
-    const item = {path: describe(el), name: (el.getAttribute('aria-label') || el.innerText || el.value || el.title || '').replace(/\\s+/g, ' ').trim().slice(0, 30),
+    const item = {path: describe(el), name: (el.getAttribute('aria-label') || el.textContent || el.value || el.title || '').replace(/\\s+/g, ' ').trim().slice(0, 30),
                   boxes: [], inline: false, skip: null, hidden: [], overflow: null};
     items.push(item);
     if (!el.checkVisibility({visibilityProperty: true})) { item.skip = 'not_rendered'; continue; }
@@ -627,20 +627,23 @@ def _flatten(text, layers):
 
 
 def _undetermined(item, layers):
-    """Why this text's colours cannot be read from computed styles, or None. An opaque, fully opaque-from-the-root layer
-    covers whatever lies beneath it (an image, the canvas); a translucent one does not."""
+    """Why this text's colours cannot be read from computed styles, or None. What styles do not describe is an image on a
+    layer, and the canvas under a dark colour scheme. Either is covered by a later layer that is opaque, provided the groups
+    between them (that layer's own opacity included) leave it fully opaque; a translucent one covers nothing."""
     if item["compositing"]:
         return "compositing"
     if item["backdrop"]:
         return f"backdrop_{item['backdrop']}"
-    unknown, product = ("canvas_color_scheme" if item["dark_canvas"] else None), 1.0
-    for color, opacity, image in layers:
-        product *= opacity
-        if image:
-            unknown = unknown or "background_image"
-        elif color[3] == 1 and product == 1:
-            unknown = None
-    return unknown
+    unknown = [(-1, "canvas_color_scheme")] * bool(item["dark_canvas"]) + [(i, "background_image") for i, layer in enumerate(layers) if layer[2]]
+    for index, reason in unknown:
+        product = 1.0
+        for color, opacity, _image in layers[index + 1:]:
+            product *= opacity
+            if color[3] == 1 and product == 1:
+                break
+        else:
+            return reason
+    return None
 
 
 def is_large(size, weight) -> bool:
