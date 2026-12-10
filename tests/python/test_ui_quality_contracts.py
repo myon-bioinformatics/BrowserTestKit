@@ -416,7 +416,7 @@ CONTRAST_CASES = {            # section id → (failed checks, not_checked keys,
     "ok-inactive": (set(), set(), 2, 0), "inactive-legend": ({"contrast_normal"}, set(), 2, 0), "inert-judged": ({"contrast_normal"}, set(), 1, 0),
     "lg-14pt": ({"contrast_normal"}, set(), 1, 1), "listbox": ({"contrast_normal"}, set(), 2, 0), "placeholder": (set(), {"placeholder"}, 2, 0),
     "generated": (set(), {"generated_content"}, 3, 0), "marker": (set(), {"marker"}, 3, 0),
-    "first-letter": (set(), {"first_letter", "first_line"}, 2, 0), "first-fill": (set(), {"first_letter"}, 1, 0), "svg-text": (set(), {"svg_text"}, 1, 0), "file-input": (set(), {"file_input"}, 1, 0), "thin": ({"contrast_normal"}, set(), 2, 0), "fill": ({"contrast_normal"}, set(), 1, 0),
+    "first-letter": (set(), {"first_letter", "first_line"}, 2, 0), "svg-text": (set(), {"svg_text"}, 1, 0), "file-input": (set(), {"file_input"}, 1, 0), "thin": ({"contrast_normal"}, set(), 2, 0), "fill": ({"contrast_normal"}, set(), 1, 0),
     "long": ({"contrast_normal"}, set(), 1, 0), "ok-covered": (set(), set(), 1, 0), "ok-translucent-card": (set(), set(), 1, 0),
     "ok-margin-overlap": (set(), set(), 1, 0),
     "backdrop": (set(), {"compositing"}, 0, 0), "media-types": (set(), {"backdrop_media", "iframe"}, 0, 0),
@@ -458,10 +458,14 @@ def test_contrast_contract_on_fragments(browsers, browser_name, size):
                 ("marker", "marker", '1 text element(s), e.g. section#marker > ul.mk > li "disc"'),
                 ("first-letter", "first_letter", '1 text element(s), e.g. section#first-letter > p.fl "先頭の一字だけ薄い文"'),
                 ("first-letter", "first_line", '1 text element(s), e.g. section#first-letter > p.fn "一行目だけ薄い文。"'),
-                ("first-fill", "first_letter", '1 text element(s), e.g. section#first-fill > p.fx "塗りだけ薄い先頭の一字"'),
                 ("svg-text", "svg_text", '1 text element(s), e.g. section#svg-text > svg > text "SVG の文字"'),
                 ("file-input", "file_input", '1 text element(s), e.g. section#file-input > input "file input"')):
             assert _record(page, "contrast", scope)["not_checked"][key] == want, (scope, key)
+        # a first letter that differs only by -webkit-text-fill-color is seen where the engine reports it for the pseudo-element (not Chromium)
+        fill = _record(page, "contrast", "first-fill")
+        assert (set(fill.get("not_checked", {})) == set()) == (browser_name == "chromium"), fill
+        if browser_name != "chromium":
+            assert fill["not_checked"]["first_letter"] == '1 text element(s), e.g. section#first-fill > p.fx "塗りだけ薄い先頭の一字"'
         assert _record(page, "contrast", "lg-14pt")["checks"][2]["detail"] == "1 judged, 0 below 3:1"          # 14pt bold is large
         assert _record(page, "contrast", "long")["checks"][1]["detail"].split('"')[1] == "0123456789" * 4          # 40 characters of the text
         assert _record(page, "contrast", "thin")["checks"][1]["detail"].startswith("2 judged, 2 below 4.5:1: ")
