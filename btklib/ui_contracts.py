@@ -865,8 +865,11 @@ def _line(record: dict, status: str) -> str:
 
 def _audit(args) -> int:
     """run: the quality contracts on one page at each size, in a browser started here. The records are validated like `check` does."""
-    url = args.page if "://" in args.page else Path(args.page).resolve().as_uri()
-    if "://" not in args.page and not Path(args.page).is_file():
+    if "://" in args.page:
+        url = args.page
+    elif Path(args.page).is_file():
+        url = Path(args.page).resolve().as_uri()
+    else:
         raise InputError(f"{args.page}: no such file")
     try:
         from playwright.sync_api import sync_playwright
