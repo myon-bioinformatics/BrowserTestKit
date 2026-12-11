@@ -37,17 +37,27 @@ def assert_in_view(locator, page) -> None:
         "target outside viewport", box, viewport)
 
 
-def horizontal_scroll_checkpoint(locator, *, require_scroll=False):
+def horizontal_scroll_checkpoint(locator, *, require_scroll=False, selectors=None):
     """Observe an intentional local horizontal scroller in a real browser.
 
     A tall document block need not fit vertically in one viewport. Its horizontal
     bounds must fit, the document must not overflow, and overflow must be reachable
     through auto/scroll rather than hidden/clip. Exercise both directions to include
     RTL and restore the original local offset. No theme or content assumptions.
+
+    Optional distinct CSS selectors name individual descendants. Observe each
+    within the local client rectangle and browser viewport, scrolling only the
+    local element. This is programmatic geometric reachability, not a user-input
+    or arbitrary nested-clip/occlusion proof.
     """
     if type(require_scroll) is not bool:
         raise ValueError("require_scroll must be boolean")
-    return locator.evaluate("""(e, required) => {
+    if selectors is not None and (
+            not isinstance(selectors, (list, tuple)) or not selectors
+            or not all(isinstance(s, str) and s.strip() for s in selectors)
+            or len(set(selectors)) != len(selectors)):
+        raise ValueError("scroll targets need distinct, nonempty CSS selectors")
+    receipt = locator.evaluate("""(e, cfg) => {
         const de = document.documentElement, r = e.getBoundingClientRect();
         const style = getComputedStyle(e), width = e.clientWidth, extent = e.scrollWidth;
         const viewport = de.clientWidth, documentWidth = de.scrollWidth;
@@ -60,27 +70,83 @@ def horizontal_scroll_checkpoint(locator, *, require_scroll=False):
         if (documentWidth > viewport + .5) failed.push('horizontal_overflow');
         if (!['auto', 'scroll'].includes(overflow)) failed.push('not_local_scroller');
         const needsScroll = extent > width + .5;
-        if (required && !needsScroll) failed.push('missing_scroll_extent');
+        if (cfg.required && !needsScroll) failed.push('missing_scroll_extent');
+        const canScroll = needsScroll && ['auto', 'scroll'].includes(overflow);
+        const rect = r => ({x:r.x, y:r.y, width:r.width, height:r.height});
+        const client = () => {
+            const b = e.getBoundingClientRect();
+            return {x:b.left + e.clientLeft, y:b.top + e.clientTop,
+                width:e.clientWidth, height:e.clientHeight};
+        };
+        const targets = [];
         let moved = false, restored = true;
-        if (needsScroll && ['auto', 'scroll'].includes(overflow)) {
-            try {
+        try {
+            if (canScroll) {
                 e.scrollTo({left: extent, behavior: 'instant'});
                 const positive = e.scrollLeft;
                 e.scrollTo({left: -extent, behavior: 'instant'});
                 const negative = e.scrollLeft;
                 moved = Math.abs(positive - negative) > .5;
-            } finally {
+                e.scrollTo({left: offset, behavior: 'instant'});
+            }
+            for (const selector of cfg.selectors ?? []) {
+                let nodes;
+                try { nodes = e.querySelectorAll(selector); }
+                catch (_) {
+                    targets.push({selector, count:null});
+                    continue;
+                }
+                if (nodes.length !== 1) {
+                    targets.push({selector, count:nodes.length});
+                    continue;
+                }
+                const target = nodes[0], initial = target.getBoundingClientRect(), region = client();
+                if (canScroll && (initial.left < region.x - .5 ||
+                        initial.right > region.x + region.width + .5)) {
+                    // Move only the declared scroller, not its page or ancestors.
+                    e.scrollBy({left: initial.left + initial.width / 2 -
+                        (region.x + region.width / 2), behavior:'instant'});
+                }
+                targets.push({selector, count:1, box:rect(target.getBoundingClientRect()),
+                    wrapper:client(), viewport:{x:0,y:0,width:innerWidth,height:innerHeight},
+                    offset:e.scrollLeft,
+                    visible:target.checkVisibility({opacityProperty:true, visibilityProperty:true})});
+            }
+        } finally {
+            if (canScroll) {
                 e.scrollTo({left: offset, behavior: 'instant'});
                 restored = Math.abs(e.scrollLeft - offset) <= .5;
             }
-            if (!moved) failed.push('unreachable_scroll_extent');
-            if (!restored) failed.push('scroll_not_restored');
         }
+        if (canScroll && !moved) failed.push('unreachable_scroll_extent');
+        if (!restored) failed.push('scroll_not_restored');
         return {ok: failed.length === 0, failed, width, extent, offset, overflow,
             documentWidth, viewport, visible, moved, restored,
-            bounds: {left:r.left, right:r.right}};
-    }""", require_scroll)
-
+            bounds: {left:r.left, right:r.right},
+            ...(cfg.selectors === null ? {} : {targets})};
+    }""", {"required": require_scroll, "selectors": None if selectors is None else list(selectors)})
+    if selectors is not None:
+        # Reuse the canonical finite-positive rectangle predicate for each raw
+        # observation. No timed layout resampling or per-target browser calls.
+        if [row["selector"] for row in receipt["targets"]] != list(selectors):
+            receipt["failed"].append("incomplete_targets")
+        for row in receipt["targets"]:
+            failed = []
+            if row["count"] is None:
+                failed.append("invalid_selector")
+            elif row["count"] != 1:
+                failed.append("missing_or_ambiguous")
+            else:
+                if not row["visible"]:
+                    failed.append("invisible")
+                if not contains_box(row["wrapper"], row["box"]):
+                    failed.append("outside_local")
+                if not contains_box(row["viewport"], row["box"]):
+                    failed.append("outside_viewport")
+            row["failed"] = failed
+            receipt["failed"].extend(f"{reason}:{row['selector']}" for reason in failed)
+        receipt["ok"] = not receipt["failed"]
+    return receipt
 
 LAYOUT_JS = r"""cfg => {
   const failed = [], boxes = [], overlaps = [], unmatched = [], occlusions = [];
