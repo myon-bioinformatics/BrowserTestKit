@@ -534,6 +534,63 @@ def test_intentional_local_scroll_distinguishes_document_overflow(checkpoint_pag
     assert "invisible" in pa.horizontal_scroll_checkpoint(local)["failed"]
 
 
+@pytest.mark.parametrize("selectors", [[], "", ["#a", "#a"], [""], [1], {"#a"}])
+def test_horizontal_scroll_rejects_invalid_target_selection(selectors):
+    with pytest.raises(ValueError, match="distinct, nonempty"):
+        pa.horizontal_scroll_checkpoint(object(), selectors=selectors)
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize("direction", ["ltr", "rtl"])
+def test_horizontal_scroll_observes_each_declared_descendant(checkpoint_page, direction):
+    page = checkpoint_page
+    page.set_viewport_size({"width": 320, "height": 400})
+    page.set_content(f"""<!doctype html><style>body{{margin:0}}
+        #local{{width:100%;height:110px;overflow-x:auto;direction:{direction}}}
+        #wide{{display:flex;width:900px;height:80px;align-items:center;justify-content:space-between}}
+        #wide span{{display:block;width:90px;flex:none;white-space:nowrap}}
+        </style><div id="local"><div id="wide">
+        <span id="first">ABC1</span><span id="middle">観測ABC2</span>
+        <span id="last">ABC3</span></div></div>""")
+    local = page.locator("#local")
+    selectors = ["#first", "#middle", "#last"]
+    offset = local.evaluate("(e, dir) => { e.scrollLeft = dir === 'rtl' ? -70 : 70; return e.scrollLeft; }",
+                            direction)
+    receipt = pa.horizontal_scroll_checkpoint(local, require_scroll=True, selectors=selectors)
+    assert receipt["ok"] and receipt["restored"], receipt
+    assert [row["selector"] for row in receipt["targets"]] == selectors
+    assert all(not row["failed"] and pa.contains_box(row["wrapper"], row["box"])
+               and pa.contains_box(row["viewport"], row["box"]) for row in receipt["targets"]), receipt
+    assert len({row["offset"] for row in receipt["targets"]}) == 3
+    assert local.evaluate("e => e.scrollLeft") == offset
+
+    # Independent DOM faults must not pass just because the outer region scrolls.
+    malformed = pa.horizontal_scroll_checkpoint(local, selectors=["#missing", "span", "["])
+    assert not malformed["ok"]
+    assert {"missing_or_ambiguous:#missing", "missing_or_ambiguous:span",
+            "invalid_selector:["} <= set(malformed["failed"])
+    middle = page.locator("#middle")
+    middle.evaluate("e => e.style.visibility = 'hidden'")
+    hidden_target = pa.horizontal_scroll_checkpoint(local, selectors=selectors)
+    assert "invisible:#middle" in hidden_target["failed"], hidden_target
+    middle.evaluate("e => e.style.removeProperty('visibility')")
+    middle.evaluate("e => e.style.width = '450px'")
+    clipped = pa.horizontal_scroll_checkpoint(local, selectors=selectors)
+    assert "outside_local:#middle" in clipped["failed"], clipped
+    middle.evaluate("e => e.style.removeProperty('width')")
+    local.evaluate("e => e.style.overflowX = 'hidden'")
+    hidden = pa.horizontal_scroll_checkpoint(local, require_scroll=True, selectors=selectors)
+    assert not hidden["ok"] and "not_local_scroller" in hidden["failed"], hidden
+    local.evaluate("e => e.style.removeProperty('overflow-x')")
+    assert pa.horizontal_scroll_checkpoint(local, require_scroll=True, selectors=selectors)["ok"]
+    assert local.evaluate("e => e.scrollLeft") == offset
+
+    page.set_viewport_size({"width": 1280, "height": 400})
+    wide = pa.horizontal_scroll_checkpoint(local, selectors=selectors)
+    assert wide["ok"] and not wide["moved"] and wide["restored"], wide
+    assert all(row["offset"] == 0 for row in wide["targets"])
+
+
 @pytest.mark.parametrize("inner,expected", [
     ({"x": 10, "y": 20, "width": 100, "height": 50}, True),
     ({"x": 9.5, "y": 20, "width": 100, "height": 50}, True),
