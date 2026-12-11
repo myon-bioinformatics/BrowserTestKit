@@ -564,6 +564,51 @@ def test_horizontal_scroll_observes_each_declared_descendant(checkpoint_page, di
     assert len({row["offset"] for row in receipt["targets"]}) == 3
     assert local.evaluate("e => e.scrollLeft") == offset
 
+    # Compose the same observation with the existing pair/visibility evaluator.
+    # A scrolled-out label is allowed only with matching original geometry and
+    # actual reachable evidence. Applying policies must not mutate either receipt.
+    from copy import deepcopy
+    layout = pa.layout_checkpoint(page, selectors, targets=[], duration_ms=32)
+    within = {"canvas": page.locator("#wide").bounding_box()}
+    original = deepcopy((layout, receipt))
+    assert not pa.evaluate_layout_checkpoint(layout)["ok"]
+    verdict = pa.evaluate_layout_checkpoint(layout, within=within, local_scroll=receipt)
+    assert verdict["ok"] and verdict["accepted"], verdict
+    assert all(reason.startswith("outside:") for reason in verdict["accepted"])
+    assert (layout, receipt) == original
+    too_small = {"canvas": local.bounding_box()}
+    assert not pa.evaluate_layout_checkpoint(layout, within=too_small, local_scroll=receipt)["ok"]
+    stale = deepcopy(receipt)
+    stale["targets"][0]["initial_box"]["x"] += 30
+    assert "local_scroll_unverified" in pa.evaluate_layout_checkpoint(
+        layout, within=within, local_scroll=stale)["failed"]
+    forged = deepcopy(receipt)
+    forged["targets"][0]["box"]["width"] = 0
+    with pytest.raises(ValueError, match="inconsistent successful"):
+        pa.evaluate_layout_checkpoint(layout, within=within, local_scroll=forged)
+    with pytest.raises(ValueError, match="same declared selectors"):
+        pa.evaluate_layout_checkpoint(layout, within=within,
+                                      local_scroll={**receipt, "targets": receipt["targets"][:-1]})
+    with pytest.raises(ValueError, match="containing geometry"):
+        pa.evaluate_layout_checkpoint(layout, local_scroll=receipt)
+
+    # Force overlap between middle and last while all three remain reachable.
+    # Only explicitly declared pairs may be accepted, never by scroll policy.
+    page.locator("#last").evaluate("(e, direction) => { e.style.transform = 'translateX(' + "
+                                 "(direction === 'rtl' ? 405 : -405) + 'px)'; }", direction)
+    overlapped = pa.layout_checkpoint(page, selectors, targets=[], duration_ms=32)
+    overlap_scroll = pa.horizontal_scroll_checkpoint(local, require_scroll=True, selectors=selectors)
+    assert overlap_scroll["ok"], overlap_scroll
+    overlap_within = {"canvas": page.locator("#wide").bounding_box()}
+    rejected = pa.evaluate_layout_checkpoint(overlapped, within=overlap_within,
+                                             local_scroll=overlap_scroll)
+    assert not rejected["ok"] and "overlap:#middle:#last" in rejected["failed"], rejected
+    permitted = pa.evaluate_layout_checkpoint(overlapped, within=overlap_within,
+                                              local_scroll=overlap_scroll,
+                                              allow_overlap=[("#middle", "#last")])
+    assert permitted["ok"] and "overlap:#middle:#last" in permitted["accepted"], permitted
+    page.locator("#last").evaluate("e => e.style.removeProperty('transform')")
+
     # Independent DOM faults must not pass just because the outer region scrolls.
     malformed = pa.horizontal_scroll_checkpoint(local, selectors=["#missing", "span", "["])
     assert not malformed["ok"]
