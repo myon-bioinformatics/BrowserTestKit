@@ -53,7 +53,7 @@ def test_node_jobs_keep_the_node_26_floor(workflow, job):
 
     steps = yaml.safe_load((ROOT / ".github/workflows" / workflow).read_text())["jobs"][job]["steps"]
     setup = next(s for s in steps if s.get("uses", "").startswith("actions/setup-node@"))
-    assert str(setup["with"]["node-version"]) == "26"
+    assert str(setup["with"]["node-version"]) == "26.15.0"
 
 
 # Both staging steps stage exactly the locked bytes with the pinned parent tool and fail closed.
