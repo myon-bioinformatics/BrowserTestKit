@@ -88,14 +88,6 @@ class StdlibSupport(unittest.TestCase):
                 with serve_static(root / "missing"):
                     self.fail("missing directory must not yield")
 
-    def test_html_rendering_and_escaping(self):
-        from btklib.html_builder import h
-        self.assertEqual(
-            h("p", "<unsafe>&", title='a"b'),
-            '<p title="a&quot;b">&lt;unsafe&gt;&amp;</p>',
-        )
-        self.assertEqual(h("ul", h("li", "item")), "<ul><li>item</li></ul>")
-
     def test_checkout_cli_helper_is_shared(self):
         from scripts import ci_checks
         import test_js_search

@@ -134,25 +134,39 @@ def compare(documents: list[dict]) -> list[dict]:
     return rows
 
 
+def _xml_structure():
+    """btklib/xml_structure.py: Ironmate's module, locked in vendor.lock.json (also when this file runs as a script)."""
+    import importlib.util
+    from pathlib import Path
+    module = sys.modules.get("btk_xml_structure")
+    if module is None:
+        spec = importlib.util.spec_from_file_location("btk_xml_structure", Path(__file__).with_name("xml_structure.py"))
+        module = importlib.util.module_from_spec(spec)
+        sys.modules["btk_xml_structure"] = module
+        spec.loader.exec_module(module)
+    return module
+
+
 def xlsx_facts(path: str) -> dict:
-    """Stdlib OOXML reader: sheets, cells (cached values), formulas, merges."""
+    """OOXML facts (sheets, cells with cached values, formulas, merges) through Ironmate's reader."""
     facts = {"schema": "mirror-facts/1", "kind": "xlsx", "reader": "python-stdlib-ooxml",
              "sheets": [], "cells": [], "formulas": [], "merges": []}
+    ooxml = _xml_structure()   # 🏷 Ironmate's OOXML part reader, bounded XML parse and OPC relationships
     with zipfile.ZipFile(path) as book:
         def xml(name):
-            data = book.read(name)
-            if re.search(rb"<!(DOCTYPE|ENTITY)", data, re.I):
-                raise ValueError("DOCTYPE/ENTITY refused in " + name)
-            return ET.fromstring(data)
+            return ooxml.parse_xml_element(ooxml.read_ooxml_part(book, name))
         strings = []
         if "xl/sharedStrings.xml" in book.namelist():
             strings = ["".join(t.text or "" for t in si.iter("{%s}t" % _NS["m"]))
                        for si in xml("xl/sharedStrings.xml").findall("m:si", _NS)]
-        rels = {r.get("Id"): r.get("Target") for r in xml("xl/_rels/workbook.xml.rels").findall("p:Relationship", _NS)}
+        found = ooxml.openxml_relationships(ooxml.read_ooxml_part(book, "xl/_rels/workbook.xml.rels"),
+                                            "xl/_rels/workbook.xml.rels")
+        if found["issues"]:
+            raise ValueError(f"workbook relationships: {found['issues']}")
+        rels = {r["id"]: r["member"] for r in found["relationships"]}
         for sheet in xml("xl/workbook.xml").find("m:sheets", _NS):
             name = sheet.get("name")
-            target = rels[sheet.get("{%s}id" % _NS["r"])].lstrip("/")
-            target = target if target.startswith("xl/") else "xl/" + target
+            target = rels[sheet.get("{%s}id" % _NS["r"])]
             facts["sheets"].append(name)
             root = xml(target)
             for merge in root.iter("{%s}mergeCell" % _NS["m"]):
