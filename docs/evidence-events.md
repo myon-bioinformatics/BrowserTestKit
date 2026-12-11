@@ -263,6 +263,11 @@ paths are inputs to the pinned shared JUnit identity collector; missing, malform
 or truncated reports fail collection. Ordinary pytest failures still fail the
 producer and workflow.
 
+Ironmate's existing pinned `btklib.xml_structure.parse_xml_element()` owns
+bounded XML parsing. The xprobe importer consumes that root, and the raw
+identity assertions reuse the same root without a second XML parse. The old
+text importer is deliberately rejected.
+
 The controlled child is intentionally red inside a green regression. It runs with
 and without JUnit, checks both exit codes are 1, and uses the shared xprobe importer
 to check failure/setup-error identities and sentinel redaction. Compact context
