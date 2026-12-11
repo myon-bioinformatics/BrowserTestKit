@@ -381,6 +381,26 @@ def layout_checkpoint(page, selectors, *, duration_ms=250, reference=None, targe
     return page.evaluate(FRAME_LAYOUT_JS, {**options, "elements": options["selectors"], "six_points": True})
 
 
+def _overlap_matches_event(witness, event):
+    """Bind a permitted pair to its observed intersection in the same frame."""
+    boxes = event.get("boxes")
+    if not isinstance(boxes, list) or not all(isinstance(box, dict) for box in boxes):
+        return False
+    pair = []
+    for selector in witness["selectors"]:
+        matches = [box for box in boxes if box.get("selector") == selector]
+        if len(matches) != 1 or not _positive_box(matches[0]):
+            return False
+        pair.append(matches[0])
+    a, b = pair
+    x, y = max(a["x"], b["x"]), max(a["y"], b["y"])
+    width = min(a["x"] + a["width"], b["x"] + b["width"]) - x
+    height = min(a["y"] + a["height"], b["y"] + b["height"]) - y
+    return (width > .5 and height > .5
+            and all(math.isclose(witness[key], value, rel_tol=0, abs_tol=1e-6)
+                    for key, value in (("x", x), ("y", y), ("width", width), ("height", height))))
+
+
 def evaluate_layout_checkpoint(receipt, *, allow_overlap=False, within=None, local_scroll=None) -> dict:
     """Apply an overlap acceptance policy to an existing layout checkpoint.
 
@@ -495,6 +515,7 @@ def evaluate_layout_checkpoint(receipt, *, allow_overlap=False, within=None, loc
                         and all(isinstance(s, str) and s in receipt["selectors"] for s in w["selectors"])
                         and w["selectors"][0] != w["selectors"][1]
                         and _positive_box(w)
+                        and _overlap_matches_event(w, event)
                         and reason == "overlap:" + ":".join(w["selectors"])
                         and (allow_all or tuple(sorted(w["selectors"])) in pairs)
                         for w in witnesses)):
