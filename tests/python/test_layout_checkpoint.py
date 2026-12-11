@@ -358,11 +358,17 @@ def test_overlap_policy_reuses_real_receipt_without_waiving_clipping(checkpoint_
         with pytest.raises(ValueError):
             pa.evaluate_layout_checkpoint(altered, allow_overlap=True)
     for changes in ({"width": 0}, {"height": float("nan")}, {"selectors": ["#a", "#a"]},
-                    {"selectors": ["#a", "#missing"]}):
+                    {"selectors": ["#a", "#missing"]},
+                    {"x": receipt["overlaps"][0]["x"] + 1000},
+                    {"width": receipt["overlaps"][0]["width"] + 10}):
         witness = {**receipt["overlaps"][0], **changes}
         reason = "overlap:" + ":".join(witness["selectors"])
         altered = {**receipt, "overlaps": [witness], "failed": [reason],
                    "events": [{**receipt["events"][0], "reason": reason, "overlaps": [witness]}]}
+        assert not pa.evaluate_layout_checkpoint(altered, allow_overlap=True)["ok"]
+    for boxes in ([], receipt["events"][0]["boxes"][:-1],
+                  receipt["events"][0]["boxes"] + receipt["events"][0]["boxes"][:1]):
+        altered = {**receipt, "events": [{**receipt["events"][0], "boxes": boxes}]}
         assert not pa.evaluate_layout_checkpoint(altered, allow_overlap=True)["ok"]
     assert receipt == original
 
@@ -372,6 +378,31 @@ def test_overlap_policy_reuses_real_receipt_without_waiving_clipping(checkpoint_
     assert clipped["complete"] and not result["ok"], clipped
     assert result["accepted"] == ["overlap:#a:#b"]
     assert {"clipped:#a", "clipped:#b"} <= set(result["failed"])
+
+
+def test_overlap_policy_checks_intersection_against_same_frame_boxes():
+    a = {"selector": "#a", "x": 0, "y": 0, "width": 10, "height": 10}
+    b = {"selector": "#b", "x": 5, "y": 2, "width": 10, "height": 10}
+    witness = {"selectors": ["#a", "#b"], "x": 5, "y": 2, "width": 5, "height": 8}
+    event = {"reason": "overlap:#a:#b", "boxes": [a, b], "overlaps": [witness]}
+    receipt = {"selectors": ["#a", "#b"], "complete": True, "ok": False, "frames": 2,
+               "boxes": [a, b], "final_boxes": [a, b], "failed": [event["reason"]],
+               "events": [event], "overlaps": [witness]}
+    assert pa.evaluate_layout_checkpoint(receipt, allow_overlap=True)["ok"]
+    assert pa.evaluate_layout_checkpoint(receipt, allow_overlap=[("#a", "#b")])["ok"]
+    # Positive but incorrect witness geometry previously satisfied allow_overlap.
+    for change in ({"x": 500}, {"width": 4}, {"height": 10}, {"y": -1}):
+        invalid = {**witness, **change}
+        changed = {**receipt, "overlaps": [invalid],
+                   "events": [{**event, "overlaps": [invalid]}]}
+        for policy in (True, [("#a", "#b")]):
+            verdict = pa.evaluate_layout_checkpoint(changed, allow_overlap=policy)
+            assert not verdict["ok"] and not verdict["accepted"]
+    for boxes in ([], [a], [a, a, b], [a, {**b, "x": 10}],
+                  [a, {**b, "x": 9.5}], [a, {**b, "width": 0}]):
+        changed = {**receipt, "events": [{**event, "boxes": boxes}]}
+        verdict = pa.evaluate_layout_checkpoint(changed, allow_overlap=True)
+        assert not verdict["ok"] and not verdict["accepted"]
 
 
 def test_overlap_policy_never_passes_incomplete_or_inconsistent_receipts():
