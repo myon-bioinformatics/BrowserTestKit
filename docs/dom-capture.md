@@ -113,3 +113,14 @@ reuse browser receipts for static regression cases. A matching
 HTML hash is byte consistency only; the separate ARIA snapshot and rendered text
 are not proven simultaneous or authenticated by that hash. A static result does
 not prove clickability, computed style or runtime success.
+
+For live locale checks, observe the document language and visible DOM items once
+with `btklib.lang_leak.observe_locale_items(page, target_lang="en")`, then pass
+that list to `blueprobe.locale.filter_items(items)` from a trusted, pinned
+BlueProbe checkout (integration baseline `155fcb135aadb796c547c3c0b8eb00768fa186f5`).
+The document language record is present even for a textless document; missing
+or malformed observations are not clean results. Reuse the same list for
+different allow patterns. BTK does not duplicate the classifier or require a
+BlueProbe runtime import. This classifier detects Japanese/CJK/fullwidth residue,
+not arbitrary non-English prose; the observation is limited to the collected
+document DOM text and attributes, not all frames, shadow trees or visual content.
