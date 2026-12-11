@@ -665,6 +665,18 @@ def test_horizontal_scroll_observes_each_declared_descendant(checkpoint_page, di
     wide = pa.horizontal_scroll_checkpoint(local, selectors=selectors)
     assert wide["ok"] and not wide["moved"] and wide["restored"], wide
     assert all(row["offset"] == 0 for row in wide["targets"])
+    # A fitted viewport must work with the same declaration as the narrow one.
+    # No outside witness is waived without demonstrated scroll movement.
+    wide_layout = pa.layout_checkpoint(page, selectors, targets=[], duration_ms=32)
+    wide_within = {"canvas": page.locator("#wide").bounding_box()}
+    wide_verdict = pa.evaluate_layout_checkpoint(wide_layout, within=wide_within, local_scroll=wide)
+    assert wide_verdict["ok"] and wide_verdict["accepted"] == [], wide_verdict
+    with pytest.raises(ValueError, match="inconsistent successful"):
+        pa.evaluate_layout_checkpoint(wide_layout, within=wide_within,
+                                      local_scroll={**wide, "moved": True})
+    with pytest.raises(ValueError, match="inconsistent successful"):
+        pa.evaluate_layout_checkpoint(layout, within=within,
+                                      local_scroll={**receipt, "moved": False})
 
 
 @pytest.mark.parametrize("inner,expected", [
