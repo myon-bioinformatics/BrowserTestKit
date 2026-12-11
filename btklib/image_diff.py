@@ -9,7 +9,8 @@ Source forms: PATH or ZIP::member. Exit 0 = identical (within --tolerance), 1 = 
 (default 前 / 後); it does not print the numeric diff. Label text is set with ``--left-label`` and
 ``--right-label``. This is not a multi-environment sheet, not a 2x2 grid, and not a numeric diff.
 """
-from __future__ import annotations
+# Keep runtime annotations: the frozen dataclass is also loaded by path
+# without registering a module name in the existing CLI isolation check.
 
 import argparse, html, io, math, os, sys, unicodedata, zipfile
 from dataclasses import dataclass
