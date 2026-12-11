@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 import unittest
 
-from btklib.proximity_wave import layout_scan_wave, radial_proximity_wave
+from btklib.proximity_wave import layout_scan_wave, radial_proximity_wave, wave_gate
 
 
 class ProximityWaveTests(unittest.TestCase):
@@ -39,6 +39,23 @@ class ProximityWaveTests(unittest.TestCase):
         self.assertGreater(wx[1], wx[14])
         self.assertGreater(wy[10], wy[5])
 
+    def test_wave_gate_skips_unchanged_and_triggers_on_sensory_face_drift(self) -> None:
+        face = {"x": 100, "y": 100, "width": 176, "height": 176}
+        pupil_l = {"x": 150, "y": 150, "width": 14, "height": 14}
+        pupil_r = {"x": 214, "y": 150, "width": 14, "height": 14}
+        btn_play = {"x": 120, "y": 300, "width": 120, "height": 32}
+
+        ref_prox = radial_proximity_wave(face, [pupil_l, pupil_r, btn_play], radius=240.0, bins=32)
+        gate_same = wave_gate(ref_prox, ref_prox, max_l2_eps=0.15)
+        self.assertFalse(gate_same["capture"])
+        self.assertEqual(gate_same["l2_distance"], 0.0)
+
+        # Missing control button triggers screenshot capture
+        obs_missing = radial_proximity_wave(face, [pupil_l, pupil_r], radius=240.0, bins=32)
+        gate_missing = wave_gate(ref_prox, obs_missing, max_l2_eps=0.15)
+        self.assertTrue(gate_missing["capture"])
+        self.assertGreater(gate_missing["l2_distance"], 0.15)
+
     def test_invalid_inputs_rejected(self) -> None:
         anchor = {"x": 0, "y": 0, "width": 10, "height": 10}
         with self.assertRaises(ValueError):
@@ -51,6 +68,10 @@ class ProximityWaveTests(unittest.TestCase):
             radial_proximity_wave(anchor, [{"x": math.nan, "y": 0, "width": 10, "height": 10}])
         with self.assertRaises(ValueError):
             layout_scan_wave([], (800, 600), axis="z")
+        with self.assertRaises(ValueError):
+            wave_gate([0.1, 0.2], [0.1], max_l2_eps=0.1)
+        with self.assertRaises(ValueError):
+            wave_gate([0.1, 0.2], [0.1, 0.2], max_l2_eps=-0.1)
 
 
 if __name__ == "__main__":

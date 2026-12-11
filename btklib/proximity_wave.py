@@ -116,3 +116,30 @@ def layout_scan_wave(
                 wave[b] += (overlap / bin_width) * weight
 
     return [round(v, 9) for v in wave]
+
+
+def wave_gate(
+    reference_wave: Iterable[float],
+    observed_wave: Iterable[float],
+    *,
+    max_l2_eps: float = 0.15,
+) -> Dict[str, Any]:
+    """Return whether a full screenshot capture should trigger based on 1D wave drift."""
+    if not _finite_number(max_l2_eps) or float(max_l2_eps) < 0.0:
+        raise ValueError("max_l2_eps must be a finite nonnegative number")
+    ref = list(reference_wave)
+    obs = list(observed_wave)
+    if not ref or len(ref) != len(obs):
+        raise ValueError("reference_wave and observed_wave must be non-empty and equal length")
+    if not all(_finite_number(v) for v in ref + obs):
+        raise ValueError("wave values must be finite real numbers")
+
+    diffs = [float(o) - float(r) for r, o in zip(ref, obs)]
+    l2_dist = math.sqrt(sum(d * d for d in diffs))
+    max_abs = max(abs(d) for d in diffs)
+    return {
+        "capture": l2_dist > float(max_l2_eps),
+        "l2_distance": l2_dist,
+        "max_abs_diff": max_abs,
+        "max_l2_eps": float(max_l2_eps),
+    }
