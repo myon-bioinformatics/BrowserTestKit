@@ -679,6 +679,71 @@ def test_horizontal_scroll_observes_each_declared_descendant(checkpoint_page, di
                                       local_scroll={**receipt, "moved": False})
 
 
+@pytest.mark.parametrize("kwargs", [
+    {"page_vertical": 1},
+    {"page_vertical": True},
+])
+def test_page_vertical_requires_explicit_targets(kwargs):
+    with pytest.raises(ValueError, match="page_vertical"):
+        pa.horizontal_scroll_checkpoint(object(), **kwargs)
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize("width", [320, 1280])
+def test_horizontal_scroll_can_observe_tall_figure_with_document_movement(checkpoint_page, width):
+    page = checkpoint_page
+    page.set_viewport_size({"width": width, "height": 400})
+    page.set_content("""<!doctype html><style>
+        body{margin:0}#before,#after{height:500px}
+        #local{width:100%;height:760px;overflow-x:auto}
+        #wide{position:relative;width:900px;height:740px}
+        #wide span{position:absolute;width:90px;height:24px;white-space:nowrap}
+        #first{left:10px;top:10px}#last{left:780px;top:680px}
+        </style><div id="before"></div><div id="local"><div id="wide">
+        <span id="first">開始ABC</span><span id="last">終了XYZ</span>
+        </div></div><div id="after"></div>""")
+    local = page.locator("#local")
+    selectors = ["#first", "#last"]
+    page.evaluate("window.scrollTo(0,100)")
+    local.evaluate("e => e.scrollLeft=70")
+    offset = local.evaluate("e => e.scrollLeft")
+    page_before = page.evaluate("({x:scrollX,y:scrollY})")
+    stationary = pa.horizontal_scroll_checkpoint(local, selectors=selectors)
+    assert not stationary["ok"] and "outside_viewport:#last" in stationary["failed"]
+
+    receipt = pa.horizontal_scroll_checkpoint(local, selectors=selectors,
+                                             require_scroll=width == 320, page_vertical=True)
+    assert receipt["ok"] and receipt["restored"] and receipt["page_restored"], receipt
+    assert receipt["page_before"] == receipt["page_after"] == page_before
+    assert [row["selector"] for row in receipt["targets"]] == selectors
+    assert receipt["moved"] == (width == 320)
+    assert len({row["page_offset"]["y"] for row in receipt["targets"]}) == 2
+    assert all(row["page_offset"]["x"] == page_before["x"] for row in receipt["targets"])
+    assert page.evaluate("({x:scrollX,y:scrollY})") == page_before
+    assert local.evaluate("e => e.scrollLeft") == offset
+
+    # Successful page traversal is not permission to waive vertical escape
+    # from the stationary layout checkpoint.
+    layout = pa.layout_checkpoint(page, selectors, duration_ms=32, targets=[])
+    with pytest.raises(ValueError, match="stationary horizontal"):
+        pa.evaluate_layout_checkpoint(layout, within={"canvas": page.locator("#wide").bounding_box()},
+                                      local_scroll=receipt)
+
+    # Page movement must not disguise content outside its declared scroller.
+    page.locator("#first").evaluate("e => e.style.top='-50px'")
+    clipped = pa.horizontal_scroll_checkpoint(local, selectors=selectors, page_vertical=True)
+    assert not clipped["ok"] and "outside_local:#first" in clipped["failed"], clipped
+    assert clipped["page_restored"] and clipped["restored"]
+    page.locator("#first").evaluate("e => e.style.removeProperty('top')")
+    local.evaluate("e => e.style.overflowX='hidden'")
+    hidden = pa.horizontal_scroll_checkpoint(local, selectors=selectors, page_vertical=True)
+    assert not hidden["ok"] and "not_local_scroller" in hidden["failed"], hidden
+    local.evaluate("e => e.style.removeProperty('overflow-x')")
+    assert pa.horizontal_scroll_checkpoint(local, selectors=selectors, page_vertical=True)["ok"]
+    assert page.evaluate("({x:scrollX,y:scrollY})") == page_before
+    assert local.evaluate("e => e.scrollLeft") == offset
+
+
 @pytest.mark.parametrize("inner,expected", [
     ({"x": 10, "y": 20, "width": 100, "height": 50}, True),
     ({"x": 9.5, "y": 20, "width": 100, "height": 50}, True),
