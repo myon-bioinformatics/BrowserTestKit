@@ -358,11 +358,17 @@ def test_overlap_policy_reuses_real_receipt_without_waiving_clipping(checkpoint_
         with pytest.raises(ValueError):
             pa.evaluate_layout_checkpoint(altered, allow_overlap=True)
     for changes in ({"width": 0}, {"height": float("nan")}, {"selectors": ["#a", "#a"]},
-                    {"selectors": ["#a", "#missing"]}):
+                    {"selectors": ["#a", "#missing"]},
+                    {"x": receipt["overlaps"][0]["x"] + 1000},
+                    {"width": receipt["overlaps"][0]["width"] + 10}):
         witness = {**receipt["overlaps"][0], **changes}
         reason = "overlap:" + ":".join(witness["selectors"])
         altered = {**receipt, "overlaps": [witness], "failed": [reason],
                    "events": [{**receipt["events"][0], "reason": reason, "overlaps": [witness]}]}
+        assert not pa.evaluate_layout_checkpoint(altered, allow_overlap=True)["ok"]
+    for boxes in ([], receipt["events"][0]["boxes"][:-1],
+                  receipt["events"][0]["boxes"] + receipt["events"][0]["boxes"][:1]):
+        altered = {**receipt, "events": [{**receipt["events"][0], "boxes": boxes}]}
         assert not pa.evaluate_layout_checkpoint(altered, allow_overlap=True)["ok"]
     assert receipt == original
 
@@ -372,6 +378,31 @@ def test_overlap_policy_reuses_real_receipt_without_waiving_clipping(checkpoint_
     assert clipped["complete"] and not result["ok"], clipped
     assert result["accepted"] == ["overlap:#a:#b"]
     assert {"clipped:#a", "clipped:#b"} <= set(result["failed"])
+
+
+def test_overlap_policy_checks_intersection_against_same_frame_boxes():
+    a = {"selector": "#a", "x": 0, "y": 0, "width": 10, "height": 10}
+    b = {"selector": "#b", "x": 5, "y": 2, "width": 10, "height": 10}
+    witness = {"selectors": ["#a", "#b"], "x": 5, "y": 2, "width": 5, "height": 8}
+    event = {"reason": "overlap:#a:#b", "boxes": [a, b], "overlaps": [witness]}
+    receipt = {"selectors": ["#a", "#b"], "complete": True, "ok": False, "frames": 2,
+               "boxes": [a, b], "final_boxes": [a, b], "failed": [event["reason"]],
+               "events": [event], "overlaps": [witness]}
+    assert pa.evaluate_layout_checkpoint(receipt, allow_overlap=True)["ok"]
+    assert pa.evaluate_layout_checkpoint(receipt, allow_overlap=[("#a", "#b")])["ok"]
+    # Positive but incorrect witness geometry previously satisfied allow_overlap.
+    for change in ({"x": 500}, {"width": 4}, {"height": 10}, {"y": -1}):
+        invalid = {**witness, **change}
+        changed = {**receipt, "overlaps": [invalid],
+                   "events": [{**event, "overlaps": [invalid]}]}
+        for policy in (True, [("#a", "#b")]):
+            verdict = pa.evaluate_layout_checkpoint(changed, allow_overlap=policy)
+            assert not verdict["ok"] and not verdict["accepted"]
+    for boxes in ([], [a], [a, a, b], [a, {**b, "x": 10}],
+                  [a, {**b, "x": 9.5}], [a, {**b, "width": 0}]):
+        changed = {**receipt, "events": [{**event, "boxes": boxes}]}
+        verdict = pa.evaluate_layout_checkpoint(changed, allow_overlap=True)
+        assert not verdict["ok"] and not verdict["accepted"]
 
 
 def test_overlap_policy_never_passes_incomplete_or_inconsistent_receipts():
@@ -532,6 +563,120 @@ def test_intentional_local_scroll_distinguishes_document_overflow(checkpoint_pag
     assert required["failed"] == ["missing_scroll_extent"], required
     local.evaluate("e => e.style.opacity = '0'")
     assert "invisible" in pa.horizontal_scroll_checkpoint(local)["failed"]
+
+
+@pytest.mark.parametrize("selectors", [[], "", ["#a", "#a"], [""], [1], {"#a"}])
+def test_horizontal_scroll_rejects_invalid_target_selection(selectors):
+    with pytest.raises(ValueError, match="distinct, nonempty"):
+        pa.horizontal_scroll_checkpoint(object(), selectors=selectors)
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize("direction", ["ltr", "rtl"])
+def test_horizontal_scroll_observes_each_declared_descendant(checkpoint_page, direction):
+    page = checkpoint_page
+    page.set_viewport_size({"width": 320, "height": 400})
+    page.set_content(f"""<!doctype html><style>body{{margin:0}}
+        #local{{width:100%;height:110px;overflow-x:auto;direction:{direction}}}
+        #wide{{display:flex;width:900px;height:80px;align-items:center;justify-content:space-between}}
+        #wide span{{display:block;width:90px;flex:none;white-space:nowrap}}
+        </style><div id="local"><div id="wide">
+        <span id="first">ABC1</span><span id="middle">観測ABC2</span>
+        <span id="last">ABC3</span></div></div>""")
+    local = page.locator("#local")
+    selectors = ["#first", "#middle", "#last"]
+    offset = local.evaluate("(e, dir) => { e.scrollLeft = dir === 'rtl' ? -70 : 70; return e.scrollLeft; }",
+                            direction)
+    receipt = pa.horizontal_scroll_checkpoint(local, require_scroll=True, selectors=selectors)
+    assert receipt["ok"] and receipt["restored"], receipt
+    assert [row["selector"] for row in receipt["targets"]] == selectors
+    assert all(not row["failed"] and pa.contains_box(row["wrapper"], row["box"])
+               and pa.contains_box(row["viewport"], row["box"]) for row in receipt["targets"]), receipt
+    assert len({row["offset"] for row in receipt["targets"]}) == 3
+    assert local.evaluate("e => e.scrollLeft") == offset
+
+    # Compose the same observation with the existing pair/visibility evaluator.
+    # A scrolled-out label is allowed only with matching original geometry and
+    # actual reachable evidence. Applying policies must not mutate either receipt.
+    from copy import deepcopy
+    layout = pa.layout_checkpoint(page, selectors, targets=[], duration_ms=32)
+    within = {"canvas": page.locator("#wide").bounding_box()}
+    original = deepcopy((layout, receipt))
+    assert not pa.evaluate_layout_checkpoint(layout)["ok"]
+    verdict = pa.evaluate_layout_checkpoint(layout, within=within, local_scroll=receipt)
+    assert verdict["ok"] and verdict["accepted"], verdict
+    assert all(reason.startswith("outside:") for reason in verdict["accepted"])
+    assert (layout, receipt) == original
+    too_small = {"canvas": local.bounding_box()}
+    assert not pa.evaluate_layout_checkpoint(layout, within=too_small, local_scroll=receipt)["ok"]
+    stale = deepcopy(receipt)
+    stale["targets"][0]["initial_box"]["x"] += 30
+    assert "local_scroll_unverified" in pa.evaluate_layout_checkpoint(
+        layout, within=within, local_scroll=stale)["failed"]
+    forged = deepcopy(receipt)
+    forged["targets"][0]["box"]["width"] = 0
+    with pytest.raises(ValueError, match="inconsistent successful"):
+        pa.evaluate_layout_checkpoint(layout, within=within, local_scroll=forged)
+    with pytest.raises(ValueError, match="same declared selectors"):
+        pa.evaluate_layout_checkpoint(layout, within=within,
+                                      local_scroll={**receipt, "targets": receipt["targets"][:-1]})
+    with pytest.raises(ValueError, match="containing geometry"):
+        pa.evaluate_layout_checkpoint(layout, local_scroll=receipt)
+
+    # Force overlap between middle and last while all three remain reachable.
+    # Only explicitly declared pairs may be accepted, never by scroll policy.
+    page.locator("#last").evaluate("(e, direction) => { e.style.transform = 'translateX(' + "
+                                 "(direction === 'rtl' ? 405 : -405) + 'px)'; }", direction)
+    overlapped = pa.layout_checkpoint(page, selectors, targets=[], duration_ms=32)
+    overlap_scroll = pa.horizontal_scroll_checkpoint(local, require_scroll=True, selectors=selectors)
+    assert overlap_scroll["ok"], overlap_scroll
+    overlap_within = {"canvas": page.locator("#wide").bounding_box()}
+    rejected = pa.evaluate_layout_checkpoint(overlapped, within=overlap_within,
+                                             local_scroll=overlap_scroll)
+    assert not rejected["ok"] and "overlap:#middle:#last" in rejected["failed"], rejected
+    permitted = pa.evaluate_layout_checkpoint(overlapped, within=overlap_within,
+                                              local_scroll=overlap_scroll,
+                                              allow_overlap=[("#middle", "#last")])
+    assert permitted["ok"] and "overlap:#middle:#last" in permitted["accepted"], permitted
+    page.locator("#last").evaluate("e => e.style.removeProperty('transform')")
+
+    # Independent DOM faults must not pass just because the outer region scrolls.
+    malformed = pa.horizontal_scroll_checkpoint(local, selectors=["#missing", "span", "["])
+    assert not malformed["ok"]
+    assert {"missing_or_ambiguous:#missing", "missing_or_ambiguous:span",
+            "invalid_selector:["} <= set(malformed["failed"])
+    middle = page.locator("#middle")
+    middle.evaluate("e => e.style.visibility = 'hidden'")
+    hidden_target = pa.horizontal_scroll_checkpoint(local, selectors=selectors)
+    assert "invisible:#middle" in hidden_target["failed"], hidden_target
+    middle.evaluate("e => e.style.removeProperty('visibility')")
+    middle.evaluate("e => e.style.width = '450px'")
+    clipped = pa.horizontal_scroll_checkpoint(local, selectors=selectors)
+    assert "outside_local:#middle" in clipped["failed"], clipped
+    middle.evaluate("e => e.style.removeProperty('width')")
+    local.evaluate("e => e.style.overflowX = 'hidden'")
+    hidden = pa.horizontal_scroll_checkpoint(local, require_scroll=True, selectors=selectors)
+    assert not hidden["ok"] and "not_local_scroller" in hidden["failed"], hidden
+    local.evaluate("e => e.style.removeProperty('overflow-x')")
+    assert pa.horizontal_scroll_checkpoint(local, require_scroll=True, selectors=selectors)["ok"]
+    assert local.evaluate("e => e.scrollLeft") == offset
+
+    page.set_viewport_size({"width": 1280, "height": 400})
+    wide = pa.horizontal_scroll_checkpoint(local, selectors=selectors)
+    assert wide["ok"] and not wide["moved"] and wide["restored"], wide
+    assert all(row["offset"] == 0 for row in wide["targets"])
+    # A fitted viewport must work with the same declaration as the narrow one.
+    # No outside witness is waived without demonstrated scroll movement.
+    wide_layout = pa.layout_checkpoint(page, selectors, targets=[], duration_ms=32)
+    wide_within = {"canvas": page.locator("#wide").bounding_box()}
+    wide_verdict = pa.evaluate_layout_checkpoint(wide_layout, within=wide_within, local_scroll=wide)
+    assert wide_verdict["ok"] and wide_verdict["accepted"] == [], wide_verdict
+    with pytest.raises(ValueError, match="inconsistent successful"):
+        pa.evaluate_layout_checkpoint(wide_layout, within=wide_within,
+                                      local_scroll={**wide, "moved": True})
+    with pytest.raises(ValueError, match="inconsistent successful"):
+        pa.evaluate_layout_checkpoint(layout, within=within,
+                                      local_scroll={**receipt, "moved": False})
 
 
 @pytest.mark.parametrize("inner,expected", [
