@@ -133,6 +133,37 @@ def format_result(result: dict) -> str:
     return " ".join(f"{key}={value}" for key, value in result.items())
 
 
+def scanline_wave(image, *, axis: str = "x", index: int | None = None) -> list[float]:
+    """Extract a normalized 1D luminance wave along one row ('x') or column ('y')."""
+    if axis not in ("x", "y"):
+        raise ValueError("axis must be 'x' or 'y'")
+    rgba = image.convert("RGBA") if getattr(image, "mode", None) != "RGBA" else image
+    width, height = rgba.size
+    if width <= 0 or height <= 0:
+        raise ValueError("image dimensions must be positive")
+    limit = height if axis == "x" else width
+    if index is None:
+        pos = limit // 2
+    else:
+        if type(index) is not int or not 0 <= index < limit:
+            raise ValueError(f"index must be an int in 0..{limit - 1}")
+        pos = index
+    raw = rgba.tobytes()
+    wave: list[float] = []
+    if axis == "x":
+        row_start = pos * width * 4
+        for x in range(width):
+            off = row_start + x * 4
+            lum = (0.2126 * raw[off] + 0.7152 * raw[off + 1] + 0.0722 * raw[off + 2]) / 255.0
+            wave.append(round(lum, 9))
+    else:
+        for y in range(height):
+            off = (y * width + pos) * 4
+            lum = (0.2126 * raw[off] + 0.7152 * raw[off + 1] + 0.0722 * raw[off + 2]) / 255.0
+            wave.append(round(lum, 9))
+    return wave
+
+
 LABEL_POSITIONS = ("top-left", "top-right", "bottom-left", "bottom-right")
 LABEL_TEXT = 16
 LABEL_HEIGHT = 32
