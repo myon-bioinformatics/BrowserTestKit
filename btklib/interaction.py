@@ -125,6 +125,60 @@ async def apress(page, target, *, touch=None, ratio=0.9, timeout=10000):
     return _record(box, point, touch, source, hit)
 
 
+def drag_points(box, viewport, dx, dy, ratio=0.9):
+    """Integer start/end points for a drag starting at `box`'s centre inside `viewport`."""
+    for name, val in (("dx", dx), ("dy", dy)):
+        if type(val) not in (int, float) or isinstance(val, bool) or not math.isfinite(float(val)):
+            raise ValueError(f"{name} must be a finite number")
+    start = press_point(box, viewport, ratio)
+    end_x = math.floor(start["x"] + dx)
+    end_y = math.floor(start["y"] + dy)
+    if not (0 <= end_x < viewport["width"] and 0 <= end_y < viewport["height"]):
+        raise ValueError(f"drag end ({end_x}, {end_y}) lies outside viewport")
+    return {"start": {"x": start["x"], "y": start["y"]},
+            "end": {"x": end_x, "y": end_y},
+            "visible_ratio": start["visible_ratio"]}
+
+
+def _drag_record(box, points, steps, hit):
+    return {"schema": "pointer-drag/1", "input": "mouse",
+            "start": points["start"], "end": points["end"],
+            "steps": steps, "visible_ratio": points["visible_ratio"],
+            "box": {k: _round(box[k]) for k in ("x", "y", "width", "height")}, "hit": hit}
+
+
+def drag(page, target, dx, dy, *, steps=10, ratio=0.9, timeout=10000):
+    if type(steps) is not int or steps < 1:
+        raise ValueError("steps must be a positive integer")
+    target.scroll_into_view_if_needed(timeout=timeout)
+    target.wait_for(state="visible", timeout=timeout)
+    viewport = page.viewport_size or page.evaluate("() => ({width: innerWidth, height: innerHeight})")
+    box = target.bounding_box()
+    points = drag_points(box, viewport, dx, dy, ratio)
+    hit = target.evaluate(_HIT, [points["start"]["x"], points["start"]["y"]])
+    page.mouse.move(points["start"]["x"], points["start"]["y"])
+    page.mouse.down()
+    page.mouse.move(points["end"]["x"], points["end"]["y"], steps=steps)
+    page.mouse.up()
+    return _drag_record(box, points, steps, hit)
+
+
+async def adrag(page, target, dx, dy, *, steps=10, ratio=0.9, timeout=10000):
+    if type(steps) is not int or steps < 1:
+        raise ValueError("steps must be a positive integer")
+    await target.scroll_into_view_if_needed(timeout=timeout)
+    await target.wait_for(state="visible", timeout=timeout)
+    viewport = page.viewport_size or await page.evaluate("() => ({width: innerWidth, height: innerHeight})")
+    box = await target.bounding_box()
+    points = drag_points(box, viewport, dx, dy, ratio)
+    hit = await target.evaluate(_HIT, [points["start"]["x"], points["start"]["y"]])
+    await page.mouse.move(points["start"]["x"], points["start"]["y"])
+    await page.mouse.down()
+    await page.mouse.move(points["end"]["x"], points["end"]["y"], steps=steps)
+    await page.mouse.up()
+    return _drag_record(box, points, steps, hit)
+
+
 def _inventory_record(selector, data):
     return {"schema": "element-inventory/1", "selector": selector, "total": data["total"],
             "truncated": data["total"] > len(data["elements"]), "elements": data["elements"]}
@@ -212,6 +266,10 @@ def check(records):
             hit = record.get("hit") or {}
             lines.append(f"{i} press {record['input']} at {record['x']},{record['y']} "
                          f"visible={record['visible_ratio']} top={hit.get('tag')} self={hit.get('self')}")
+        elif schema == "pointer-drag/1":
+            s, e = record["start"], record["end"]
+            lines.append(f"{i} drag {record['input']} {s['x']},{s['y']}->{e['x']},{e['y']} "
+                         f"steps={record['steps']} visible={record['visible_ratio']}")
         elif schema == "side-effects/1":
             noisy = [k for k in ("requests", "dialogs", "page_errors", "popups") if record.get(k)]
             if record["storage"]["before"] != record["storage"]["after"]:

@@ -166,6 +166,37 @@ export async function press(page, target, {touch, ratio = 0.9, timeout = 10000} 
     visible_ratio, box: {x: round(box.x), y: round(box.y), width: round(box.width), height: round(box.height)}, hit};
 }
 
+export function dragPoints(box, viewport, dx, dy, ratio = 0.9) {
+  if (typeof dx !== 'number' || !Number.isFinite(dx)) throw new Error('dx must be a finite number');
+  if (typeof dy !== 'number' || !Number.isFinite(dy)) throw new Error('dy must be a finite number');
+  const start = pressPoint(box, viewport, ratio);
+  const end_x = Math.floor(start.x + dx);
+  const end_y = Math.floor(start.y + dy);
+  if (!(0 <= end_x && end_x < viewport.width && 0 <= end_y && end_y < viewport.height))
+    throw new Error(`drag end (${end_x}, ${end_y}) lies outside viewport`);
+  return {start: {x: start.x, y: start.y}, end: {x: end_x, y: end_y}, visible_ratio: start.visible_ratio};
+}
+
+export async function drag(page, target, dx, dy, {steps = 10, ratio = 0.9, timeout = 10000} = {}) {
+  if (!Number.isInteger(steps) || steps < 1) throw new Error('steps must be a positive integer');
+  await target.scrollIntoViewIfNeeded({timeout});
+  await target.waitFor({state: 'visible', timeout});
+  const viewport = page.viewportSize() ?? await page.evaluate(() => ({width: innerWidth, height: innerHeight}));
+  const box = await target.boundingBox();
+  const points = dragPoints(box, viewport, dx, dy, ratio);
+  const hit = await target.evaluate((el, [x, y]) => {
+    const top = document.elementFromPoint(x, y);
+    return {tag: top ? top.tagName.toLowerCase() : null, self: !!top && (top === el || el.contains(top))};
+  }, [points.start.x, points.start.y]);
+  await page.mouse.move(points.start.x, points.start.y);
+  await page.mouse.down();
+  await page.mouse.move(points.end.x, points.end.y, {steps});
+  await page.mouse.up();
+  return {schema: 'pointer-drag/1', input: 'mouse', start: points.start, end: points.end, steps,
+    visible_ratio: points.visible_ratio,
+    box: {x: round(box.x), y: round(box.y), width: round(box.width), height: round(box.height)}, hit};
+}
+
 // Same snapshot function text as _STORAGE in interaction.py.
 const storage = (page) => page.evaluate(() => {
   // Per area: key count and an FNV-1a fingerprint of the sorted key/value pairs,
