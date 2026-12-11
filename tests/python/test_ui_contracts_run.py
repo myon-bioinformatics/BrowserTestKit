@@ -189,7 +189,7 @@ def test_run_help_names_the_contracts_and_sizes(capsys):
     with pytest.raises(SystemExit):
         uc.main(["run", "--help"])
     out = capsys.readouterr().out
-    assert "{contrast,tap_target}" in out and "{320x568,390x844,1440x900}" in out and "{chromium,firefox,webkit}" in out and "--out OUT" in out
+    assert "{contrast,tap_target,input_readiness}" in out and "{320x568,390x844,1440x900}" in out and "{chromium,firefox,webkit}" in out and "--out OUT" in out
 
 
 # ═══ · a real browser ═════════════════════════════════════════════════════════════════════════════════════

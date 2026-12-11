@@ -349,7 +349,7 @@ def test_narrow_viewport_is_for_the_quality_contracts():
         assert uc.required_viewports(contract) == ["320x568", "390x844", "1440x900"]
     for contract in ("dialog", "drawer", "disclosure", "tabs", "gesture"):
         assert uc.required_viewports(contract) == ["390x844", "1440x900"]
-    assert set(uc.CONTRACTS) == {"dialog", "drawer", "disclosure", "tabs", "gesture", "contrast", "tap_target"}
+    assert set(uc.CONTRACTS) == {"dialog", "drawer", "disclosure", "tabs", "gesture", "contrast", "tap_target", "input_readiness"}
 
 
 def _quality_record(contract="contrast", size=(390, 844), **changes):
@@ -863,3 +863,24 @@ def test_evidence_names_an_element_by_its_last_three_levels_or_its_id(browsers):
         assert detail.endswith('smaller than 40px: html > body > button "a" 10x10; div > div > button.k "b" 10x10'), detail
     finally:
         context.close()
+
+
+def test_judge_input_readiness_checks_labels_placeholders_and_defaults():
+    assert "input_readiness" in uc.CONTRACTS
+    checks, counts = uc.judge_input_readiness([
+        {"path": "input#song-bpm", "tag": "input", "type": "number", "skip": None,
+         "has_label": True, "has_placeholder": False, "has_default": True, "needs_hint": False},
+        {"path": "textarea#notes", "tag": "textarea", "type": "textarea", "skip": None,
+         "has_label": True, "has_placeholder": True, "has_default": False, "needs_hint": True},
+        {"path": "input#hidden", "tag": "input", "type": "text", "skip": "not_rendered",
+         "has_label": False, "has_placeholder": False, "has_default": False, "needs_hint": True},
+    ])
+    assert all(ok for _name, ok, _detail in checks)
+    assert counts == {"total": 3, "observed": 2, "skipped": 1, "unchecked": 0}
+
+    bad_checks, _ = uc.judge_input_readiness([
+        {"path": "input#anon", "tag": "input", "type": "text", "skip": None,
+         "has_label": False, "has_placeholder": False, "has_default": False, "needs_hint": True},
+    ])
+    by_name = {name: ok for name, ok, _detail in bad_checks}
+    assert by_name == {"input_labelled": False, "input_hint_present": False, "input_readiness_observed": True}
