@@ -264,7 +264,7 @@ def test_vendor_lock_lists_all_checked_in_sources():
 def test_public_vendor_ci_verifies_lock_without_repository_writes():
     ci = _workflow()
     assert {"push", "pull_request"} <= set(ci["on"])
-    assert ci["on"]["schedule"] == [{"cron": "15 21 * * *"}]
+    assert ci["on"]["schedule"] == [{"cron": "15 21 * * *"}, {"cron": "15 0-20,22-23 * * *"}]
     assert ci["jobs"]["changes"]["if"] == "github.event_name != 'schedule'"
     assert "needs.follow-main.outputs.result-commit-sha != github.sha" in ci["jobs"]["python-result-parity"]["if"]
     assert "github.event_name != 'schedule'" in ci["jobs"]["actionlint"]["if"]

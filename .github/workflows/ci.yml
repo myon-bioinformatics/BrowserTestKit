@@ -5,6 +5,7 @@ on:
     branches: [main]
   schedule:
     - cron: "15 21 * * *"  # 🔁 follow-main
+    - cron: "15 0-20,22-23 * * *"  # 📜 hourly: follow main only when the parent's AGENTS.md template moved
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -535,7 +536,7 @@ jobs:
 
   stdlib:
     needs: follow-main
-    if: ${{ !cancelled() && (github.event_name != 'schedule' || needs.follow-main.result == 'success') }}
+    if: ${{ !cancelled() && ((github.event_name != 'schedule' || needs.follow-main.result == 'success')) && github.event.schedule != '15 0-20,22-23 * * *' }}
     permissions:
       contents: read
     timeout-minutes: 30
@@ -583,7 +584,7 @@ jobs:
 
   development-floor:
     needs: follow-main
-    if: ${{ !cancelled() && (github.event_name != 'schedule' || needs.follow-main.result == 'success') }}
+    if: ${{ !cancelled() && ((github.event_name != 'schedule' || needs.follow-main.result == 'success')) && github.event.schedule != '15 0-20,22-23 * * *' }}
     permissions:
       contents: read
     timeout-minutes: 30
@@ -633,6 +634,7 @@ jobs:
     permissions:
       contents: write
     with:
+      agents-check-cron: "15 0-20,22-23 * * *"
       node-version: "26.15.0"
       junit-report: true
       check: >-
