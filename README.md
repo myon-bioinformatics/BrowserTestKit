@@ -290,8 +290,12 @@ For consumers that intentionally permit overlapping labels,
 `platform_adapter.evaluate_layout_checkpoint(receipt, allow_overlap=True)`
 evaluates the existing receipt without another browser call. The strict default
 rejects overlap; permitting overlap accepts only witnessed pairwise overlaps.
-The original geometry and failure evidence stay intact, and clipping,
-missing elements, incomplete sampling and requested occlusion checks still fail.
+For mixed layouts, pass `allow_overlap=[("#white", "#black")]` to accept only
+that unordered pair of declared selectors; other overlapping pairs still fail.
+This evaluates the same receipt, not the page again. The original geometry and
+failure evidence stay intact, and clipping, missing elements, incomplete
+sampling and requested occlusion checks still fail. This is a geometry policy,
+not proof of operability: retain required hit tests and real input postconditions.
 
 For SVG renderers with an explicit paper/plot rectangle, specify
 `background_kind="svg_rect"` and a selector identifying one direct rect child

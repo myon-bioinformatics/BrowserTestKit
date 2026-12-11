@@ -4,16 +4,16 @@
     {
       "repository": "myon-bioinformatics/xprobe",
       "ref": "main",
-      "commit": "de8623bb12ad98c6af86acdcea5a660a8e20d720",
+      "commit": "2c69acb7a65141e92b45c0b2b462bc2b011d317d",
       "source": "xprobe.py",
       "destination": "tests/vendor/xprobe/xprobe.py",
-      "blob_sha": "ed1f71af44fcb34c937f80ec6dd1146965cde18d",
-      "sha256": "86e8006ebfb75a38bbc64ba3204795ba49e89f3f1291d4737cba02bab5730996"
+      "blob_sha": "437e62f6b603c56461f2cbaf19d397be261ae3e7",
+      "sha256": "d0384de720e1def478530c87723a3d1c048c0bf887b93456c99c41cd9029d5d9"
     },
     {
       "repository": "myon-bioinformatics/xprobe",
       "ref": "main",
-      "commit": "de8623bb12ad98c6af86acdcea5a660a8e20d720",
+      "commit": "2c69acb7a65141e92b45c0b2b462bc2b011d317d",
       "source": "LICENSE",
       "destination": "tests/vendor/xprobe/LICENSE",
       "blob_sha": "4ec4989b801bf1a3df6184d21f79e6e7ed5931f6",
@@ -90,6 +90,15 @@
       "destination": "AGENTS.md",
       "blob_sha": "2932bc365d01f26997f17b975ce4e467cd3994c9",
       "sha256": "9dd5c1802bcf685ea420de5deec12f16bfb10f98d1571169faed72c2c0bd59fd"
+    },
+    {
+      "repository": "myon-bioinformatics/Ironmate",
+      "ref": "main",
+      "commit": "4ca3375af160158f8636cf2e28db3c97555f6fdd",
+      "source": "ironlib/xml_structure.py",
+      "destination": "btklib/xml_structure.py",
+      "blob_sha": "f17b1941925ec7d6e5643da3c60a3489486059ca",
+      "sha256": "a884d54b700861f7eaa3a31f9cc3e60c67e31d282635940a125cd0e28309a6d5"
     }
   ]
 }
