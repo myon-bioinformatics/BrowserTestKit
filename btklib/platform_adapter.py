@@ -144,7 +144,7 @@ def horizontal_scroll_checkpoint(locator, *, require_scroll=False, selectors=Non
     return receipt
 
 def _scroll_target_failures(row):
-    if row["count"] is None:
+    if row.get("count") is None:
         return ["invalid_selector"]
     if type(row["count"]) is not int or row["count"] != 1:
         return ["missing_or_ambiguous"]
@@ -472,6 +472,7 @@ def evaluate_layout_checkpoint(receipt, *, allow_overlap=False, within=None, loc
         raise ValueError("local_scroll needs explicit containing geometry via within")
     scroll_rows = {}
     scroll_valid = False
+    scroll_moved = False
     if local_scroll is not None:
         if not isinstance(local_scroll, dict) or type(local_scroll.get("ok")) is not bool:
             raise ValueError("expected a local scroll checkpoint receipt")
@@ -484,16 +485,18 @@ def evaluate_layout_checkpoint(receipt, *, allow_overlap=False, within=None, loc
             if (local_scroll.get("failed") != [] or local_scroll.get("restored") is not True
                     or local_scroll.get("visible") is not True
                     or local_scroll.get("overflow") not in ("auto", "scroll")
-                    or local_scroll.get("moved") is not True
+                    or type(local_scroll.get("moved")) is not bool
                     or not all(type(local_scroll.get(key)) in (int, float)
                                and math.isfinite(local_scroll[key])
                                for key in ("width", "extent", "documentWidth", "viewport", "offset"))
                     or local_scroll["width"] <= 0
-                    or local_scroll["extent"] <= local_scroll["width"] + .5
+                    or local_scroll["extent"] < local_scroll["width"]
+                    or local_scroll["moved"] != (local_scroll["extent"] > local_scroll["width"] + .5)
                     or local_scroll["viewport"] <= 0
                     or local_scroll["documentWidth"] > local_scroll["viewport"] + .5
                     or any(row.get("failed") != [] or _scroll_target_failures(row) for row in rows)):
                 raise ValueError("inconsistent successful local scroll receipt")
+            scroll_moved = local_scroll["moved"]
             scroll_rows = {row["selector"]: row for row in rows}
             scroll_valid = all(
                 [box["selector"] for box in receipt[key]] == receipt["selectors"]
@@ -520,7 +523,7 @@ def evaluate_layout_checkpoint(receipt, *, allow_overlap=False, within=None, loc
                         and (allow_all or tuple(sorted(w["selectors"])) in pairs)
                         for w in witnesses)):
             accepted.append(reason)
-        elif scroll_valid and reason.startswith("outside:"):
+        elif scroll_valid and scroll_moved and reason.startswith("outside:"):
             selector = reason[len("outside:"):]
             row = scroll_rows.get(selector)
             boxes = event.get("boxes", [])
