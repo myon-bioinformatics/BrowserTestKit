@@ -59,13 +59,16 @@ class ImageScanlineWaveTests(unittest.TestCase):
                          ((2, 0), (0, 0, 255, 255)), ((0, 1), (23, 51, 199, 128)),
                          ((1, 1), (255, 255, 255, 255))):
             image.putpixel(xy, rgba)
-        expected = (scanline_wave(image, index=0), scanline_wave(image, axis="y", index=1),
-                    region_projection_waves(image, bins=7),
-                    region_projection_waves(image, clip=(1, 0, 2, 2), bins=None),
-                    multi_angle_projections(image, bins=8))
-        self.assertEqual(expected[0], [0.2126, 0.7152, 0.0722])
         from btklib import image_diff
         with patch.object(image_diff, "_rgb_luma", wraps=image_diff._rgb_luma) as sample:
+            expected = (scanline_wave(image, index=0), scanline_wave(image, axis="y", index=1),
+                        region_projection_waves(image, bins=7),
+                        region_projection_waves(image, clip=(1, 0, 2, 2), bins=None),
+                        multi_angle_projections(image, bins=8))
+            self.assertEqual(sample.call_count, 21)
+            self.assertEqual(expected[0], [0.2126, 0.7152, 0.0722])
+            self.assertEqual(expected[3], {"x": [0.8576, 0.0361], "y": [0.3937, 0.5]})
+            sample.reset_mock()
             wave = LumaWave(image)
             self.assertEqual(wave.size, (3, 2))
             self.assertEqual(sample.call_count, 6)
@@ -87,6 +90,14 @@ class ImageScanlineWaveTests(unittest.TestCase):
             sample.reset_mock()
             region_projection_waves(image, clip=(2, 1, 3, 2))
             self.assertEqual(sample.call_count, 6)
+
+    def test_wave_rejects_invalid_image_dimensions_and_rgba_length(self) -> None:
+        from types import SimpleNamespace
+        for size, raw in (((0, 1), b""), ((True, 1), b"1234"),
+                          ((1, 1), b"123"), ((1, 1), b"12345")):
+            image = SimpleNamespace(mode="RGBA", size=size, tobytes=lambda: raw)
+            with self.subTest(size=size, raw=raw), self.assertRaises(ValueError):
+                LumaWave(image)
 
     def test_invalid_inputs_rejected(self) -> None:
         Image = load_backend().Image

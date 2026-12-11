@@ -919,3 +919,60 @@ def test_judge_requires_label_and_empty_hint_independently():
     ]:
         checks, _ = uc.judge_input_readiness([{**base, **attrs}])
         assert {name for name, ok, _ in checks if not ok} == failed
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize("browser_name", ENGINES)
+def test_locale_observation_retains_document_language(browsers, browser_name):
+    from btklib.lang_leak import observe_locale_items
+
+    context, page = _page(browsers, browser_name, "320x568")
+    try:
+        for declaration, observed in ((' lang="ja"', "ja"), ("", "")):
+            page.set_content(f'<html{declaration}><button>未翻訳</button></html>')
+            items = observe_locale_items(page)
+            assert [(item["kind"], item["text"]) for item in items] == [("document_lang", observed)]
+        page.set_content('<html lang="en-GB"><button>Continue</button><span lang="ja">日本語</span></html>')
+        assert [(item["kind"], item["text"]) for item in observe_locale_items(page)] == [
+            ("document_lang", "en-GB"), ("text", "Continue")]
+        page.set_content('<html lang="en"><body></body></html>')
+        assert [(item["kind"], item["text"]) for item in observe_locale_items(page)] == [("document_lang", "en")]
+    finally:
+        context.close()
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize("browser_name", ENGINES)
+@pytest.mark.parametrize("viewport", ["320x568", "1280x800"])
+@pytest.mark.parametrize("theme", ["light", "dark"])
+def test_locale_observation_handoff_to_blueprobe(browsers, browser_name, viewport, theme):
+    import os
+    from pathlib import Path
+    from examples.replay_dom_with_blueprobe import load_blueprobe
+    from btklib.lang_leak import observe_locale_items
+
+    checkout = os.environ.get("BTK_BLUEPROBE_ROOT")
+    if not checkout:
+        pytest.skip("requires the explicitly supplied trusted BlueProbe checkout")
+    blueprobe, _ = load_blueprobe(Path(checkout) / "blueprobe.py")
+    options = uc.context_options("320x568" if viewport == "320x568" else "1440x900", browser_name)
+    width, height = map(int, viewport.split("x"))
+    options.update(viewport={"width": width, "height": height}, color_scheme=theme)
+    context = browsers(browser_name).new_context(**options)
+    try:
+        page = context.new_page()
+        assert page.viewport_size == {"width": width, "height": height}
+        assert page.evaluate("matchMedia('(prefers-color-scheme: dark)').matches") == (theme == "dark")
+        page.set_content('<html lang="en"><button aria-label="閉じる">Close</button>'
+                         '<p>未翻訳</p><span lang="ja">日本語</span><p hidden>非表示</p></html>')
+        items = observe_locale_items(page)
+        # Reuse one observation for independent conditions and allow patterns.
+        findings = blueprobe.locale.filter_items(items)
+        assert {(f["kind"], f["text"]) for f in findings} == {("text", "未翻訳"), ("attr", "閉じる")}
+        assert blueprobe.locale.filter_items(items, allow_patterns=(r"^未翻訳$", r"^閉じる$")) == []
+        page.evaluate("document.documentElement.lang = 'ja'")
+        items = observe_locale_items(page)
+        assert [(f["kind"], f["text"]) for f in blueprobe.locale.filter_items(items, allow_patterns=(r".*",))] == [
+            ("document_lang", "ja")]
+    finally:
+        context.close()
