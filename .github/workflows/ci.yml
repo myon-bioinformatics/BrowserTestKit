@@ -5,7 +5,6 @@ on:
     branches: [main]
   schedule:
     - cron: "15 21 * * *"  # 🔁 follow-main
-    - cron: "15 0-20,22-23 * * *"  # 📜 hourly: follow main only when the parent's AGENTS.md template moved
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -14,7 +13,7 @@ jobs:
   python-result-parity:
     name: Python result parity
     needs: follow-main
-    if: ${{ (!cancelled() && (github.event_name != 'schedule' || (github.event_name == 'schedule' && needs.follow-main.result == 'success' && (needs.follow-main.outputs.result-commit-sha != github.sha || needs.follow-main.outputs.result-tree-sha == '')))) && (github.event.schedule != '15 0-20,22-23 * * *' || needs.follow-main.outputs.result-commit-sha != '') }}
+    if: ${{ !cancelled() && (github.event_name != 'schedule' || (github.event_name == 'schedule' && needs.follow-main.result == 'success' && (needs.follow-main.outputs.result-commit-sha != github.sha || needs.follow-main.outputs.result-tree-sha == ''))) }}
     permissions:
       contents: read
     runs-on: ubuntu-26.04
@@ -36,7 +35,7 @@ jobs:
 
   actionlint:
     needs: changes
-    if: ${{ (!cancelled() && github.event_name != 'schedule' && (needs.changes.result != 'success' || needs.changes.outputs.workflow_changed == 'true')) && github.event.schedule != '15 0-20,22-23 * * *' }}
+    if: ${{ !cancelled() && github.event_name != 'schedule' && (needs.changes.result != 'success' || needs.changes.outputs.workflow_changed == 'true') }}
     permissions:
       contents: read
     uses: myon-bioinformatics/myon-bioinformatics/.github/workflows/reusable-actionlint.yml@main
@@ -45,14 +44,14 @@ jobs:
 
   changes:
     name: Change detection
-    if: ${{ (github.event_name != 'schedule') && github.event.schedule != '15 0-20,22-23 * * *' }}
+    if: github.event_name != 'schedule'
     uses: myon-bioinformatics/myon-bioinformatics/.github/workflows/reusable-change-detection.yml@main
 
   node-browserless:
     timeout-minutes: 30
     name: Node document comparisons (no browser)
     needs: [changes, follow-main]
-    if: ${{ (!cancelled() && ((github.event_name == 'schedule' && needs.follow-main.result == 'success' && (needs.follow-main.outputs.result-commit-sha != github.sha || needs.follow-main.outputs.result-tree-sha == '')) || (github.event_name != 'schedule' && needs.changes.result == 'success' && needs.changes.outputs.product_changed == 'true'))) && (github.event.schedule != '15 0-20,22-23 * * *' || needs.follow-main.outputs.result-commit-sha != '') }}
+    if: ${{ !cancelled() && ((github.event_name == 'schedule' && needs.follow-main.result == 'success' && (needs.follow-main.outputs.result-commit-sha != github.sha || needs.follow-main.outputs.result-tree-sha == '')) || (github.event_name != 'schedule' && needs.changes.result == 'success' && needs.changes.outputs.product_changed == 'true')) }}
     permissions:
       contents: read
     runs-on: ubuntu-26.04
@@ -92,7 +91,7 @@ jobs:
   node:
     timeout-minutes: 30
     needs: [changes, python, node-browserless, vendor-locked, follow-main]
-    if: ${{ (!cancelled() && ((github.event_name == 'schedule' && needs.follow-main.result == 'success' && (needs.follow-main.outputs.result-commit-sha != github.sha || needs.follow-main.outputs.result-tree-sha == '')) || (github.event_name != 'schedule' && needs.changes.result == 'success' && needs.changes.outputs.product_changed == 'true')) && needs.python.result == 'success' && needs.node-browserless.result == 'success' && needs.vendor-locked.result == 'success') && (github.event.schedule != '15 0-20,22-23 * * *' || needs.follow-main.outputs.result-commit-sha != '') }}
+    if: ${{ !cancelled() && ((github.event_name == 'schedule' && needs.follow-main.result == 'success' && (needs.follow-main.outputs.result-commit-sha != github.sha || needs.follow-main.outputs.result-tree-sha == '')) || (github.event_name != 'schedule' && needs.changes.result == 'success' && needs.changes.outputs.product_changed == 'true')) && needs.python.result == 'success' && needs.node-browserless.result == 'success' && needs.vendor-locked.result == 'success' }}
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -156,7 +155,7 @@ jobs:
     permissions:
       contents: read
     needs: [changes, follow-main]
-    if: ${{ (!cancelled() && ((github.event_name == 'schedule' && needs.follow-main.result == 'success' && (needs.follow-main.outputs.result-commit-sha != github.sha || needs.follow-main.outputs.result-tree-sha == '')) || (github.event_name != 'schedule' && needs.changes.result == 'success' && needs.changes.outputs.product_changed == 'true'))) && (github.event.schedule != '15 0-20,22-23 * * *' || needs.follow-main.outputs.result-commit-sha != '') }}
+    if: ${{ !cancelled() && ((github.event_name == 'schedule' && needs.follow-main.result == 'success' && (needs.follow-main.outputs.result-commit-sha != github.sha || needs.follow-main.outputs.result-tree-sha == '')) || (github.event_name != 'schedule' && needs.changes.result == 'success' && needs.changes.outputs.product_changed == 'true')) }}
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -245,7 +244,7 @@ jobs:
     timeout-minutes: 30
     name: Python browser integration (Chromium)
     needs: [changes, python, node-browserless, vendor-locked, follow-main]
-    if: ${{ (!cancelled() && ((github.event_name == 'schedule' && needs.follow-main.result == 'success' && (needs.follow-main.outputs.result-commit-sha != github.sha || needs.follow-main.outputs.result-tree-sha == '')) || (github.event_name != 'schedule' && needs.changes.result == 'success' && needs.changes.outputs.product_changed == 'true')) && needs.python.result == 'success' && needs.node-browserless.result == 'success' && needs.vendor-locked.result == 'success') && (github.event.schedule != '15 0-20,22-23 * * *' || needs.follow-main.outputs.result-commit-sha != '') }}
+    if: ${{ !cancelled() && ((github.event_name == 'schedule' && needs.follow-main.result == 'success' && (needs.follow-main.outputs.result-commit-sha != github.sha || needs.follow-main.outputs.result-tree-sha == '')) || (github.event_name != 'schedule' && needs.changes.result == 'success' && needs.changes.outputs.product_changed == 'true')) && needs.python.result == 'success' && needs.node-browserless.result == 'success' && needs.vendor-locked.result == 'success' }}
     permissions:
       contents: read
     runs-on: ubuntu-26.04
@@ -344,7 +343,7 @@ jobs:
     timeout-minutes: 30
     name: Python browser integration (Firefox and WebKit)
     needs: [changes, python, node-browserless, vendor-locked, follow-main]
-    if: ${{ (!cancelled() && ((github.event_name == 'schedule' && needs.follow-main.result == 'success' && (needs.follow-main.outputs.result-commit-sha != github.sha || needs.follow-main.outputs.result-tree-sha == '')) || (github.event_name != 'schedule' && needs.changes.result == 'success' && needs.changes.outputs.product_changed == 'true')) && needs.python.result == 'success' && needs.node-browserless.result == 'success' && needs.vendor-locked.result == 'success') && (github.event.schedule != '15 0-20,22-23 * * *' || needs.follow-main.outputs.result-commit-sha != '') }}
+    if: ${{ !cancelled() && ((github.event_name == 'schedule' && needs.follow-main.result == 'success' && (needs.follow-main.outputs.result-commit-sha != github.sha || needs.follow-main.outputs.result-tree-sha == '')) || (github.event_name != 'schedule' && needs.changes.result == 'success' && needs.changes.outputs.product_changed == 'true')) && needs.python.result == 'success' && needs.node-browserless.result == 'success' && needs.vendor-locked.result == 'success' }}
     permissions:
       contents: read
     runs-on: ubuntu-26.04
@@ -455,7 +454,7 @@ jobs:
     permissions:
       contents: read
     needs: [changes, follow-main]
-    if: ${{ (!cancelled() && ((github.event_name == 'schedule' && needs.follow-main.result == 'success' && (needs.follow-main.outputs.result-commit-sha != github.sha || needs.follow-main.outputs.result-tree-sha == '')) || (github.event_name != 'schedule' && needs.changes.result == 'success' && needs.changes.outputs.product_changed == 'true'))) && (github.event.schedule != '15 0-20,22-23 * * *' || needs.follow-main.outputs.result-commit-sha != '') }}
+    if: ${{ !cancelled() && ((github.event_name == 'schedule' && needs.follow-main.result == 'success' && (needs.follow-main.outputs.result-commit-sha != github.sha || needs.follow-main.outputs.result-tree-sha == '')) || (github.event_name != 'schedule' && needs.changes.result == 'success' && needs.changes.outputs.product_changed == 'true')) }}
     runs-on: ubuntu-26.04
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -523,7 +522,7 @@ jobs:
   # Forward setup-only job failures even when no producer JUnit could be uploaded.
   failure-identity:
     needs: [changes, python, node-browserless, node, vendor-locked, python-browser, python-browser-optional, python-result-parity, actionlint, stdlib, development-floor, follow-main]
-    if: ${{ (!cancelled() && ((github.event_name == 'schedule' && needs.follow-main.result == 'success' && (needs.follow-main.outputs.result-commit-sha != github.sha || needs.follow-main.outputs.result-tree-sha == '')) || (github.event_name != 'schedule' && needs.changes.result == 'success' && needs.changes.outputs.product_changed == 'true') || (github.event_name == 'schedule' && needs.follow-main.outputs.tested-commit-sha != '') || contains(needs.*.result, 'failure'))) && (github.event.schedule != '15 0-20,22-23 * * *' || needs.follow-main.outputs.result-commit-sha != '') }}
+    if: ${{ !cancelled() && ((github.event_name == 'schedule' && needs.follow-main.result == 'success' && (needs.follow-main.outputs.result-commit-sha != github.sha || needs.follow-main.outputs.result-tree-sha == '')) || (github.event_name != 'schedule' && needs.changes.result == 'success' && needs.changes.outputs.product_changed == 'true') || (github.event_name == 'schedule' && needs.follow-main.outputs.tested-commit-sha != '') || contains(needs.*.result, 'failure')) }}
     permissions:
       contents: read
       actions: read
@@ -536,7 +535,7 @@ jobs:
 
   stdlib:
     needs: follow-main
-    if: ${{ (!cancelled() && (github.event_name != 'schedule' || needs.follow-main.result == 'success')) && (github.event.schedule != '15 0-20,22-23 * * *' || needs.follow-main.outputs.result-commit-sha != '') }}
+    if: ${{ !cancelled() && (github.event_name != 'schedule' || needs.follow-main.result == 'success') }}
     permissions:
       contents: read
     timeout-minutes: 30
@@ -584,7 +583,7 @@ jobs:
 
   development-floor:
     needs: follow-main
-    if: ${{ (!cancelled() && (github.event_name != 'schedule' || needs.follow-main.result == 'success')) && (github.event.schedule != '15 0-20,22-23 * * *' || needs.follow-main.outputs.result-commit-sha != '') }}
+    if: ${{ !cancelled() && (github.event_name != 'schedule' || needs.follow-main.result == 'success') }}
     permissions:
       contents: read
     timeout-minutes: 30
@@ -634,7 +633,6 @@ jobs:
     permissions:
       contents: write
     with:
-      agents-check-cron: "15 0-20,22-23 * * *"
       node-version: "26.15.0"
       junit-report: true
       check: >-
