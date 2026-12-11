@@ -291,8 +291,9 @@ def test_public_vendor_ci_verifies_lock_without_repository_writes():
     assert not any(x in text for x in ("secrets.", "VENDOR_UPDATE_TOKEN", "VENDOR_UPDATES_ENABLED", "GH_TOKEN"))
     for name in (TEST_JOB, "vendor-locked"):
         steps = jobs[name]["steps"]
-        check = next(s for s in steps if s.get("name") == "Verify checked-in vendor copies")
-        assert check["run"] == "python -S .vendor-sync-tools/tools/vendor_sync.py check --manifest vendor.lock.json"
+        expected_mode = "check" if name == TEST_JOB else "recreate"
+        assert [s["run"] for s in steps if "vendor_sync.py" in s.get("run", "")] == [
+            f"python -S .vendor-sync-tools/tools/vendor_sync.py {expected_mode} --manifest vendor.lock.json"]
         tool = next(s for s in steps if s.get("name") == "Fetch pinned shared vendor tool")
         assert tool["with"]["ref"] == PIN
         assert tool["with"]["repository"] == "myon-bioinformatics/myon-bioinformatics"
@@ -303,11 +304,7 @@ def test_public_vendor_ci_verifies_lock_without_repository_writes():
             assert "continue-on-error" not in step
     locked = jobs["vendor-locked"]["steps"]
     recreate = next(s for s in locked if s.get("name") == "Recreate locked vendor files from GitHub")
-    assert recreate["run"] == "python -S scripts/ci_checks.py recreate-vendor-staging"
-    ci_checks_text = (ROOT / "scripts" / "ci_checks.py").read_text(encoding="utf-8")
-    assert ".vendor-sync-tools" in ci_checks_text and "vendor_sync.py" in ci_checks_text
-    assert "materialize" in ci_checks_text
-    assert "TemporaryDirectory" in ci_checks_text
+    assert recreate["run"] == "python -S .vendor-sync-tools/tools/vendor_sync.py recreate --manifest vendor.lock.json"
     assert not any(s.get("uses", "").startswith("actions/download-artifact@") for s in locked)
     stage = next(s for s in locked if s.get("name") == "Stage canonical vendor evidence")
     assert "--kind" not in stage["run"]
@@ -321,10 +318,9 @@ def test_locked_baseline_runs_automatically_without_candidate_snapshot():
     matrix = job.get('strategy', {}).get('matrix', {})
     assert all(len(values) == 1 for values in matrix.values())
     steps = job['steps']
-    verify = next(i for i, s in enumerate(steps) if s.get('name') == 'Verify checked-in vendor copies')
     recreate = next(i for i, s in enumerate(steps) if s.get('name') == 'Recreate locked vendor files from GitHub')
     tests = [i for i, s in enumerate(steps) if 'pytest ' in s.get('run', '')]
-    assert tests and verify < recreate < min(tests)
+    assert tests and recreate < min(tests)
     for step in steps:
         if step.get('uses', '').startswith('actions/upload-artifact@'):
             assert step['with']['name'].startswith('locked-')
@@ -783,7 +779,7 @@ def test_find_browser_same_revision_in_other_cache_needs_explicit_path(tmp_path)
 # ═══ · python m ══════════════════════════════════════════════════════════════════════════════════════════
 
 SCRIPTS = ROOT / "btklib"
-LIBRARY_MODULES = {"btklib.browser_parity", "btklib.image_backend", "btklib.svg_text", "btklib.temporal_wave", "btklib.__init__"}
+LIBRARY_MODULES = {"btklib.browser_parity", "btklib.image_backend", "btklib.svg_text", "btklib.proximity_wave", "btklib.__init__", "btklib.temporal_wave"}
 
 
 @pytest.mark.parametrize("module", sorted(({"btk"} | {"btklib." + path.stem for path in SCRIPTS.glob("*.py")}) - LIBRARY_MODULES))
