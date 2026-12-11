@@ -33,6 +33,33 @@ python -S -m btklib.image_diff --compose on-off.svg a.png b.png --left-label on 
 
 出力は SVG です。各パネルは PNG の data URI として埋め、ラベルは Meiryo の不透明なピルです。vendored の `pillow_min` には文字を画像へ焼き込むフォントの仕組みが無いため、合成結果は SVG にします。 ラベルに制御文字が含まれるとき、XML 1.0 の Char の範囲外の文字（U+FFFE やサロゲートなど）が含まれるとき、またはピルがパネルに収まらないとき（隣の画像にはみ出すとき）は ValueError にします。文字幅の見積もりは、実測より短くならないように、字の種類ごとの安全側の上限で取ります。幅 0 の文字（Mn / Me / Cf、ZWJ、異体字セレクタ）は 0、半角カナ（East Asian Width H）は 0.6em、絵文字・記号は 1.3em、その他の全角は 1.1em です。英字は、I / i / l / j と狭い記号（. , ' : ;）と空白が 0.4em、- と / が 0.42em、括弧や ! が 0.46em、f / t / r が 0.5em、J と引用符・*・?・_・バックスラッシュ・| が 0.62em、バッククォートが 0.63em、そのほかの小文字が 0.72em、そのほかの大文字が 0.85em、数字が 0.70em、m / w / M / W が 1.13em、そのほかの記号が 1.1em です。CI が測るのは Noto Sans CJK JP だけです。DejaVu Sans Bold と Noto Sans Bold は手元での測定です。絵文字の並び（肌の色、国旗、キーキャップ、ZWJ）は、一番広くなる場合で見積もります（幅が 0 でない絵文字は 1 つ分として数え、キーキャップは 1 つの絵文字幅にします）。`textLength` は使わず、文字は本来の形のまま、`text-anchor="middle"` でピルの中央に置きます。ピルがパネルに収まらないときは、これまでどおり ValueError です。
 
+## Decoded RGBA and independent regions
+
+The existing Python `compare()` also accepts a decoded
+`(width, height, rgba_bytes)` tuple from an image decoder. Dimensions must
+be positive integers, and the byte count must be exactly four bytes per
+pixel. No PNG re-encoding or separate comparison algorithm is required.
+
+```python
+from btklib.image_diff import compare
+
+# Two previously decoded captures, with their original dimensions.
+left = (width, height, before_rgba)
+right = (width, height, after_rgba)
+result = compare(left, right, clip=(0, 0, 40, 40),
+                 clip_b=(40, 0, 40, 40))
+```
+
+Both captures must have matching full dimensions. The optional `clip_b`
+selects a different rectangle in the second capture; it requires `clip`.
+Both rectangles use the existing CSS-to-pixel conversion and must have
+identical resulting pixel dimensions. The returned `bbox` is relative
+to the cropped region. All channels, including alpha, are compared by the
+existing tolerance-based image kernel. Deciding whether two controls
+actually swapped remains an application condition, not an inference
+from equal images. This allows an existing caller to hand decoded bytes
+to BTK without encoding new images or recreating the crop/diff loop.
+
 ## Regression tests
 
 Install test dependencies (`uv run --locked`) and run:

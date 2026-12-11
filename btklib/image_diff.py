@@ -95,9 +95,33 @@ def scaled_clip_box(
     return left, top, right, bottom
 
 
-def compare(image_a, image_b, clip=None, viewport_width=None, tolerance=0):
+def _decoded_image(image, backend):
+    """Accept the explicit (width, height, RGBA bytes) decoder result."""
+    if not isinstance(image, tuple):
+        return image
+    if (len(image) != 3
+            or any(type(n) is not int or n <= 0 for n in image[:2])
+            or not isinstance(image[2], bytes)):
+        raise ValueError("decoded image requires positive integer width, height and RGBA bytes")
+    width, height, raw = image
+    if len(raw) != width * height * 4:
+        raise ValueError("RGBA data length does not match image dimensions")
+    return backend.Image.frombytes("RGBA", (width, height), raw)
+
+
+def compare(image_a, image_b, clip=None, viewport_width=None, tolerance=0, *, clip_b=None):
+    """Compare images or decoded RGBA triples with one exact pixel-diff kernel.
+
+    A second clip selects an independent rectangle in the second image.
+    Original dimensions and resulting crop sizes must agree; the reported
+    bounding box is relative to the compared region. Clips use CSS pixels
+    with the existing viewport_width scaling contract.
+    """
+    if clip_b is not None and clip is None:
+        raise ValueError("clip_b requires clip")
     backend = load_backend()
     ImageChops = backend.ImageChops
+    image_a, image_b = (_decoded_image(image, backend) for image in (image_a, image_b))
 
     if image_a.size != image_b.size:
         return {
@@ -109,7 +133,11 @@ def compare(image_a, image_b, clip=None, viewport_width=None, tolerance=0):
     work_a, work_b = image_a, image_b
     if clip is not None:
         box = scaled_clip_box(clip, image_a.width, image_a.height, viewport_width)
-        work_a, work_b = image_a.crop(box), image_b.crop(box)
+        other = box if clip_b is None else scaled_clip_box(
+            clip_b, image_b.width, image_b.height, viewport_width)
+        if (box[2] - box[0], box[3] - box[1]) != (other[2] - other[0], other[3] - other[1]):
+            raise ValueError("compared regions must have equal pixel dimensions")
+        work_a, work_b = image_a.crop(box), image_b.crop(other)
     diff = ImageChops.difference(work_a, work_b)
     bands = diff.split()
     max_band = bands[0]

@@ -2424,6 +2424,54 @@ def test_each_rgba_channel_tolerance_metrics(channel, tolerance, changed):
     assert result["differs"] is bool(changed)
 
 
+def test_decoded_rgba_and_paired_regions_share_pixel_metrics():
+    before = pillow_min.Image.new("RGBA", (8, 4), (0, 0, 0, 255))
+    after = before.copy()
+    # Two distinct cards trade places. Use explicit non-overlapping regions
+    # and then inject an alpha-only fault at a known crop-relative position.
+    for y in range(4):
+        for x in range(4):
+            before.putpixel((x, y), (12, 34, 56, 255))
+            after.putpixel((x + 4, y), (12, 34, 56, 255))
+    before_raw = (8, 4, before.tobytes())
+    after_raw = (8, 4, after.tobytes())
+    assert image_diff.compare(before_raw, after_raw) == image_diff.compare(before, after)
+    assert image_diff.compare(before_raw, after_raw, clip=(0, 0, 4, 4),
+                              clip_b=(4, 0, 4, 4)) == {
+        "size": (4, 4), "changed": 0, "ratio": 0.0, "bbox": None,
+        "max_delta": 0, "same_size": True, "differs": False}
+    assert image_diff.compare(before_raw, after_raw, clip=(4, 0, 4, 4),
+                              clip_b=(0, 0, 4, 4))["differs"] is False
+    after.putpixel((5, 2), (12, 34, 56, 250))
+    altered = (8, 4, after.tobytes())
+    result = image_diff.compare(before_raw, altered, clip=(0, 0, 2, 2),
+                                clip_b=(2, 0, 2, 2), viewport_width=4)
+    assert result == {"size": (4, 4), "changed": 1, "ratio": .0625,
+                      "bbox": (1, 2, 2, 3), "max_delta": 5,
+                      "same_size": True, "differs": True}
+    assert image_diff.compare(before_raw, altered, clip=(0, 0, 4, 4),
+                              clip_b=(4, 0, 4, 4), tolerance=5)["changed"] == 0
+
+
+@pytest.mark.parametrize("decoded", [(0, 1, b""), (True, 1, b"1234"),
+                                    (1, 1, b"123"), (1, 1, b"12345"),
+                                    (1, 1, "1234"), (1, 1)])
+def test_invalid_decoded_rgba_is_rejected(decoded):
+    with pytest.raises(ValueError, match="decoded image|RGBA data length"):
+        image_diff.compare(decoded, (1, 1, bytes(4)))
+
+
+def test_paired_regions_require_valid_matching_pixel_geometry():
+    raw = (4, 4, bytes(64))
+    for options in ({"clip_b": (0, 0, 1, 1)},
+                    {"clip": (0, 0, 2, 2), "clip_b": (0, 0, 1, 2)},
+                    {"clip": (0, 0, 2, 2), "clip_b": (3, 3, 2, 2)},
+                    {"clip": (0, 0, 1, 1), "clip_b": (0, 0, .1, .1)}):
+        with pytest.raises(ValueError):
+            image_diff.compare(raw, raw, **options)
+    assert image_diff.compare(raw, (2, 2, bytes(16)))["same_size"] is False
+
+
 @pytest.mark.parametrize("in_zip", [False, True], ids=["file", "zip"])
 def test_invalid_image_bytes_exit_two(tmp_path, in_zip):
     path = FIXTURES / "invalid.png"
