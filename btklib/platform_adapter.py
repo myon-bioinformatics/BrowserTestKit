@@ -37,7 +37,7 @@ def assert_in_view(locator, page) -> None:
         "target outside viewport", box, viewport)
 
 
-def horizontal_scroll_checkpoint(locator, *, require_scroll=False, selectors=None):
+def horizontal_scroll_checkpoint(locator, *, require_scroll=False, selectors=None, page_vertical=False):
     """Observe an intentional local horizontal scroller in a real browser.
 
     A tall document block need not fit vertically in one viewport. Its horizontal
@@ -47,9 +47,14 @@ def horizontal_scroll_checkpoint(locator, *, require_scroll=False, selectors=Non
 
     Optional distinct CSS selectors name individual descendants. Observe each
     within the local client rectangle and browser viewport, scrolling only the
-    local element. This is programmatic geometric reachability, not a user-input
-    or arbitrary nested-clip/occlusion proof.
+    local element. For tall figures, page_vertical=True additionally moves the
+    document vertically (not another nested scroller) and restores its offsets.
+    This mode is separate from the stationary horizontal layout waiver.
+    This is programmatic geometric reachability, not a user-input or arbitrary
+    nested-clip/occlusion proof.
     """
+    if type(page_vertical) is not bool or (page_vertical and selectors is None):
+        raise ValueError("page_vertical must be boolean and needs declared targets")
     if type(require_scroll) is not bool:
         raise ValueError("require_scroll must be boolean")
     if selectors is not None and (
@@ -62,6 +67,7 @@ def horizontal_scroll_checkpoint(locator, *, require_scroll=False, selectors=Non
         const style = getComputedStyle(e), width = e.clientWidth, extent = e.scrollWidth;
         const viewport = de.clientWidth, documentWidth = de.scrollWidth;
         const offset = e.scrollLeft, failed = [];
+        const pageBefore = {x:window.scrollX,y:window.scrollY};
         const overflow = style.overflowX;
         const visible = r.width > 0 && r.height > 0 &&
             e.checkVisibility({opacityProperty:true, visibilityProperty:true});
@@ -113,24 +119,42 @@ def horizontal_scroll_checkpoint(locator, *, require_scroll=False, selectors=Non
                     e.scrollBy({left: initial.left + initial.width / 2 -
                         (region.x + region.width / 2), behavior:'instant'});
                 }
+                if (cfg.pageVertical) {
+                    const b = target.getBoundingClientRect();
+                    if (b.top < -.5 || b.bottom > innerHeight + .5) {
+                        // Only the top-level document may move vertically;
+                        // do not silently scroll a different local ancestor.
+                        window.scrollBy({top:b.top + b.height/2 - innerHeight/2,
+                            left:0, behavior:'instant'});
+                    }
+                    if (Math.abs(window.scrollX - pageBefore.x) > .5)
+                        failed.push('document_horizontal_scroll:' + selector);
+                }
                 targets.push({selector, count:1, initial_box, box:rect(target.getBoundingClientRect()),
                     wrapper:client(), viewport:{x:0,y:0,width:innerWidth,height:innerHeight},
                     offset:e.scrollLeft,
+                    ...(cfg.pageVertical ? {page_offset:{x:window.scrollX,y:window.scrollY}} : {}),
                     visible:target.checkVisibility({opacityProperty:true, visibilityProperty:true})});
             }
         } finally {
-            if (canScroll) {
-                e.scrollTo({left: offset, behavior: 'instant'});
-                restored = Math.abs(e.scrollLeft - offset) <= .5;
-            }
+            if (canScroll) e.scrollTo({left: offset, behavior: 'instant'});
+            if (cfg.pageVertical) window.scrollTo({left:pageBefore.x,top:pageBefore.y,behavior:'instant'});
+            restored = Math.abs(e.scrollLeft - offset) <= .5;
         }
+        const pageAfter = {x:window.scrollX,y:window.scrollY};
+        const pageRestored = Math.abs(pageAfter.x-pageBefore.x) <= .5 &&
+            Math.abs(pageAfter.y-pageBefore.y) <= .5;
+        if (cfg.pageVertical && !pageRestored) failed.push('page_scroll_not_restored');
         if (canScroll && !moved) failed.push('unreachable_scroll_extent');
         if (!restored) failed.push('scroll_not_restored');
         return {ok: failed.length === 0, failed, width, extent, offset, overflow,
             documentWidth, viewport, visible, moved, restored,
             bounds: {left:r.left, right:r.right},
+            ...(cfg.pageVertical ? {page_vertical:true,page_before:pageBefore,
+                page_after:pageAfter,page_restored:pageRestored} : {}),
             ...(cfg.selectors === null ? {} : {targets})};
-    }""", {"required": require_scroll, "selectors": None if selectors is None else list(selectors)})
+    }""", {"required": require_scroll, "selectors": None if selectors is None else list(selectors),
+           "pageVertical": page_vertical})
     if selectors is not None:
         # Reuse the canonical finite-positive rectangle predicate for each raw
         # observation. No timed layout resampling or per-target browser calls.
@@ -476,6 +500,8 @@ def evaluate_layout_checkpoint(receipt, *, allow_overlap=False, within=None, loc
     if local_scroll is not None:
         if not isinstance(local_scroll, dict) or type(local_scroll.get("ok")) is not bool:
             raise ValueError("expected a local scroll checkpoint receipt")
+        if local_scroll.get("page_vertical") is not None:
+            raise ValueError("local_scroll policy needs stationary horizontal evidence, not page_vertical")
         rows = local_scroll.get("targets")
         if (not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows)
                 or [row.get("selector") for row in rows] != receipt["selectors"]):
