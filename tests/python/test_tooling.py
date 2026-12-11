@@ -783,7 +783,7 @@ def test_find_browser_same_revision_in_other_cache_needs_explicit_path(tmp_path)
 # ═══ · python m ══════════════════════════════════════════════════════════════════════════════════════════
 
 SCRIPTS = ROOT / "btklib"
-LIBRARY_MODULES = {"btklib.browser_parity", "btklib.image_backend", "btklib.svg_text", "btklib.__init__"}
+LIBRARY_MODULES = {"btklib.browser_parity", "btklib.image_backend", "btklib.svg_text", "btklib.temporal_wave", "btklib.__init__"}
 
 
 @pytest.mark.parametrize("module", sorted(({"btk"} | {"btklib." + path.stem for path in SCRIPTS.glob("*.py")}) - LIBRARY_MODULES))
