@@ -79,6 +79,18 @@ def horizontal_scroll_checkpoint(locator, *, require_scroll=False, selectors=Non
                 width:e.clientWidth, height:e.clientHeight};
         };
         const targets = [];
+        // Capture all original boxes before changing the local scroll position.
+        // The policy evaluator can then bind a separate layout receipt to this
+        // geometry instead of accepting an unrelated successful scroll result.
+        const selected = (cfg.selectors ?? []).map(selector => {
+            try {
+                const nodes = e.querySelectorAll(selector);
+                return {selector, count:nodes.length, target:nodes.length === 1 ? nodes[0] : null,
+                    initial_box:nodes.length === 1 ? rect(nodes[0].getBoundingClientRect()) : null};
+            } catch (_) {
+                return {selector, count:null, target:null, initial_box:null};
+            }
+        });
         let moved = false, restored = true;
         try {
             if (canScroll) {
@@ -89,25 +101,19 @@ def horizontal_scroll_checkpoint(locator, *, require_scroll=False, selectors=Non
                 moved = Math.abs(positive - negative) > .5;
                 e.scrollTo({left: offset, behavior: 'instant'});
             }
-            for (const selector of cfg.selectors ?? []) {
-                let nodes;
-                try { nodes = e.querySelectorAll(selector); }
-                catch (_) {
-                    targets.push({selector, count:null});
+            for (const {selector, count, target, initial_box} of selected) {
+                if (count !== 1) {
+                    targets.push({selector, count});
                     continue;
                 }
-                if (nodes.length !== 1) {
-                    targets.push({selector, count:nodes.length});
-                    continue;
-                }
-                const target = nodes[0], initial = target.getBoundingClientRect(), region = client();
+                const initial = target.getBoundingClientRect(), region = client();
                 if (canScroll && (initial.left < region.x - .5 ||
                         initial.right > region.x + region.width + .5)) {
                     // Move only the declared scroller, not its page or ancestors.
                     e.scrollBy({left: initial.left + initial.width / 2 -
                         (region.x + region.width / 2), behavior:'instant'});
                 }
-                targets.push({selector, count:1, box:rect(target.getBoundingClientRect()),
+                targets.push({selector, count:1, initial_box, box:rect(target.getBoundingClientRect()),
                     wrapper:client(), viewport:{x:0,y:0,width:innerWidth,height:innerHeight},
                     offset:e.scrollLeft,
                     visible:target.checkVisibility({opacityProperty:true, visibilityProperty:true})});
@@ -131,22 +137,28 @@ def horizontal_scroll_checkpoint(locator, *, require_scroll=False, selectors=Non
         if [row["selector"] for row in receipt["targets"]] != list(selectors):
             receipt["failed"].append("incomplete_targets")
         for row in receipt["targets"]:
-            failed = []
-            if row["count"] is None:
-                failed.append("invalid_selector")
-            elif row["count"] != 1:
-                failed.append("missing_or_ambiguous")
-            else:
-                if not row["visible"]:
-                    failed.append("invisible")
-                if not contains_box(row["wrapper"], row["box"]):
-                    failed.append("outside_local")
-                if not contains_box(row["viewport"], row["box"]):
-                    failed.append("outside_viewport")
+            failed = _scroll_target_failures(row)
             row["failed"] = failed
             receipt["failed"].extend(f"{reason}:{row['selector']}" for reason in failed)
         receipt["ok"] = not receipt["failed"]
     return receipt
+
+def _scroll_target_failures(row):
+    if row["count"] is None:
+        return ["invalid_selector"]
+    if type(row["count"]) is not int or row["count"] != 1:
+        return ["missing_or_ambiguous"]
+    failed = []
+    if row.get("visible") is not True:
+        failed.append("invisible")
+    if not _positive_box(row.get("initial_box")):
+        failed.append("invalid_initial_box")
+    if not contains_box(row.get("wrapper"), row.get("box")):
+        failed.append("outside_local")
+    if not contains_box(row.get("viewport"), row.get("box")):
+        failed.append("outside_viewport")
+    return failed
+
 
 LAYOUT_JS = r"""cfg => {
   const failed = [], boxes = [], overlaps = [], unmatched = [], occlusions = [];
@@ -369,7 +381,7 @@ def layout_checkpoint(page, selectors, *, duration_ms=250, reference=None, targe
     return page.evaluate(FRAME_LAYOUT_JS, {**options, "elements": options["selectors"], "six_points": True})
 
 
-def evaluate_layout_checkpoint(receipt, *, allow_overlap=False) -> dict:
+def evaluate_layout_checkpoint(receipt, *, allow_overlap=False, within=None, local_scroll=None) -> dict:
     """Apply an overlap acceptance policy to an existing layout checkpoint.
 
     False rejects overlap, True allows every witnessed pair (e.g. graph labels),
@@ -377,6 +389,13 @@ def evaluate_layout_checkpoint(receipt, *, allow_overlap=False) -> dict:
     The receipt is never mutated; accepted overlaps retain their original
     witnesses. Incomplete sampling, missing elements and all other failures
     still fail, including occlusion when hit testing is requested.
+
+    within maps names to observed stationary screen-space container boxes:
+    require every selected box at both endpoints and each recorded event to fit.
+    local_scroll can accept only horizontal viewport displacement with a successful
+    horizontal_scroll_checkpoint of the same selectors and original geometry.
+    Both observations must be from the same unchanged page and scroll position;
+    this composes geometric evidence, not continuous ancestor clipping or input.
     """
     if type(allow_overlap) is not bool and not isinstance(allow_overlap, (list, tuple)):
         raise ValueError("allow_overlap must be a boolean or a sequence of selector pairs")
@@ -424,6 +443,44 @@ def evaluate_layout_checkpoint(receipt, *, allow_overlap=False) -> dict:
                 raise ValueError("allow_overlap pairs must be unique")
             pairs.add(key)
         allow_overlap = [list(pair) for pair in sorted(pairs)]
+    if within is not None and (
+            not isinstance(within, dict) or not within
+            or not all(isinstance(name, str) and name.strip() and _positive_box(box)
+                       for name, box in within.items())):
+        raise ValueError("within needs named finite positive container boxes")
+    if local_scroll is not None and within is None:
+        raise ValueError("local_scroll needs explicit containing geometry via within")
+    scroll_rows = {}
+    scroll_valid = False
+    if local_scroll is not None:
+        if not isinstance(local_scroll, dict) or type(local_scroll.get("ok")) is not bool:
+            raise ValueError("expected a local scroll checkpoint receipt")
+        rows = local_scroll.get("targets")
+        if (not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows)
+                or [row.get("selector") for row in rows] != receipt["selectors"]):
+            raise ValueError("local_scroll must cover the same declared selectors")
+        if local_scroll["ok"]:
+            # Recheck the actual witness rather than trusting an ok flag.
+            if (local_scroll.get("failed") != [] or local_scroll.get("restored") is not True
+                    or local_scroll.get("visible") is not True
+                    or local_scroll.get("overflow") not in ("auto", "scroll")
+                    or local_scroll.get("moved") is not True
+                    or not all(type(local_scroll.get(key)) in (int, float)
+                               and math.isfinite(local_scroll[key])
+                               for key in ("width", "extent", "documentWidth", "viewport", "offset"))
+                    or local_scroll["width"] <= 0
+                    or local_scroll["extent"] <= local_scroll["width"] + .5
+                    or local_scroll["viewport"] <= 0
+                    or local_scroll["documentWidth"] > local_scroll["viewport"] + .5
+                    or any(row.get("failed") != [] or _scroll_target_failures(row) for row in rows)):
+                raise ValueError("inconsistent successful local scroll receipt")
+            scroll_rows = {row["selector"]: row for row in rows}
+            scroll_valid = all(
+                [box["selector"] for box in receipt[key]] == receipt["selectors"]
+                and all(_positive_box(box) and all(
+                    abs(box[k] - scroll_rows[box["selector"]]["initial_box"][k]) <= .5
+                    for k in ("x", "y", "width", "height")) for box in receipt[key])
+                for key in ("boxes", "final_boxes"))
     accepted = []
     remaining = []
     for event in receipt["events"]:
@@ -442,8 +499,39 @@ def evaluate_layout_checkpoint(receipt, *, allow_overlap=False) -> dict:
                         and (allow_all or tuple(sorted(w["selectors"])) in pairs)
                         for w in witnesses)):
             accepted.append(reason)
+        elif scroll_valid and reason.startswith("outside:"):
+            selector = reason[len("outside:"):]
+            row = scroll_rows.get(selector)
+            boxes = event.get("boxes", [])
+            matches = [box for box in boxes if box.get("selector") == selector]
+            if row and len(matches) == 1 and _positive_box(matches[0]):
+                box, viewport = matches[0], row["viewport"]
+                initial = row["initial_box"]
+                # Reject vertical escape and moving/mismatched witnesses.
+                if (all(abs(box[k] - initial[k]) <= .5 for k in ("x", "y", "width", "height"))
+                        and box["y"] >= viewport["y"] - .5
+                        and box["y"] + box["height"] <= viewport["y"] + viewport["height"] + .5
+                        and (box["x"] < viewport["x"] - .5 or
+                             box["x"] + box["width"] > viewport["x"] + viewport["width"] + .5)
+                        and all(contains_box(container, box) for container in within.values())):
+                    accepted.append(reason)
+                    continue
+            remaining.append(reason)
         else:
             remaining.append(reason)
+    if local_scroll is not None and not scroll_valid:
+        remaining.append("local_scroll_unverified")
+    if within is not None:
+        # Include the first witness of transient failures as well as both
+        # endpoints. Do not repeat browser observation to apply containment.
+        observations = [receipt["boxes"], receipt["final_boxes"],
+                        *(event.get("boxes", []) for event in receipt["events"])]
+        for boxes in observations:
+            for box in boxes:
+                for name, container in within.items():
+                    reason = f"outside_container:{name}:{box['selector']}"
+                    if not contains_box(container, box) and reason not in remaining:
+                        remaining.append(reason)
     if receipt["complete"] and not remaining:
         for key in ("boxes", "final_boxes"):
             if [box["selector"] for box in receipt[key]] != receipt["selectors"]:
