@@ -919,3 +919,22 @@ def test_judge_requires_label_and_empty_hint_independently():
     ]:
         checks, _ = uc.judge_input_readiness([{**base, **attrs}])
         assert {name for name, ok, _ in checks if not ok} == failed
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize("browser_name", ENGINES)
+def test_locale_check_rejects_a_missed_document_switch(browsers, browser_name):
+    from btklib.lang_leak import find_non_english_in_page
+
+    context, page = _page(browsers, browser_name, "320x568")
+    try:
+        page.set_content('<html lang="ja"><button>未翻訳</button></html>')
+        assert [(f["kind"], f["text"]) for f in find_non_english_in_page(page)] == [
+            ("document_lang", "ja")
+        ]
+        page.set_content('<html lang="en-GB"><button>Continue</button><span lang="ja">日本語</span></html>')
+        assert find_non_english_in_page(page) == []
+        page.set_content('<html><button>Continue</button></html>')
+        assert [f["kind"] for f in find_non_english_in_page(page)] == ["document_lang"]
+    finally:
+        context.close()

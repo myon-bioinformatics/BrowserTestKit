@@ -32,6 +32,13 @@ class LangLeakTests(unittest.TestCase):
         self.assertEqual(findings[0]["text"], "残っている日本語")
         self.assertEqual(findings[1]["attr"], "aria-label")
 
+    def test_document_language_findings_bypass_text_filters(self) -> None:
+        for observed in ("ja", ""):
+            mismatch = {"kind": "document_lang", "tag": "html", "attr": "lang",
+                        "text": observed, "matches": [], "expected": "en"}
+            self.assertEqual(find_non_english_in_page(_FakePage([mismatch]),
+                                                       allow_patterns=(r".*",)), [mismatch])
+
     def test_find_non_english_in_page_passes_target_lang(self) -> None:
         page = _FakePage([{"kind": "text", "tag": "p", "attr": None, "text": "未翻訳"}])
         findings = find_non_english_in_page(page, target_lang="en")

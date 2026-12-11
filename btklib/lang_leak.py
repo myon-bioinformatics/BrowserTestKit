@@ -10,11 +10,17 @@ NON_ENGLISH_RE = re.compile(
 )
 
 VISIBLE_DOM_COLLECTOR_JS = """(opts) => {
-  const target = (opts && opts.targetLang ? String(opts.targetLang) : 'en').toLowerCase().split('-')[0];
+  const target = (opts && opts.targetLang ? String(opts.targetLang) : 'en').trim().toLowerCase().split('-')[0];
   const allowLangSubtrees = !opts || opts.allowLangSubtrees !== false;
   const skipTags = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'CODE', 'PRE']);
   const attrs = ['aria-label', 'title', 'placeholder', 'alt'];
   const items = [];
+  const root = document.documentElement;
+  const declared = (root && root.getAttribute('lang') || '').trim();
+  if (!declared || declared.toLowerCase().split('-')[0] !== target) {
+    return [{kind: 'document_lang', tag: 'html', attr: 'lang', text: declared, matches: [],
+             expected: opts && opts.targetLang || 'en'}];
+  }
 
   const isVisible = (el) => {
     for (let cur = el; cur && cur.nodeType === 1; cur = cur.parentElement) {
@@ -59,6 +65,9 @@ def find_non_english_in_items(
     compiled = [re.compile(p) for p in allow_patterns]
     findings: list[dict[str, Any]] = []
     for item in items:
+        if item.get("kind") == "document_lang":
+            findings.append(dict(item))
+            continue
         text = str(item.get("text", "")).strip()
         if not text or not NON_ENGLISH_RE.search(text):
             continue
@@ -81,7 +90,7 @@ def find_non_english_in_page(
     allow_lang_subtrees: bool = True,
     allow_patterns: tuple[str, ...] = (),
 ) -> list[dict[str, Any]]:
-    """Evaluate visible DOM text and ARIA/tooltip attributes on a Playwright page."""
+    """Check the document language, then inspect visible DOM text and attributes."""
     items = page.evaluate(
         VISIBLE_DOM_COLLECTOR_JS,
         {"targetLang": target_lang, "allowLangSubtrees": allow_lang_subtrees},
