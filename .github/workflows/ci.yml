@@ -297,7 +297,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: myon-bioinformatics/BlueProbe
-          ref: 8a23c4ee9ab19682a52eed539d7fcc74439c3207
+          ref: 155fcb135aadb796c547c3c0b8eb00768fa186f5
           path: .ci-tools/blueprobe
           sparse-checkout: |
             blueprobe.py
@@ -408,9 +408,21 @@ jobs:
       - name: Noto CJK and color emoji fonts
         timeout-minutes: 5
         run: python3 .ci-tools/cacherecycle/ci/nano_apt.py --list ci/apt-fonts.txt --install --strict
+      - name: Checkout verified BlueProbe observer for DOM handoff
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: myon-bioinformatics/BlueProbe
+          ref: 155fcb135aadb796c547c3c0b8eb00768fa186f5
+          path: .ci-tools/blueprobe
+          sparse-checkout: |
+            blueprobe.py
+            vendor/xprobe.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
       - name: Run Firefox and WebKit browser tests with JUnit
         env:
           BTK_BROWSER_ENGINES: firefox,webkit
+          BTK_BLUEPROBE_ROOT: ${{ github.workspace }}/.ci-tools/blueprobe
         run: uv run --locked --no-dev --group browser-test --group pages python -m pytest tests/python -q -m browser -k "firefox or webkit" --junitxml=test-results/junit/python-browser-optional-3.15.xml
       - name: Preserve Firefox and WebKit JUnit
         if: always()

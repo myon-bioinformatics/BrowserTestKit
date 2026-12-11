@@ -1,13 +1,8 @@
-"""Detect non-English text/attributes in live browser pages switched to English."""
+"""Observe live DOM locale items; BlueProbe owns text classification."""
 
 from __future__ import annotations
 
-import re
 from typing import Any
-
-NON_ENGLISH_RE = re.compile(
-    r"[\u3000-\u303f\u3040-\u309f\u30a0-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uff01-\uff60\uffe0-\uffef]+"
-)
 
 VISIBLE_DOM_COLLECTOR_JS = """(opts) => {
   const target = (opts && opts.targetLang ? String(opts.targetLang) : 'en').trim().toLowerCase().split('-')[0];
@@ -16,11 +11,11 @@ VISIBLE_DOM_COLLECTOR_JS = """(opts) => {
   const attrs = ['aria-label', 'title', 'placeholder', 'alt'];
   const items = [];
   const root = document.documentElement;
-  const declared = (root && root.getAttribute('lang') || '').trim();
-  if (!declared || declared.toLowerCase().split('-')[0] !== target) {
-    return [{kind: 'document_lang', tag: 'html', attr: 'lang', text: declared, matches: [],
-             expected: opts && opts.targetLang || 'en'}];
-  }
+  if (!root) throw new Error('missing document element');
+  const declared = (root.getAttribute('lang') || '').trim();
+  items.push({kind: 'document_lang', tag: 'html', attr: 'lang', text: declared,
+              expected: opts && opts.targetLang || 'en'});
+  if (!declared || declared.toLowerCase().split('-')[0] !== target) return items;
 
   const isVisible = (el) => {
     for (let cur = el; cur && cur.nodeType === 1; cur = cur.parentElement) {
@@ -56,43 +51,32 @@ VISIBLE_DOM_COLLECTOR_JS = """(opts) => {
 }"""
 
 
-def find_non_english_in_items(
-    items: list[dict[str, Any]],
-    *,
-    allow_patterns: tuple[str, ...] = (),
-) -> list[dict[str, Any]]:
-    """Filter collected visible DOM text/attribute items for non-English characters."""
-    compiled = [re.compile(p) for p in allow_patterns]
-    findings: list[dict[str, Any]] = []
-    for item in items:
-        if item.get("kind") == "document_lang":
-            findings.append(dict(item))
-            continue
-        text = str(item.get("text", "")).strip()
-        if not text or not NON_ENGLISH_RE.search(text):
-            continue
-        if any(rx.search(text) for rx in compiled):
-            continue
-        findings.append({
-            "kind": item.get("kind", "text"),
-            "tag": item.get("tag", ""),
-            "attr": item.get("attr"),
-            "text": text,
-            "matches": NON_ENGLISH_RE.findall(text),
-        })
-    return findings
-
-
-def find_non_english_in_page(
+def observe_locale_items(
     page: Any,
     *,
     target_lang: str = "en",
     allow_lang_subtrees: bool = True,
-    allow_patterns: tuple[str, ...] = (),
 ) -> list[dict[str, Any]]:
-    """Check the document language, then inspect visible DOM text and attributes."""
+    """Observe the document language and in-scope live DOM text/attributes once.
+
+    Pass these items directly to BlueProbe's locale.filter_items. A successful
+    observation always includes the document language, even for an empty body.
+    No text classification, verdict, or provider import occurs here.
+    """
+    if not isinstance(target_lang, str) or not target_lang.strip():
+        raise ValueError("target_lang must be a nonblank string")
+    if not isinstance(allow_lang_subtrees, bool):
+        raise ValueError("allow_lang_subtrees must be Boolean")
     items = page.evaluate(
         VISIBLE_DOM_COLLECTOR_JS,
         {"targetLang": target_lang, "allowLangSubtrees": allow_lang_subtrees},
     )
-    return find_non_english_in_items(items, allow_patterns=allow_patterns)
+    if not isinstance(items, list) or not items:
+        raise ValueError("missing document language observation")
+    document = items[0]
+    if (not isinstance(document, dict) or document.get("kind") != "document_lang"
+            or document.get("tag") != "html" or document.get("attr") != "lang"
+            or not isinstance(document.get("text"), str)
+            or document.get("expected") != target_lang):
+        raise ValueError("invalid document language observation")
+    return items

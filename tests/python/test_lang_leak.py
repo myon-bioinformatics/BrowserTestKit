@@ -2,11 +2,7 @@
 
 import unittest
 
-from btklib.lang_leak import (
-    VISIBLE_DOM_COLLECTOR_JS,
-    find_non_english_in_items,
-    find_non_english_in_page,
-)
+from btklib.lang_leak import VISIBLE_DOM_COLLECTOR_JS, observe_locale_items
 
 
 class _FakePage:
@@ -20,31 +16,29 @@ class _FakePage:
 
 
 class LangLeakTests(unittest.TestCase):
-    def test_detects_non_english_text_and_attrs(self) -> None:
+    def test_observes_once_without_classifying_or_dropping_items(self) -> None:
         items = [
+            {"kind": "document_lang", "tag": "html", "attr": "lang", "text": "en", "expected": "en"},
             {"kind": "text", "tag": "h1", "attr": None, "text": "Dashboard"},
-            {"kind": "text", "tag": "p", "attr": None, "text": "残っている日本語"},
-            {"kind": "attr", "tag": "button", "attr": "aria-label", "text": "設定を開く"},
-            {"kind": "text", "tag": "span", "attr": None, "text": "Allowed（許可）"},
+            {"kind": "text", "tag": "p", "attr": None, "text": "未翻訳"},
         ]
-        findings = find_non_english_in_items(items, allow_patterns=(r"^Allowed（許可）$",))
-        self.assertEqual(len(findings), 2)
-        self.assertEqual(findings[0]["text"], "残っている日本語")
-        self.assertEqual(findings[1]["attr"], "aria-label")
+        page = _FakePage(items)
+        self.assertEqual(observe_locale_items(page), items)
+        self.assertEqual(page.calls, [(VISIBLE_DOM_COLLECTOR_JS,
+                                      {"targetLang": "en", "allowLangSubtrees": True})])
 
-    def test_document_language_findings_bypass_text_filters(self) -> None:
-        for observed in ("ja", ""):
-            mismatch = {"kind": "document_lang", "tag": "html", "attr": "lang",
-                        "text": observed, "matches": [], "expected": "en"}
-            self.assertEqual(find_non_english_in_page(_FakePage([mismatch]),
-                                                       allow_patterns=(r".*",)), [mismatch])
+    def test_missing_or_mismatched_observation_is_not_clean(self) -> None:
+        document = {"kind": "document_lang", "tag": "html", "attr": "lang", "text": "en", "expected": "en"}
+        for items in (None, [], {}, [None], [{"kind": "text"}], [{**document, "expected": "ja"}]):
+            with self.subTest(items=items), self.assertRaisesRegex(ValueError, "document language observation"):
+                observe_locale_items(_FakePage(items))
 
-    def test_find_non_english_in_page_passes_target_lang(self) -> None:
-        page = _FakePage([{"kind": "text", "tag": "p", "attr": None, "text": "未翻訳"}])
-        findings = find_non_english_in_page(page, target_lang="en")
-        self.assertEqual(len(findings), 1)
-        self.assertEqual(page.calls[0][0], VISIBLE_DOM_COLLECTOR_JS)
-        self.assertEqual(page.calls[0][1], {"targetLang": "en", "allowLangSubtrees": True})
+    def test_invalid_options_do_not_execute_browser(self) -> None:
+        for options in ({"target_lang": ""}, {"target_lang": None}, {"allow_lang_subtrees": 1}):
+            page = _FakePage([])
+            with self.subTest(options=options), self.assertRaises(ValueError):
+                observe_locale_items(page, **options)
+            self.assertEqual(page.calls, [])
 
 
 if __name__ == "__main__":
