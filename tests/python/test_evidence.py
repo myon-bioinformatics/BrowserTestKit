@@ -22,6 +22,7 @@ from btk import serve_static
 from scripts.btk_checkout import cli_args
 from btklib import btk_events
 from btklib import evidence_board
+from btklib.xml_structure import parse_xml_element
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -1989,6 +1990,12 @@ def test_records_one_event_per_test_with_the_right_status_and_phase(tmp_path):
     assert summary["count_error"] == 1
 
 
+@pytest.mark.parametrize("raw", [b"<testsuite>", b"<!DOCTYPE testsuite><testsuite/>"])
+def test_junit_bridge_rejects_invalid_xml_before_identity_import(raw):
+    with pytest.raises(ValueError):
+        parse_xml_element(raw)
+
+
 def test_same_child_junit_xprobe_and_btk_bridge(tmp_path):
     """JUnit compact identity complements native phase evidence; neither is input."""
     vendor = ROOT / "tests" / "vendor" / "xprobe"
@@ -2038,14 +2045,18 @@ def test_same_child_junit_xprobe_and_btk_bridge(tmp_path):
     assert (summary["status"], summary["returncode"]) == ("failed", 1)
     results = {e["test_id"]: e for e in events if e["event"] == "test_result"}
     raw = junit_path.read_text(encoding="utf-8")
-    imported = xprobe.cases_from_junit(raw, repository=repository, report_id=run_id)
+    root = parse_xml_element(raw.encode("utf-8"))
+    imported = xprobe.cases_from_junit(root, repository=repository, report_id=run_id)
     assert imported["truncated"] is False
+    # The old text entry must not silently survive the coordinated vendor update.
+    with pytest.raises(TypeError, match="ElementTree root"):
+        xprobe.cases_from_junit(raw)
     cases = imported["cases"]
     assert len(cases) == 2
     expected = {"test_fail": ("failure", "failed", "call"),
                 "test_setup_error": ("error", "error", "setup")}
     # Fixture-local, exact raw identity mapping; not a generic nodeid parser.
-    junit_tests = {tc.attrib["name"]: tc for tc in ET.fromstring(raw).iter("testcase")}
+    junit_tests = {tc.attrib["name"]: tc for tc in root.iter("testcase")}
     for case in cases:
         value = case["value"]
         kind, status, phase = expected[value["test"]]
