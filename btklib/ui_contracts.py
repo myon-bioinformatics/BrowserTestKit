@@ -634,7 +634,7 @@ _TAP = "async (root, opts) => {" + _QJS + """
 }"""
 
 INPUT_SELECTOR = "input:not([type=hidden]):not([type=submit]):not([type=button]):not([type=reset]):not([type=image]), textarea, select"
-_INPUT_READINESS = "async (root, opts) => {" + _QJS + """
+_INPUT_READINESS = "async (root, opts) => {" + _QJS + r"""
   const found = new Set(root.matches(opts.selector) ? [root] : []);
   root.querySelectorAll(opts.selector).forEach((e) => found.add(e));
   const textTypes = new Set(['', 'text', 'search', 'email', 'url', 'tel', 'password']);
@@ -646,9 +646,22 @@ _INPUT_READINESS = "async (root, opts) => {" + _QJS + """
     items.push(item);
     if (!el.checkVisibility({visibilityProperty: true})) { item.skip = 'not_rendered'; continue; }
     if (el.closest('[inert]')) { item.skip = 'inert'; continue; }
-    const labels = [...(el.labels || [])].some((l) => l.textContent.trim() !== '');
-    const aria = !!(el.getAttribute('aria-label') || '').trim() || !!(el.getAttribute('aria-labelledby') || '').trim() || !!(el.getAttribute('title') || '').trim();
-    item.has_label = labels || aria;
+    const textOutsideField = (label) => {
+      const nodes = document.createTreeWalker(label, NodeFilter.SHOW_TEXT);
+      for (let node; (node = nodes.nextNode());) {
+        if (!el.contains(node) && node.textContent.trim()) return true;
+      }
+      return false;
+    };
+    const labels = [...(el.labels || [])].some(textOutsideField);
+    const nameRoot = el.getRootNode();
+    const referencedName = (el.getAttribute('aria-labelledby') || '').trim().split(/\s+/).some((id) => {
+      const label = id && nameRoot.getElementById(id);
+      return label && label !== el &&
+        (!!(label.getAttribute('aria-label') || '').trim() || textOutsideField(label));
+    });
+    item.has_label = labels || referencedName ||
+      !!((el.getAttribute('aria-label') || '').trim() || (el.getAttribute('title') || '').trim());
     item.has_placeholder = !!(el.getAttribute('placeholder') || '').trim();
     item.needs_hint = tag === 'textarea' || (tag === 'input' && textTypes.has(type));
     if (tag === 'select') item.has_default = el.selectedIndex >= 0 && el.options.length > 0;
@@ -886,21 +899,21 @@ def _tap_target(run: _Run) -> None:
 
 
 def judge_input_readiness(items):
-    """Observed form fields -> (checks, counts) checking accessible labels and placeholder/default hints."""
+    """Check explicit label evidence and hints for the empty text-field state independently."""
     live = [item for item in items if not item["skip"]]
     skipped = {}
     for item in items:
         if item["skip"]:
             skipped[item["skip"]] = skipped.get(item["skip"], 0) + 1
-    unlabelled = [item for item in live if not (item["has_label"] or item["has_placeholder"])]
+    unlabelled = [item for item in live if not item["has_label"]]
     hinted = [item for item in live if item["needs_hint"]]
-    missing_hint = [item for item in hinted if not (item["has_placeholder"] or item["has_default"])]
+    missing_hint = [item for item in hinted if not item["has_placeholder"]]
     return [
         ("input_labelled", not unlabelled,
-         f"{len(live)} judged, {len(unlabelled)} missing label/aria-label" + (": " + _listing([
+         f"{len(live)} judged, {len(unlabelled)} missing explicit label" + (": " + _listing([
              f"{i['path']} ({i['tag']})" for i in unlabelled]) if unlabelled else "")),
         ("input_hint_present", not missing_hint,
-         f"{len(hinted)} text field(s), {len(missing_hint)} missing placeholder or default value" + (": " + _listing([
+         f"{len(hinted)} text field(s), {len(missing_hint)} missing an empty-state placeholder" + (": " + _listing([
              f"{i['path']} ({i['tag']})" for i in missing_hint]) if missing_hint else "")),
         ("input_readiness_observed", bool(live), f"{len(live)} judged of {len(items)} field(s)"
          + (f" ({', '.join(f'{reason} {count}' for reason, count in skipped.items())})" if skipped else "")),

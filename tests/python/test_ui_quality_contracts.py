@@ -884,3 +884,38 @@ def test_judge_input_readiness_checks_labels_placeholders_and_defaults():
     ])
     by_name = {name: ok for name, ok, _detail in bad_checks}
     assert by_name == {"input_labelled": False, "input_hint_present": False, "input_readiness_observed": True}
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize("markup,expected", [
+    ('<label for="notes">Notes</label><textarea id="notes" placeholder="Example"></textarea>', set()),
+    ('<span id="name">Notes</span><textarea aria-labelledby="missing name" placeholder="Example"></textarea>', set()),
+    ('<textarea placeholder="Example"></textarea>', {"input_labelled"}),
+    ('<textarea aria-labelledby="missing" placeholder="Example"></textarea>', {"input_labelled"}),
+    ('<span id="empty"> </span><textarea aria-labelledby="empty" placeholder="Example"></textarea>', {"input_labelled"}),
+    ('<label>Notes<textarea id="notes">Prefilled</textarea></label>', {"input_hint_present"}),
+    ('<label><textarea placeholder="Example">Draft without a label</textarea></label>', {"input_labelled"}),
+    ('<input hidden><div inert><textarea></textarea></div><textarea aria-label="Notes" placeholder="Example"></textarea>', set()),
+])
+def test_input_readiness_chromium(browsers, markup, expected):
+    context, page = _page(browsers, "chromium", "390x844")
+    try:
+        page.set_content(markup)
+        plan = {"contract": "input_readiness"}
+        assert _failed(uc.check(page, plan)) == expected
+        if "Prefilled" in markup:
+            page.locator("#notes").fill("")
+            assert _failed(uc.check(page, plan)) == expected
+    finally:
+        context.close()
+
+
+def test_judge_requires_label_and_empty_hint_independently():
+    base = {"path": "textarea", "tag": "textarea", "type": "textarea",
+            "skip": None, "needs_hint": True}
+    for attrs, failed in [
+        ({"has_label": False, "has_placeholder": True, "has_default": False}, {"input_labelled"}),
+        ({"has_label": True, "has_placeholder": False, "has_default": True}, {"input_hint_present"}),
+    ]:
+        checks, _ = uc.judge_input_readiness([{**base, **attrs}])
+        assert {name for name, ok, _ in checks if not ok} == failed

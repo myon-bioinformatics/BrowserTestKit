@@ -228,6 +228,14 @@ python -m btklib.ui_contracts check --viewports records.json                 # t
 
 `run` exits 0 when every record passed, 1 when one failed, 2 when the page could not be opened or Playwright is missing.
 
+### Opt-in input readiness
+
+Use `python -m btklib.ui_contracts run page.html --contract input_readiness` to check the
+rendered form fields in a scope. A placeholder does not count as a label, and a
+prefilled value does not count as a hint for a cleared text field. The label
+check looks for explicit naming evidence, including text in a resolved
+`aria-labelledby` reference; it is not a full accessible-name or contrast audit.
+
 ## Source and adoption
 
 Extracted from intermediate work that did not reach a shared place:
