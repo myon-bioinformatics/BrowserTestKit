@@ -11,6 +11,7 @@ import math
 from typing import Any, Dict, Iterable, List, Tuple
 
 from btklib.element_overlay import _finite_number
+from btklib.image_diff import LumaWave
 
 
 def _normalize_angles(angles_deg: Iterable[float]) -> Tuple[float, ...]:
@@ -34,7 +35,7 @@ def multi_angle_projections(
     angles_deg: Iterable[float] = (0.0, 45.0, 90.0, 135.0),
     bins: int = 32,
 ) -> Dict[str, Any]:
-    """Return image size and RGB luminance projections; None marks empty bins.
+    """Project an image or shared LumaWave; None marks empty bins.
 
     Angles are normalized modulo 180 degrees. This is a lossy diagnostic,
     not a pixel equality or alpha-channel comparison.
@@ -42,21 +43,13 @@ def multi_angle_projections(
     angles = _normalize_angles(angles_deg)
     if type(bins) is not int or not 4 <= bins <= 256:
         raise ValueError("bins must be an integer in 4..256")
-    rgba = image.convert("RGBA") if getattr(image, "mode", None) != "RGBA" else image
-    width, height = rgba.size
-    if width <= 0 or height <= 0:
-        raise ValueError("image dimensions must be positive")
-
-    raw = rgba.tobytes()
+    wave = image if isinstance(image, LumaWave) else LumaWave(image)
+    width, height = wave.size
     cx = (width - 1) * 0.5
     cy = (height - 1) * 0.5
     half_diag = max(1e-9, 0.5 * math.hypot(width, height))
 
-    # Precompute pixel luminances once
-    lums = [0.0] * (width * height)
-    for idx in range(width * height):
-        off = idx * 4
-        lums[idx] = (0.2126 * raw[off] + 0.7152 * raw[off + 1] + 0.0722 * raw[off + 2]) / 255.0
+    lums = wave.samples
 
     projections: Dict[float, List[float | None]] = {}
     for angle in angles:

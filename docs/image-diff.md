@@ -33,6 +33,37 @@ python -S -m btklib.image_diff --compose on-off.svg a.png b.png --left-label on 
 
 出力は SVG です。各パネルは PNG の data URI として埋め、ラベルは Meiryo の不透明なピルです。vendored の `pillow_min` には文字を画像へ焼き込むフォントの仕組みが無いため、合成結果は SVG にします。 ラベルに制御文字が含まれるとき、XML 1.0 の Char の範囲外の文字（U+FFFE やサロゲートなど）が含まれるとき、またはピルがパネルに収まらないとき（隣の画像にはみ出すとき）は ValueError にします。文字幅の見積もりは、実測より短くならないように、字の種類ごとの安全側の上限で取ります。幅 0 の文字（Mn / Me / Cf、ZWJ、異体字セレクタ）は 0、半角カナ（East Asian Width H）は 0.6em、絵文字・記号は 1.3em、その他の全角は 1.1em です。英字は、I / i / l / j と狭い記号（. , ' : ;）と空白が 0.4em、- と / が 0.42em、括弧や ! が 0.46em、f / t / r が 0.5em、J と引用符・*・?・_・バックスラッシュ・| が 0.62em、バッククォートが 0.63em、そのほかの小文字が 0.72em、そのほかの大文字が 0.85em、数字が 0.70em、m / w / M / W が 1.13em、そのほかの記号が 1.1em です。CI が測るのは Noto Sans CJK JP だけです。DejaVu Sans Bold と Noto Sans Bold は手元での測定です。絵文字の並び（肌の色、国旗、キーキャップ、ZWJ）は、一番広くなる場合で見積もります（幅が 0 でない絵文字は 1 つ分として数え、キーキャップは 1 つの絵文字幅にします）。`textLength` は使わず、文字は本来の形のまま、`text-anchor="middle"` でピルの中央に置きます。ピルがパネルに収まらないときは、これまでどおり ValueError です。
 
+## Shared intensity-wave observation
+
+For repeated observations of the same decoded image, take one immutable
+row-major snapshot and reuse it:
+
+```python
+from btklib.image_diff import LumaWave, scanline_wave, region_projection_waves
+from btklib.xray_tomography import multi_angle_projections
+
+wave = LumaWave(image)
+line = scanline_wave(wave, axis="x")
+region = region_projection_waves(wave, bins=32)
+angles = multi_angle_projections(wave, bins=32)
+```
+
+The snapshot retains image dimensions and unrounded weighted **encoded RGB**
+intensity, ignoring alpha as in the existing projection functions. Subsequent
+observations reuse the snapshot even if the original image object changes.
+Take a new snapshot for a new capture. This is not WCAG relative luminance
+(linear-light sRGB), physical brightness, or a proof of exact RGBA equality.
+Multi-angle projections continue to distinguish unobserved bins from zero.
+Use the existing `compare()` for exact or tolerance-based pixel comparison.
+For a single scanline or small region, passing the image directly avoids
+calculating intensity for unused pixels; a shared full snapshot trades
+storage for reduced repeated calculations.
+
+The regression fixture checks 21 RGB intensity evaluations with independent
+observations versus six for the same five observations sharing a 3×2 snapshot;
+this is an invocation-count contract, not a wall-clock speedup measurement.
+No new image or signal-processing dependency is introduced.
+
 ## Regression tests
 
 Install test dependencies (`uv run --locked`) and run:

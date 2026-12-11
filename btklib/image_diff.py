@@ -9,9 +9,11 @@ Source forms: PATH or ZIP::member. Exit 0 = identical (within --tolerance), 1 = 
 (default 前 / 後); it does not print the numeric diff. Label text is set with ``--left-label`` and
 ``--right-label``. This is not a multi-environment sheet, not a 2x2 grid, and not a numeric diff.
 """
-from __future__ import annotations
+# Keep runtime annotations: the frozen dataclass is also loaded by path
+# without registering a module name in the existing CLI isolation check.
 
 import argparse, html, io, math, os, sys, unicodedata, zipfile
+from dataclasses import dataclass
 from pathlib import Path
 
 
@@ -133,14 +135,50 @@ def format_result(result: dict) -> str:
     return " ".join(f"{key}={value}" for key, value in result.items())
 
 
-def scanline_wave(image, *, axis: str = "x", index: int | None = None) -> list[float]:
-    """Extract a normalized 1D luminance wave along one row ('x') or column ('y')."""
-    if axis not in ("x", "y"):
-        raise ValueError("axis must be 'x' or 'y'")
+def _rgb_luma(raw: bytes, pixel: int) -> float:
+    # Encoded RGB intensity, not WCAG linear-light luminance.
+    off = 4 * pixel
+    return (0.2126 * raw[off] + 0.7152 * raw[off + 1] + 0.0722 * raw[off + 2]) / 255.0
+
+
+def _luma_source(image):
+    if isinstance(image, LumaWave):
+        width, height = image.size
+        return width, height, image.samples.__getitem__
     rgba = image.convert("RGBA") if getattr(image, "mode", None) != "RGBA" else image
     width, height = rgba.size
-    if width <= 0 or height <= 0:
-        raise ValueError("image dimensions must be positive")
+    if any(type(n) is not int or n <= 0 for n in (width, height)):
+        raise ValueError("image dimensions must be positive integers")
+    raw = rgba.tobytes()
+    if not isinstance(raw, bytes) or len(raw) != width * height * 4:
+        raise ValueError("RGBA data length does not match image dimensions")
+    return width, height, lambda pixel: _rgb_luma(raw, pixel)
+
+
+@dataclass(frozen=True, slots=True, init=False)
+class LumaWave:
+    """Immutable row-major encoded-RGB intensity snapshot for repeated projections.
+
+    Retain dimensions and unrounded samples; alpha is ignored, as in the
+    existing projection contract. Not WCAG luminance or exact image identity.
+    Construct once to share an image among sensors; for a single scanline,
+    passing the image directly avoids calculating unsampled pixels.
+    """
+
+    size: tuple[int, int]
+    samples: tuple[float, ...]
+
+    def __init__(self, image):
+        width, height, sample = _luma_source(image)
+        object.__setattr__(self, "size", (width, height))
+        object.__setattr__(self, "samples", tuple(sample(i) for i in range(width * height)))
+
+
+def scanline_wave(image, *, axis: str = "x", index: int | None = None) -> list[float]:
+    """Extract a row or column from an image or shared LumaWave snapshot."""
+    if axis not in ("x", "y"):
+        raise ValueError("axis must be 'x' or 'y'")
+    width, height, sample = _luma_source(image)
     limit = height if axis == "x" else width
     if index is None:
         pos = limit // 2
@@ -148,20 +186,9 @@ def scanline_wave(image, *, axis: str = "x", index: int | None = None) -> list[f
         if type(index) is not int or not 0 <= index < limit:
             raise ValueError(f"index must be an int in 0..{limit - 1}")
         pos = index
-    raw = rgba.tobytes()
-    wave: list[float] = []
-    if axis == "x":
-        row_start = pos * width * 4
-        for x in range(width):
-            off = row_start + x * 4
-            lum = (0.2126 * raw[off] + 0.7152 * raw[off + 1] + 0.0722 * raw[off + 2]) / 255.0
-            wave.append(round(lum, 9))
-    else:
-        for y in range(height):
-            off = (y * width + pos) * 4
-            lum = (0.2126 * raw[off] + 0.7152 * raw[off + 1] + 0.0722 * raw[off + 2]) / 255.0
-            wave.append(round(lum, 9))
-    return wave
+    indices = (range(pos * width, (pos + 1) * width) if axis == "x"
+               else range(pos, width * height, width))
+    return [round(sample(i), 9) for i in indices]
 
 
 def region_projection_waves(
@@ -170,11 +197,8 @@ def region_projection_waves(
     clip: tuple[int, int, int, int] | None = None,
     bins: int | None = 32,
 ) -> dict[str, list[float]]:
-    """Summarize an image region as compact 1D luminance projections along 'x' and 'y'."""
-    rgba = image.convert("RGBA") if getattr(image, "mode", None) != "RGBA" else image
-    width, height = rgba.size
-    if width <= 0 or height <= 0:
-        raise ValueError("image dimensions must be positive")
+    """Summarize an image or shared LumaWave region along x and y."""
+    width, height, sample = _luma_source(image)
     if clip is None:
         left, top, right, bottom = 0, 0, width, height
     else:
@@ -189,16 +213,14 @@ def region_projection_waves(
     if bins is not None and (type(bins) is not int or not 2 <= bins <= 512):
         raise ValueError("bins must be None or an integer in 2..512")
 
-    raw = rgba.tobytes()
     col_means = [0.0] * rw
     row_means = [0.0] * rh
     for ry in range(rh):
         y = top + ry
         row_acc = 0.0
-        base = y * width * 4
+        base = y * width + left
         for rx in range(rw):
-            off = base + (left + rx) * 4
-            lum = (0.2126 * raw[off] + 0.7152 * raw[off + 1] + 0.0722 * raw[off + 2]) / 255.0
+            lum = sample(base + rx)
             row_acc += lum
             col_means[rx] += lum
         row_means[ry] = row_acc / rw
