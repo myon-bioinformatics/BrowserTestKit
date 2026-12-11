@@ -779,7 +779,8 @@ def test_find_browser_same_revision_in_other_cache_needs_explicit_path(tmp_path)
 # ═══ · python m ══════════════════════════════════════════════════════════════════════════════════════════
 
 SCRIPTS = ROOT / "btklib"
-LIBRARY_MODULES = {"btklib.browser_parity", "btklib.image_backend", "btklib.svg_text", "btklib.proximity_wave", "btklib.__init__", "btklib.xray_tomography"}
+LIBRARY_MODULES = {"btklib.browser_parity", "btklib.image_backend", "btklib.svg_text", "btklib.proximity_wave", "btklib.__init__", "btklib.xray_tomography",
+                   "btklib.xml_structure"}  # 🏷 Ironmate's module (vendor.lock.json); its CLI is ironmate.py xml
 
 
 @pytest.mark.parametrize("module", sorted(({"btk"} | {"btklib." + path.stem for path in SCRIPTS.glob("*.py")}) - LIBRARY_MODULES))

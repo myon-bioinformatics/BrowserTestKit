@@ -90,6 +90,15 @@
       "destination": "AGENTS.md",
       "blob_sha": "2932bc365d01f26997f17b975ce4e467cd3994c9",
       "sha256": "9dd5c1802bcf685ea420de5deec12f16bfb10f98d1571169faed72c2c0bd59fd"
+    },
+    {
+      "repository": "myon-bioinformatics/Ironmate",
+      "ref": "main",
+      "commit": "4ca3375af160158f8636cf2e28db3c97555f6fdd",
+      "source": "ironlib/xml_structure.py",
+      "destination": "btklib/xml_structure.py",
+      "blob_sha": "f17b1941925ec7d6e5643da3c60a3489486059ca",
+      "sha256": "a884d54b700861f7eaa3a31f9cc3e60c67e31d282635940a125cd0e28309a6d5"
     }
   ]
 }
