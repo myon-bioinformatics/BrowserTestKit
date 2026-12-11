@@ -633,6 +633,31 @@ _TAP = "async (root, opts) => {" + _QJS + """
   return {items, width, ...unseen(root)};
 }"""
 
+INPUT_SELECTOR = "input:not([type=hidden]):not([type=submit]):not([type=button]):not([type=reset]):not([type=image]), textarea, select"
+_INPUT_READINESS = "async (root, opts) => {" + _QJS + """
+  const found = new Set(root.matches(opts.selector) ? [root] : []);
+  root.querySelectorAll(opts.selector).forEach((e) => found.add(e));
+  const textTypes = new Set(['', 'text', 'search', 'email', 'url', 'tel', 'password']);
+  const items = [];
+  for (const el of found) {
+    if (opts.exclude && el.closest(opts.exclude)) continue;
+    const tag = el.tagName.toLowerCase(), type = tag === 'input' ? (el.getAttribute('type') || 'text').toLowerCase() : tag;
+    const item = {path: describe(el), tag, type, skip: null, has_label: false, has_placeholder: false, has_default: false, needs_hint: false};
+    items.push(item);
+    if (!el.checkVisibility({visibilityProperty: true})) { item.skip = 'not_rendered'; continue; }
+    if (el.closest('[inert]')) { item.skip = 'inert'; continue; }
+    const labels = [...(el.labels || [])].some((l) => l.textContent.trim() !== '');
+    const aria = !!(el.getAttribute('aria-label') || '').trim() || !!(el.getAttribute('aria-labelledby') || '').trim() || !!(el.getAttribute('title') || '').trim();
+    item.has_label = labels || aria;
+    item.has_placeholder = !!(el.getAttribute('placeholder') || '').trim();
+    item.needs_hint = tag === 'textarea' || (tag === 'input' && textTypes.has(type));
+    if (tag === 'select') item.has_default = el.selectedIndex >= 0 && el.options.length > 0;
+    else if (type === 'checkbox' || type === 'radio') item.has_default = true;
+    else item.has_default = String(el.value ?? '').trim() !== '';
+  }
+  return {items, ...unseen(root)};
+}"""
+
 
 def _overlay():
     """btklib.element_overlay (luminance and contrast_ratio, shared with svg_text); loaded when a contrast is computed."""
@@ -860,6 +885,42 @@ def _tap_target(run: _Run) -> None:
     _unseen(run, observed)
 
 
+def judge_input_readiness(items):
+    """Observed form fields -> (checks, counts) checking accessible labels and placeholder/default hints."""
+    live = [item for item in items if not item["skip"]]
+    skipped = {}
+    for item in items:
+        if item["skip"]:
+            skipped[item["skip"]] = skipped.get(item["skip"], 0) + 1
+    unlabelled = [item for item in live if not (item["has_label"] or item["has_placeholder"])]
+    hinted = [item for item in live if item["needs_hint"]]
+    missing_hint = [item for item in hinted if not (item["has_placeholder"] or item["has_default"])]
+    return [
+        ("input_labelled", not unlabelled,
+         f"{len(live)} judged, {len(unlabelled)} missing label/aria-label" + (": " + _listing([
+             f"{i['path']} ({i['tag']})" for i in unlabelled]) if unlabelled else "")),
+        ("input_hint_present", not missing_hint,
+         f"{len(hinted)} text field(s), {len(missing_hint)} missing placeholder or default value" + (": " + _listing([
+             f"{i['path']} ({i['tag']})" for i in missing_hint]) if missing_hint else "")),
+        ("input_readiness_observed", bool(live), f"{len(live)} judged of {len(items)} field(s)"
+         + (f" ({', '.join(f'{reason} {count}' for reason, count in skipped.items())})" if skipped else "")),
+    ], {"total": len(items), "observed": len(live), "skipped": len(items) - len(live), "unchecked": 0}
+
+
+def _input_readiness(run: _Run) -> None:
+    run.plan = {"contract": "input_readiness", "scope": run.entry.get("scope") or "css:body",
+                **_quality_selectors(run.entry, selector=INPUT_SELECTOR, exclude=None)}
+    selectors = {key: run.plan[key] for key in ("selector", "exclude")}
+    scope = _quality_scope(run)
+    if scope is None:
+        return
+    observed = scope.evaluate(_INPUT_READINESS, selectors)
+    checks, run.counts = judge_input_readiness(observed["items"])
+    for name, ok, detail in checks:
+        run.ok(name, ok, detail)
+    _unseen(run, observed)
+
+
 CONTRACTS = {
     "dialog": lambda run: _modal(run, drawer=False),
     "drawer": lambda run: _modal(run, drawer=True),
@@ -868,6 +929,7 @@ CONTRACTS = {
     "gesture": _gesture,
     "contrast": _contrast,
     "tap_target": _tap_target,
+    "input_readiness": _input_readiness,
 }
 
 
@@ -1031,7 +1093,7 @@ def main(argv=None) -> int:
     checker.add_argument("--viewports", action="store_true", help="require 390x844 and 1440x900 (and 320x568 for contrast and tap_target) for every contract, name and browser; quality records must also agree on page and plan")
     runner = sub.add_parser("run", help=f"run {' and '.join(QUALITY)} on a page: exit 0 pass, 1 a failed or unsupported record, 2 input error")
     runner.add_argument("page", help="a file path or a URL (to check a fragment, give its container as --scope)")
-    runner.add_argument("--contract", action="append", choices=QUALITY, help="repeat to choose; default both")
+    runner.add_argument("--contract", action="append", choices=(*QUALITY, "input_readiness"), help="repeat to choose; default contrast and tap_target")
     runner.add_argument("--scope", default="css:body", help="btk locator of the element to check (its first match); default css:body")
     runner.add_argument("--min", type=float, default=TAP_MIN_PX, help=f"minimum tap target size in CSS px (default {TAP_MIN_PX})")
     runner.add_argument("--exclude", help="CSS selector of what to leave out (for example a skip link)")
