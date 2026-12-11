@@ -164,6 +164,68 @@ def scanline_wave(image, *, axis: str = "x", index: int | None = None) -> list[f
     return wave
 
 
+def region_projection_waves(
+    image,
+    *,
+    clip: tuple[int, int, int, int] | None = None,
+    bins: int | None = 32,
+) -> dict[str, list[float]]:
+    """Summarize an image region as compact 1D luminance projections along 'x' and 'y'."""
+    rgba = image.convert("RGBA") if getattr(image, "mode", None) != "RGBA" else image
+    width, height = rgba.size
+    if width <= 0 or height <= 0:
+        raise ValueError("image dimensions must be positive")
+    if clip is None:
+        left, top, right, bottom = 0, 0, width, height
+    else:
+        if not isinstance(clip, (tuple, list)) or len(clip) != 4 or any(type(v) is not int for v in clip):
+            raise ValueError("clip must be a 4-tuple of integers (x, y, w, h)")
+        cx, cy, cw, ch = clip
+        if cx < 0 or cy < 0 or cw <= 0 or ch <= 0 or cx + cw > width or cy + ch > height:
+            raise ValueError("clip region is out of image bounds")
+        left, top, right, bottom = cx, cy, cx + cw, cy + ch
+
+    rw, rh = right - left, bottom - top
+    if bins is not None and (type(bins) is not int or not 2 <= bins <= 512):
+        raise ValueError("bins must be None or an integer in 2..512")
+
+    raw = rgba.tobytes()
+    col_means = [0.0] * rw
+    row_means = [0.0] * rh
+    for ry in range(rh):
+        y = top + ry
+        row_acc = 0.0
+        base = y * width * 4
+        for rx in range(rw):
+            off = base + (left + rx) * 4
+            lum = (0.2126 * raw[off] + 0.7152 * raw[off + 1] + 0.0722 * raw[off + 2]) / 255.0
+            row_acc += lum
+            col_means[rx] += lum
+        row_means[ry] = row_acc / rw
+    col_means = [v / rh for v in col_means]
+
+    def _rebin(values: list[float], target: int | None) -> list[float]:
+        if target is None or target == len(values):
+            return [round(v, 9) for v in values]
+        n = len(values)
+        out: list[float] = []
+        for b in range(target):
+            start = (b * n) / target
+            end = ((b + 1) * n) / target
+            i0, i1 = int(math.floor(start)), int(math.ceil(end))
+            acc = 0.0
+            weight = 0.0
+            for idx in range(i0, min(i1, n)):
+                overlap = min(end, idx + 1.0) - max(start, float(idx))
+                if overlap > 0.0:
+                    acc += values[idx] * overlap
+                    weight += overlap
+            out.append(round(acc / weight if weight > 0.0 else 0.0, 9))
+        return out
+
+    return {"x": _rebin(col_means, bins), "y": _rebin(row_means, bins)}
+
+
 LABEL_POSITIONS = ("top-left", "top-right", "bottom-left", "bottom-right")
 LABEL_TEXT = 16
 LABEL_HEIGHT = 32
