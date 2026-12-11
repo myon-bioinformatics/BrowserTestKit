@@ -955,9 +955,14 @@ def test_locale_observation_handoff_to_blueprobe(browsers, browser_name, viewpor
     if not checkout:
         pytest.skip("requires the explicitly supplied trusted BlueProbe checkout")
     blueprobe, _ = load_blueprobe(Path(checkout) / "blueprobe.py")
-    context, page = _page(browsers, browser_name, viewport)
+    options = uc.context_options("320x568" if viewport == "320x568" else "1440x900", browser_name)
+    width, height = map(int, viewport.split("x"))
+    options.update(viewport={"width": width, "height": height}, color_scheme=theme)
+    context = browsers(browser_name).new_context(**options)
     try:
-        page.emulate_media(color_scheme=theme)
+        page = context.new_page()
+        assert page.viewport_size == {"width": width, "height": height}
+        assert page.evaluate("matchMedia('(prefers-color-scheme: dark)').matches") == (theme == "dark")
         page.set_content('<html lang="en"><button aria-label="閉じる">Close</button>'
                          '<p>未翻訳</p><span lang="ja">日本語</span><p hidden>非表示</p></html>')
         items = observe_locale_items(page)
