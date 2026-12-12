@@ -545,6 +545,7 @@ def evaluate_layout_checkpoint(receipt, *, allow_overlap=False, within=None, loc
                     or bounds["left"] < -.5 or bounds["right"] > local_scroll["viewport"] + .5
                     or any(row.get("failed") != [] or _scroll_target_failures(row)
                            or row["wrapper"]["x"] < bounds["left"] - .5
+                           or row["wrapper"]["x"] + row["wrapper"]["width"] > bounds["right"] + .5
                            or row["wrapper"]["width"] != local_scroll["width"]
                            or row["wrapper"]["height"] != local_scroll["height"] for row in rows)):
                 raise ValueError("inconsistent successful local scroll receipt")

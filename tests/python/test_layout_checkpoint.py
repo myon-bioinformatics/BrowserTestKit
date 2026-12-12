@@ -716,6 +716,12 @@ def test_horizontal_scroll_observes_each_declared_descendant(checkpoint_page, di
         with pytest.raises(ValueError, match="inconsistent successful"):
             pa.evaluate_layout_checkpoint(layout, within=within,
                                           local_scroll={**receipt, "bounds": bounds})
+    # Keep the left edge valid: the client rectangle must also fit the right edge.
+    bounds = {**receipt["bounds"], "right": receipt["bounds"]["right"] - 100}
+    for policy in (False, True):
+        with pytest.raises(ValueError, match="inconsistent successful"):
+            pa.evaluate_layout_checkpoint(layout, within=within, allow_overlap=policy,
+                                          local_scroll={**receipt, "bounds": bounds})
     for key in ("width", "height"):
         forged = deepcopy(receipt)
         forged["targets"][0]["wrapper"][key] += 100
