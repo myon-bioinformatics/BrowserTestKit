@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
 import btk as api
-from scripts.btk_checkout import cli_args
+from btklib.vendor_sources import cli_args
 import fleet_check
 from btklib import page_inspect_scenarios as scenario
 from btklib import page_inspect_scenarios as scenarios

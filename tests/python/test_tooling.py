@@ -23,7 +23,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
 import btk
-from scripts.btk_checkout import cli_args
+from btklib.vendor_sources import cli_args
 import fleet_check
 
 
@@ -782,6 +782,7 @@ SCRIPTS = ROOT / "btklib"
 LIBRARY_MODULES = {"btklib.browser_parity", "btklib.image_backend", "btklib.svg_text", "btklib.proximity_wave", "btklib.__init__", "btklib.xray_tomography",
                    "btklib.lang_leak",
                    "btklib.temporal_wave",
+                   "btklib.vendor_sources",
                    "btklib.xml_structure"}  # 🏷 Ironmate's module (vendor.lock.json); its CLI is ironmate.py xml
 
 

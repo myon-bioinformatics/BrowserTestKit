@@ -95,7 +95,6 @@ import json
 import mimetypes
 from pathlib import Path
 import re
-import runpy
 import shutil
 import subprocess
 import sys
@@ -105,25 +104,9 @@ import time
 CAPTION = 32
 PACKAGE = Path(__file__).resolve().parent
 from btklib import element_overlay as overlay, platform_adapter
+from btklib.vendor_sources import cli_args
 import btk
 
-
-def _load_cli_args():
-    """Load the locked CLI dependency from checkout or wheel data."""
-    root = PACKAGE.parent
-    places = [root / "vendor/cli_args.py", root / "share/browsertestkit/cli_args/cli_args.py"]
-    with contextlib.suppress(importlib.metadata.PackageNotFoundError):
-        installed = importlib.metadata.distribution("browsertestkit")
-        places += [Path(installed.locate_file(f)) for f in installed.files or ()
-                   if f.as_posix().endswith("share/browsertestkit/cli_args/cli_args.py")]
-    path = next((place for place in places if place.is_file()), None)
-    if path is None:
-        raise FileNotFoundError("locked cli_args.py is missing")
-    load = getattr(sys.modules.get("_btklib_cli_args"), "load_vendored", None) or runpy.run_path(str(path))["load_vendored"]
-    return load("_btklib_cli_args", path)  # cli_args loads and source-checks itself (its README bootstrap)
-
-
-cli_args = _load_cli_args()
 SCHEMA = "btk-evidence-gif/2"
 STEP_KEYS = ("click", "fill", "select", "press", "scroll", "wait", "eval", "record", "zoom", "frame", "overlay", "pointer", "layout")
 FRAME_MARK = "data-btk-frame"         # the overlay's attribute: what clear_frame removes

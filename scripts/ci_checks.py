@@ -27,7 +27,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
-from scripts.btk_checkout import cli_args as _cli_args
+from btklib.vendor_sources import cli_args as _cli_args
 
 
 def prepare_nano_node() -> None:

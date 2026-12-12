@@ -18,7 +18,7 @@ sys.path.insert(0, str(ROOT))
 
 import btk
 import btk as page_inspect
-from scripts.btk_checkout import cli_args
+from btklib.vendor_sources import cli_args
 import fleet_check
 
 

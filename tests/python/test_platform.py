@@ -13,7 +13,7 @@ import pytest
 import yaml
 
 from btk import serve_static
-from scripts.btk_checkout import cli_args
+from btklib.vendor_sources import cli_args
 
 ROOT = Path(__file__).resolve().parents[2]
 

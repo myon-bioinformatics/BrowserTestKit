@@ -4,7 +4,7 @@ import base64, importlib, pathlib, sys, unittest
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
-from scripts.btk_checkout import cli_args
+from btklib.vendor_sources import cli_args
 
 
 class StdlibSupport(unittest.TestCase):

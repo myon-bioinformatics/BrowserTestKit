@@ -18,7 +18,7 @@ from pathlib import Path
 import pytest
 
 from btk import serve_static
-from scripts.btk_checkout import cli_args
+from btklib.vendor_sources import cli_args
 from btklib import btk_events
 from btklib import evidence_board
 from btklib.xml_structure import parse_xml_element

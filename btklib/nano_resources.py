@@ -1,12 +1,16 @@
 #!/usr/bin/env python3
 """Read-only cgroup v2 telemetry and an isolated stdlib child-command meter."""
 from __future__ import annotations
-import json
+import json, subprocess, sys, time
 from pathlib import Path
-import subprocess
-import sys
-import time
 from threading import Event, Thread
+
+# Direct script invocations are also supported by the existing CLI.
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from btklib.vendor_sources import cli_args, source_path
+
+yourself = cli_args.load_vendored("browser_test_kit_yourself", source_path("yourself.py", "yourself/yourself.py"))
 
 
 def reading(value=None, reason=None):
@@ -104,27 +108,19 @@ def measure(command, output, cgroup=None):
     never a simultaneous sum of the command tree. Detached descendants are excluded.
     """
     started = time.monotonic()
-    try:
-        import resource
-    except ImportError:
-        resource = None
     meter = ScopeMeter(cgroup).start()
     try:
         code = subprocess.call(command)
     finally:
         scope = meter.finish()
-    report = {'wall_seconds': time.monotonic() - started, 'returncode': code,
-              'cpu_seconds': reading(reason='resource module unavailable'),
-              'peak_process_rss_bytes': reading(reason='RSS unit unsupported'),
+    elapsed = time.monotonic() - started
+    usage = yourself.process_usage(scope="waited_children")
+    report = {'wall_seconds': elapsed, 'returncode': code,
+              'cpu_seconds': reading(usage['cpu']['cpu_seconds'], usage['cpu']['reason']),
+              'peak_process_rss_bytes': reading(usage['peak_rss']['peak_rss_bytes'], usage['peak_rss']['reason']),
               'worker_throttled_usec': reading(reason='no dedicated worker cgroup'),
               'scope': 'waited command descendants; RSS is largest process, not tree peak',
               'cgroup': scope}
-    if resource is not None:
-        usage = resource.getrusage(resource.RUSAGE_CHILDREN)
-        report['cpu_seconds'] = reading(usage.ru_utime + usage.ru_stime)
-        if sys.platform in ('linux', 'darwin'):
-            report['peak_process_rss_bytes'] = reading(int(usage.ru_maxrss) *
-                                                     (1024 if sys.platform == 'linux' else 1))
     Path(output).write_text(json.dumps(report, indent=2) + '\n')
     return code
 

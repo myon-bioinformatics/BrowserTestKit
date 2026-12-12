@@ -15,7 +15,7 @@ sys.path.insert(0, str(ROOT))
 from btklib import app_comparison as comparison
 from btklib import app_digest as digest
 from btklib import browser_matrix as bm
-from scripts.btk_checkout import cli_args
+from btklib.vendor_sources import cli_args
 
 
 # ═══ · app comparison ════════════════════════════════════════════════════════════════════════════════════

@@ -127,7 +127,7 @@ def test_each_large_mark_has_its_documented_home():
 
 
 def test_brand_validation_without_site_packages():
-    from scripts.btk_checkout import cli_args  # this file also runs alone under python -S (below)
+    from btklib.vendor_sources import cli_args  # this file also runs alone under python -S (below)
     result = cli_args.run_cli(Path(__file__).resolve(), python_options=("-S",), cwd=ROOT)
     assert result.returncode == 0, result.stdout + result.stderr
     assert result.stdout.strip() == "4 asset checks passed without site packages"

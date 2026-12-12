@@ -11,7 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from scripts.btk_checkout import cli_args
+from btklib.vendor_sources import cli_args
 import fleet_check
 
 ROOT = Path(__file__).resolve().parents[2]

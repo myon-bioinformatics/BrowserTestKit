@@ -299,6 +299,16 @@ Physical host peak and per-worker throttling remain unmeasured.
 Budget verification is always false. Higher reset counters cannot be detected;
 sampling can miss short peaks and adds uncalibrated overhead.
 
+CPU and process RSS use one `yourself.process_usage(scope="waited_children")`
+snapshot from the locked [yourself source](https://github.com/myon-bioinformatics/yourself/blob/ed9ba320fc6f5ea2aa34fdfc168dbd51546fa9ee/yourself.py).
+The counters accumulate over the meter interpreter's waited children; invoke the
+CLI in a fresh interpreter for each command. The CPU and RSS observations remain
+independent: an unavailable field does not discard the other, and a measured zero
+stays zero. The wheel includes the same locked source and license; source checkouts,
+`--target` installs and prefix installs resolve those files through the shared
+`btklib.vendor_sources` loader. The cgroup sampling and command execution remain
+owned by this meter.
+
 The command exit code is propagated (signals use 128 + signal). Normal command
 failure still writes a report. Launch errors and hard termination can leave no
 report; missing reports are never zero usage. The adapter retains its own
@@ -316,4 +326,5 @@ Historical benchmark artifacts are unchanged. No new performance claim is made.
 The reusable meter retains CPU/RSS/cgroup instrumentation from #152 while
 avoiding revival of any deleted experiment. Offline tests cover real command
 success/failure, adapter help, malformed/absent cgroups, counter reset,
-historical versus sampled peaks and unsupported RSS/resource platforms.
+historical versus sampled peaks, unsupported RSS/resource platforms, one shared
+OS snapshot, independent missing counters and installed-wheel execution.

@@ -15,7 +15,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 
-from scripts.btk_checkout import cli_args
+from btklib.vendor_sources import cli_args
 
 
 # ═══ · nano bun ══════════════════════════════════════════════════════════════════════════════════════════
@@ -562,17 +562,55 @@ class ResourceTests(unittest.TestCase):
     def test_real_child_failure_and_success_with_python_S(self):
         with tempfile.TemporaryDirectory() as tmp:
             output = Path(tmp) / 'measurement.json'
-            for code in (0, 7):
-                result = cli_args.run_cli(resources.__file__, str(output), '--',
-                                          sys.executable, '-S', '-c', f'raise SystemExit({code})',
-                                          python_options=('-S',))
-                self.assertEqual(result.returncode, code)
-                data = json.loads(output.read_text())
-                self.assertEqual(data['returncode'], code)
-                self.assertGreater(data['wall_seconds'], 0)
-                self.assertEqual(data['worker_throttled_usec']['status'], 'unmeasured')
-                if sys.platform == 'linux':
-                    self.assertGreater(data['peak_process_rss_bytes']['value'], 0)
+            for target, options, cwd in ((resources.__file__, ('-I', '-S'), tmp),
+                                         ('btklib.nano_resources', ('-S', '-m'), ROOT)):
+                for code in (0, 7):
+                    with self.subTest(target=target, code=code):
+                        result = cli_args.run_cli(target, str(output), '--',
+                                                  sys.executable, '-S', '-c', f'raise SystemExit({code})',
+                                                  python_options=options, cwd=cwd)
+                        self.assertEqual(result.returncode, code, result.stderr)
+                        data = json.loads(output.read_text())
+                        self.assertEqual(data['returncode'], code)
+                        self.assertGreater(data['wall_seconds'], 0)
+                        self.assertEqual(data['worker_throttled_usec']['status'], 'unmeasured')
+                        if sys.platform in ('linux', 'darwin'):
+                            self.assertGreater(data['peak_process_rss_bytes']['value'], 0)
+
+    def test_one_os_snapshot_for_cpu_and_peak_rss(self):
+        getrusage = mock.Mock(return_value=SimpleNamespace(ru_utime=0.25, ru_stime=0.5, ru_maxrss=12))
+        resource = SimpleNamespace(RUSAGE_CHILDREN=-1, getrusage=getrusage)
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / 'm.json'
+            with patch.dict(sys.modules, {'resource': resource}), \
+                    patch.object(sys, 'platform', 'linux'), \
+                    patch.object(resources.subprocess, 'call', return_value=7):
+                self.assertEqual(resources.measure(['unused'], output), 7)
+            getrusage.assert_called_once_with(resource.RUSAGE_CHILDREN)
+            report = json.loads(output.read_text())
+            self.assertEqual(report['cpu_seconds'], resources.reading(0.75))
+            self.assertEqual(report['peak_process_rss_bytes'], resources.reading(12 * 1024))
+            self.assertEqual(report['returncode'], 7)
+
+    def test_provider_zero_and_unmeasured_readings_stay_independent(self):
+        cases = ((0.0, None, 0, None),
+                 (None, 'invalid_counter', 0, None),
+                 (0.0, None, None, 'unsupported_platform'),
+                 (None, 'PermissionError', None, 'PermissionError'))
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / 'm.json'
+            for cpu, cpu_reason, rss, rss_reason in cases:
+                with self.subTest(cpu=cpu, rss=rss):
+                    usage = {'scope': 'waited_children',
+                             'cpu': {'measured': cpu is not None, 'cpu_seconds': cpu, 'reason': cpu_reason},
+                             'peak_rss': {'measured': rss is not None, 'peak_rss_bytes': rss, 'reason': rss_reason}}
+                    with patch.object(resources.yourself, 'process_usage', return_value=usage) as observe, \
+                            patch.object(resources.subprocess, 'call', return_value=0):
+                        resources.measure(['unused'], output)
+                    observe.assert_called_once_with(scope='waited_children')
+                    data = json.loads(output.read_text())
+                    self.assertEqual(data['cpu_seconds'], resources.reading(cpu, cpu_reason))
+                    self.assertEqual(data['peak_process_rss_bytes'], resources.reading(rss, rss_reason))
 
     def test_unknown_rss_units_and_unavailable_resource(self):
         with tempfile.TemporaryDirectory() as tmp:

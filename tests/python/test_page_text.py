@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
-from scripts.btk_checkout import cli_args
+from btklib.vendor_sources import cli_args
 from btk import serve_static
 from btklib import element_overlay
 

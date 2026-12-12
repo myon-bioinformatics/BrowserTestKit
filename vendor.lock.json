@@ -99,6 +99,24 @@
       "destination": "btklib/xml_structure.py",
       "blob_sha": "cdb5d041573a473202033a46073332a139136275",
       "sha256": "1bf3ffc6cc0d386359ae65be8925bf14511692536413a84cd2db7e9df29d93c1"
+    },
+    {
+      "repository": "myon-bioinformatics/yourself",
+      "ref": "main",
+      "commit": "ed9ba320fc6f5ea2aa34fdfc168dbd51546fa9ee",
+      "source": "yourself.py",
+      "destination": "vendor/yourself.py",
+      "blob_sha": "972a5a6bdbfe1b7354e1a2917f5a6ae221161e05",
+      "sha256": "eb7024889d8156e4611aad255e5828dd5c44f931026ccf365d5224bdd6434168"
+    },
+    {
+      "repository": "myon-bioinformatics/yourself",
+      "ref": "main",
+      "commit": "ed9ba320fc6f5ea2aa34fdfc168dbd51546fa9ee",
+      "source": "LICENSE",
+      "destination": "vendor/yourself-LICENSE",
+      "blob_sha": "4ec4989b801bf1a3df6184d21f79e6e7ed5931f6",
+      "sha256": "15f66204c4a6a1ce0c94f0ed4319ff9400f872e85fd32c95f21695c2f231af59"
     }
   ]
 }
