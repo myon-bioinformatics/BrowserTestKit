@@ -586,6 +586,46 @@ def test_intentional_local_scroll_distinguishes_document_overflow(checkpoint_pag
     assert "invisible" in pa.horizontal_scroll_checkpoint(local)["failed"]
 
 
+@pytest.mark.browser
+@pytest.mark.parametrize("overflow", ["hidden", "clip", "auto", "visible"])
+@pytest.mark.parametrize("width", [320, 1280])
+@pytest.mark.parametrize("theme", ["light", "dark"])
+def test_local_scroll_cannot_waive_hidden_vertical_content(checkpoint_page, overflow, width, theme):
+    page = checkpoint_page
+    page.set_viewport_size({"width": width, "height": 320})
+    page.emulate_media(color_scheme=theme)
+    page.set_content(f"""<!doctype html><style>
+        :root{{color-scheme:light dark}}body{{margin:0}}
+        #local{{width:100%;height:100px;overflow-x:auto;overflow-y:{overflow}}}
+        #wide{{position:relative;width:1600px;height:160px}}
+        #label{{position:absolute;left:1450px;top:0;width:100px;height:20px}}
+        </style><div id="local"><div id="wide"><span id="label">長いABC123</span></div></div>""")
+    local = page.locator("#local")
+    selectors = ["#label"]
+    layout = pa.layout_checkpoint(page, selectors, targets=[], duration_ms=32)
+    assert layout["complete"] and layout["failed"] == ["outside:#label"], layout
+    within = {"canvas": page.locator("#wide").bounding_box()}
+    receipt = pa.horizontal_scroll_checkpoint(local, require_scroll=True, selectors=selectors)
+    assert receipt["moved"] and receipt["restored"] and receipt["targets"][0]["failed"] == [], receipt
+    assert receipt["vertical_extent"] > receipt["height"]
+    expected = ["vertical_clipping"] if overflow in ("hidden", "clip") else []
+    assert receipt["failed"] == expected and receipt["ok"] == (not expected), receipt
+    for policy in (False, True):
+        verdict = pa.evaluate_layout_checkpoint(layout, within=within, local_scroll=receipt,
+                                                allow_overlap=policy)
+        assert verdict["ok"] == (not expected), verdict
+        if expected:
+            assert "local_scroll_unverified" in verdict["failed"]
+    if expected:
+        forged = {**receipt, "ok": True, "failed": []}
+        with pytest.raises(ValueError, match="inconsistent successful"):
+            pa.evaluate_layout_checkpoint(layout, within=within, local_scroll=forged)
+    else:
+        incomplete = {k: v for k, v in receipt.items() if k != "vertical_extent"}
+        with pytest.raises(ValueError, match="inconsistent successful"):
+            pa.evaluate_layout_checkpoint(layout, within=within, local_scroll=incomplete)
+
+
 @pytest.mark.parametrize("selectors", [[], "", ["#a", "#a"], [""], [1], {"#a"}])
 def test_horizontal_scroll_rejects_invalid_target_selection(selectors):
     with pytest.raises(ValueError, match="distinct, nonempty"):
