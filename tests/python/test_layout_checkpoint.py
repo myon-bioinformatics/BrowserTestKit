@@ -626,6 +626,37 @@ def test_local_scroll_cannot_waive_hidden_vertical_content(checkpoint_page, over
             pa.evaluate_layout_checkpoint(layout, within=within, local_scroll=incomplete)
 
 
+@pytest.mark.browser
+@pytest.mark.parametrize("width", [320, 1280])
+@pytest.mark.parametrize("theme", ["light", "dark"])
+def test_local_scroll_rejects_border_only_scrollport(checkpoint_page, width, theme):
+    page = checkpoint_page
+    page.set_viewport_size({"width": width, "height": 320})
+    page.emulate_media(color_scheme=theme)
+    page.set_content("""<!doctype html><style>body{margin:0}
+        #local{width:160px;height:80px;border:4px solid;overflow:auto}
+        </style><div id="local"></div>""")
+    local = page.locator("#local")
+    baseline = pa.horizontal_scroll_checkpoint(local)
+    assert baseline["ok"] and (baseline["width"], baseline["height"]) == (160, 80), baseline
+    original = local.evaluate("e => e.getAttribute('style')")
+    for w, h in ((0, 80), (160, 0), (0, 0)):
+        try:
+            local.evaluate("(e, size) => {e.style.width = size[0] + 'px'; e.style.height = size[1] + 'px'}",
+                           [w, h])
+            bounds = local.bounding_box()
+            assert bounds and bounds["width"] > 0 and bounds["height"] > 0, bounds
+            receipt = pa.horizontal_scroll_checkpoint(local)
+            assert (receipt["width"], receipt["height"]) == (w, h), receipt
+            assert receipt["visible"] and receipt["restored"], receipt
+            assert not receipt["ok"] and receipt["failed"] == ["empty_scrollport"], receipt
+        finally:
+            local.evaluate("(e, style) => {if (style === null) e.removeAttribute('style'); "
+                           "else e.setAttribute('style', style)}", original)
+    assert local.evaluate("e => e.getAttribute('style')") == original
+    assert pa.horizontal_scroll_checkpoint(local) == baseline
+
+
 @pytest.mark.parametrize("selectors", [[], "", ["#a", "#a"], [""], [1], {"#a"}])
 def test_horizontal_scroll_rejects_invalid_target_selection(selectors):
     with pytest.raises(ValueError, match="distinct, nonempty"):
