@@ -226,6 +226,10 @@ LAYOUT_JS = r"""cfg => {
                   (clip.overflowY !== 'visible' && (r.top < v.top - .5 || r.bottom > v.bottom + .5));
       } else {
         clipped = e.scrollWidth > e.clientWidth + .5;
+        // Hidden vertical overflow is clipping, not an intentional vertical
+        // scrollbar. Do not apply HTML scroll-box metrics to SVG graphics.
+        if (!(e instanceof SVGElement) && ['hidden', 'clip'].includes(style.overflowY))
+          clipped ||= e.scrollHeight > e.clientHeight + .5;
       }
       if (clipped) failed.push('clipped:' + selector);
     }
