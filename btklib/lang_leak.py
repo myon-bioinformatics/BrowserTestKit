@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 from typing import Any
 
@@ -87,3 +89,34 @@ def find_non_english_in_page(
         {"targetLang": target_lang, "allowLangSubtrees": allow_lang_subtrees},
     )
     return find_non_english_in_items(items, allow_patterns=allow_patterns)
+
+
+def receipt_key(locator: str, payload: bytes | str, *, target_lang: str = "en") -> str:
+    """Return a 64-char lowercase SHA-256 key compatible with CaChereCyCle BinaryCache."""
+    raw = payload.encode("utf-8") if isinstance(payload, str) else bytes(payload)
+    h = hashlib.sha256()
+    h.update(f"{target_lang}\0{locator}\0".encode("utf-8"))
+    h.update(raw)
+    return h.hexdigest()
+
+
+def cached_non_english_check(
+    page: Any,
+    *,
+    key: str,
+    cache: Any,
+    target_lang: str = "en",
+    allow_lang_subtrees: bool = True,
+    allow_patterns: tuple[str, ...] = (),
+) -> list[dict[str, Any]]:
+    """Return verified cached findings from a BinaryCache-like store or evaluate the page."""
+    if key in cache:
+        return json.loads(bytes(cache[key]).decode("utf-8"))
+    findings = find_non_english_in_page(
+        page,
+        target_lang=target_lang,
+        allow_lang_subtrees=allow_lang_subtrees,
+        allow_patterns=allow_patterns,
+    )
+    cache[key] = json.dumps(findings, ensure_ascii=False).encode("utf-8")
+    return findings
