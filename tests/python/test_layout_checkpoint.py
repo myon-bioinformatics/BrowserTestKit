@@ -709,6 +709,19 @@ def test_horizontal_scroll_observes_each_declared_descendant(checkpoint_page, di
     forged["targets"][0]["box"]["width"] = 0
     with pytest.raises(ValueError, match="inconsistent successful"):
         pa.evaluate_layout_checkpoint(layout, within=within, local_scroll=forged)
+    # A successful flag cannot waive missing or contradictory scrollport geometry.
+    for bounds in (None, {}, {"left": -10, "right": 310},
+                   {"left": 0, "right": 330}, {"left": 10, "right": 10},
+                   {"left": 0, "right": float("nan")}):
+        with pytest.raises(ValueError, match="inconsistent successful"):
+            pa.evaluate_layout_checkpoint(layout, within=within,
+                                          local_scroll={**receipt, "bounds": bounds})
+    for key in ("width", "height"):
+        forged = deepcopy(receipt)
+        forged["targets"][0]["wrapper"][key] += 100
+        with pytest.raises(ValueError, match="inconsistent successful"):
+            pa.evaluate_layout_checkpoint(layout, within=within, local_scroll=forged)
+    assert (layout, receipt) == original
     with pytest.raises(ValueError, match="same declared selectors"):
         pa.evaluate_layout_checkpoint(layout, within=within,
                                       local_scroll={**receipt, "targets": receipt["targets"][:-1]})
