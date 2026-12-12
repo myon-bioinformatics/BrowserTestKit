@@ -42,7 +42,9 @@ def horizontal_scroll_checkpoint(locator, *, require_scroll=False, selectors=Non
 
     A tall document block need not fit vertically in one viewport. Its horizontal
     bounds must fit, the document must not overflow, and overflow must be reachable
-    through auto/scroll rather than hidden/clip. Exercise both directions to include
+    through auto/scroll rather than hidden/clip. Hidden vertical overflow is also
+    a failure even when the declared targets themselves are reachable.
+    Exercise both directions to include
     RTL and restore the original local offset. No theme or content assumptions.
 
     Optional distinct CSS selectors name individual descendants. Observe each
@@ -68,13 +70,16 @@ def horizontal_scroll_checkpoint(locator, *, require_scroll=False, selectors=Non
         const viewport = de.clientWidth, documentWidth = de.scrollWidth;
         const offset = e.scrollLeft, failed = [];
         const pageBefore = {x:window.scrollX,y:window.scrollY};
-        const overflow = style.overflowX;
+        const overflow = style.overflowX, overflowY = style.overflowY;
+        const height = e.clientHeight, verticalExtent = e.scrollHeight;
         const visible = r.width > 0 && r.height > 0 &&
             e.checkVisibility({opacityProperty:true, visibilityProperty:true});
         if (!visible) failed.push('invisible');
         if (r.left < -.5 || r.right > viewport + .5) failed.push('outside_horizontal');
         if (documentWidth > viewport + .5) failed.push('horizontal_overflow');
         if (!['auto', 'scroll'].includes(overflow)) failed.push('not_local_scroller');
+        if (['hidden', 'clip'].includes(overflowY) && verticalExtent > height + .5)
+            failed.push('vertical_clipping');
         const needsScroll = extent > width + .5;
         if (cfg.required && !needsScroll) failed.push('missing_scroll_extent');
         const canScroll = needsScroll && ['auto', 'scroll'].includes(overflow);
@@ -148,6 +153,7 @@ def horizontal_scroll_checkpoint(locator, *, require_scroll=False, selectors=Non
         if (canScroll && !moved) failed.push('unreachable_scroll_extent');
         if (!restored) failed.push('scroll_not_restored');
         return {ok: failed.length === 0, failed, width, extent, offset, overflow,
+            height, vertical_extent:verticalExtent, overflow_y:overflowY,
             documentWidth, viewport, visible, moved, restored,
             bounds: {left:r.left, right:r.right},
             ...(cfg.pageVertical ? {page_vertical:true,page_before:pageBefore,
@@ -515,10 +521,16 @@ def evaluate_layout_checkpoint(receipt, *, allow_overlap=False, within=None, loc
             if (local_scroll.get("failed") != [] or local_scroll.get("restored") is not True
                     or local_scroll.get("visible") is not True
                     or local_scroll.get("overflow") not in ("auto", "scroll")
+                    or local_scroll.get("overflow_y") not in ("auto", "scroll", "visible", "hidden", "clip")
                     or type(local_scroll.get("moved")) is not bool
                     or not all(type(local_scroll.get(key)) in (int, float)
                                and math.isfinite(local_scroll[key])
-                               for key in ("width", "extent", "documentWidth", "viewport", "offset"))
+                               for key in ("width", "extent", "documentWidth", "viewport", "offset",
+                                           "height", "vertical_extent"))
+                    or local_scroll["height"] <= 0
+                    or local_scroll["vertical_extent"] < local_scroll["height"]
+                    or (local_scroll["overflow_y"] in ("hidden", "clip")
+                        and local_scroll["vertical_extent"] > local_scroll["height"] + .5)
                     or local_scroll["width"] <= 0
                     or local_scroll["extent"] < local_scroll["width"]
                     or local_scroll["moved"] != (local_scroll["extent"] > local_scroll["width"] + .5)
