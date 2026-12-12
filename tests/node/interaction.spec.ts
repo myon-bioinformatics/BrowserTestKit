@@ -31,6 +31,17 @@ test('press uses real input where the DOM node is not the hit target', async ({p
   expect(check.status, check.stderr).toBe(0);
 });
 
+test('press reaches the visible part when the box centre is clipped', async ({page}, testInfo) => {
+  await page.setContent('<meta name="viewport" content="width=device-width,initial-scale=1">'
+    + '<button style="position:fixed;top:30px;left:-160px;width:240px;height:40px" '
+    + 'onclick="this.textContent=\'Pressed\'">Ready</button>');
+  const button = page.getByRole('button', {name: 'Ready'});
+  await expect(press(page, button)).rejects.toThrow('in the viewport');
+  const record = await press(page, button, {ratio: 0.25, touch: !!testInfo.project.use.hasTouch});
+  expect(record).toMatchObject({x: 40, y: 50, visible_ratio: 0.333, hit: {tag: 'button', self: true}});
+  await expect(page.getByRole('button', {name: 'Pressed'})).toBeVisible();
+});
+
 test('touch is detected from navigator.maxTouchPoints in Chromium profiles', async ({page, browserName}, testInfo) => {
   test.skip(browserName !== 'chromium', 'detection is only asserted where it was measured');
   await page.goto(url);

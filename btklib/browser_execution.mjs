@@ -135,11 +135,20 @@ const round = (v) => Math.floor(v * 1000 + 0.5) / 1000;
 export function pressPoint(box, viewport, ratio = 0.9) {
   if (!(ratio > 0 && ratio <= 1)) throw Error('ratio must be in (0, 1]');
   if (!box || !(box.width >= 1 && box.height >= 1)) throw Error('press target has no layout box');
-  const w = Math.max(0, Math.min(box.x + box.width, viewport.width) - Math.max(box.x, 0));
-  const h = Math.max(0, Math.min(box.y + box.height, viewport.height) - Math.max(box.y, 0));
-  const visible = (w * h) / (box.width * box.height);
+  const left = Math.max(box.x, 0);
+  const top = Math.max(box.y, 0);
+  const right = Math.min(box.x + box.width, viewport.width);
+  const bottom = Math.min(box.y + box.height, viewport.height);
+  const visible = (Math.max(0, right - left) * Math.max(0, bottom - top)) / (box.width * box.height);
   if (visible < ratio) throw Error(`press target is ${visible.toFixed(2)} in the viewport; need ${ratio}`);
-  return {x: Math.floor(box.x + box.width / 2), y: Math.floor(box.y + box.height / 2), visible_ratio: round(visible)};
+  let x = Math.floor(box.x + box.width / 2);
+  let y = Math.floor(box.y + box.height / 2);
+  if (x < left || x >= right || y < top || y >= bottom) {
+    x = Math.max(Math.ceil(left), Math.floor((left + right) / 2));
+    y = Math.max(Math.ceil(top), Math.floor((top + bottom) / 2));
+    if (x >= right || y >= bottom) throw Error('press target has no integer point in the viewport');
+  }
+  return {x, y, visible_ratio: round(visible)};
 }
 
 // Real pointer/touch input at the measured centre of a visible target.

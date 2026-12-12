@@ -14,7 +14,10 @@ another node, so `locator.click()` fails as "intercepts pointer events" while
 
 1. scrolls the target into view and waits for it to be visible;
 2. requires `ratio` (default 0.9) of its box to be inside the viewport;
-3. clicks or taps at the **integer** centre (`FRACTIONAL_HIT_COORDINATES`);
+3. clicks or taps at the **integer** centre when it is in the viewport
+   (`FRACTIONAL_HIT_COORDINATES`). If the visibility threshold passes but the
+   centre is clipped, it uses the midpoint of the visible box. It rejects
+   a visible sliver with no integer hit point;
 4. returns a `pointer-press/1` record, including which element was on top at the point.
 
 ```js
