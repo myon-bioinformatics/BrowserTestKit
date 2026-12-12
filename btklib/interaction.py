@@ -77,18 +77,26 @@ def _round(value):
 
 
 def press_point(box, viewport, ratio=0.9):
-    """Integer centre of `box` if at least `ratio` of it is inside `viewport`."""
+    """Integer centre within the viewport, falling back to the visible part of the box."""
     if not 0 < ratio <= 1:
         raise ValueError("ratio must be in (0, 1]")
     if not box or not (box["width"] >= 1 and box["height"] >= 1):
         raise ValueError("press target has no layout box")
-    w = max(0, min(box["x"] + box["width"], viewport["width"]) - max(box["x"], 0))
-    h = max(0, min(box["y"] + box["height"], viewport["height"]) - max(box["y"], 0))
-    visible = (w * h) / (box["width"] * box["height"])
+    left = max(box["x"], 0)
+    top = max(box["y"], 0)
+    right = min(box["x"] + box["width"], viewport["width"])
+    bottom = min(box["y"] + box["height"], viewport["height"])
+    visible = (max(0, right - left) * max(0, bottom - top)) / (box["width"] * box["height"])
     if visible < ratio:
         raise ValueError(f"press target is {visible:.2f} in the viewport; need {ratio}")
-    return {"x": math.floor(box["x"] + box["width"] / 2), "y": math.floor(box["y"] + box["height"] / 2),
-            "visible_ratio": _round(visible)}
+    x = math.floor(box["x"] + box["width"] / 2)
+    y = math.floor(box["y"] + box["height"] / 2)
+    if not (left <= x < right and top <= y < bottom):
+        x = max(math.ceil(left), math.floor((left + right) / 2))
+        y = max(math.ceil(top), math.floor((top + bottom) / 2))
+        if x >= right or y >= bottom:
+            raise ValueError("press target has no integer point in the viewport")
+    return {"x": x, "y": y, "visible_ratio": _round(visible)}
 
 
 def _record(box, point, touch, source, hit):

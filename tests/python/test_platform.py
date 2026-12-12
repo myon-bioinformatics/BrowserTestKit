@@ -890,6 +890,17 @@ URL = (ROOT / "fixtures" / "interaction.html").as_uri()
 VIEW = {"width": 800, "height": 600}
 
 
+def test_press_point_uses_the_visible_box_when_the_centre_is_clipped():
+    viewport = {"width": 600, "height": 360}
+    left = {"x": -160, "y": 30, "width": 240, "height": 40}
+    right = {**left, "x": 520}
+    assert interaction.press_point(left, viewport, ratio=0.25) == {"x": 40, "y": 50, "visible_ratio": 0.333}
+    assert interaction.press_point(right, viewport, ratio=0.25) == {"x": 560, "y": 50, "visible_ratio": 0.333}
+    sliver = {**left, "x": 599.5}
+    with pytest.raises(ValueError, match="no integer point"):
+        interaction.press_point(sliver, viewport, ratio=0.001)
+
+
 def test_press_point_uses_integer_centre_and_viewport_ratio():
     assert interaction.press_point({"x": 40, "y": 10.25, "width": 161, "height": 47}, VIEW) == \
         {"x": 120, "y": 33, "visible_ratio": 1.0}
