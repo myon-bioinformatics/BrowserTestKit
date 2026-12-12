@@ -6,7 +6,7 @@ from pathlib import Path
 import subprocess
 import sys
 
-from scripts.btk_checkout import cli_args
+from btklib.vendor_sources import cli_args
 
 
 ROOT = Path(__file__).resolve().parents[2]

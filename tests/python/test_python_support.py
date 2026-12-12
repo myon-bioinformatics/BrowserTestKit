@@ -5,7 +5,7 @@ import tomllib
 
 import pytest
 
-from scripts.btk_checkout import cli_args
+from btklib.vendor_sources import cli_args
 import fleet_check
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -51,6 +51,11 @@ def test_built_wheel_metadata_when_present():
             license_path = backend.rsplit('/', 1)[0] + '/myon-bioinformatics-LICENSE'
             assert archive.read(backend) == (ROOT / 'vendor/pillow_min/pillow_min.py').read_bytes()
             assert archive.read(license_path) == (ROOT / 'vendor/pillow_min/myon-bioinformatics-LICENSE').read_bytes()
+            observer = next(p for p in archive.namelist()
+                            if p.endswith('/share/browsertestkit/yourself/yourself.py'))
+            observer_license = observer.rsplit('/', 1)[0] + '/yourself-LICENSE'
+            assert archive.read(observer) == (ROOT / 'vendor/yourself.py').read_bytes()
+            assert archive.read(observer_license) == (ROOT / 'vendor/yourself-LICENSE').read_bytes()
         assert metadata['Requires-Python'] == '>=3.12'
         assert metadata.get_all('Requires-Dist') is None
 
@@ -98,6 +103,43 @@ def test_built_wheel_image_diff_outside_checkout(tmp_path, layout):
         assert result.returncode == 0, result.stderr
 
 
+@pytest.mark.parametrize('layout', ['target', 'prefix'])
+def test_built_wheel_resource_meter_outside_checkout(tmp_path, layout):
+    """Exercise the packaged observation provider under -S and both wheel layouts."""
+    import sysconfig
+
+    wheels = sorted((ROOT / 'dist').glob('*.whl'))
+    if not wheels:
+        pytest.skip('Run uv build first to exercise the installed meter')
+    target = tmp_path / 'installed'
+    install = cli_args.run_command(cli_args.Command((
+        'uv', 'pip', 'install', '--python', sys.executable, '--no-deps', '--no-index',
+        '--' + layout, str(target), str(wheels[-1]))), timeout=60)
+    assert install.returncode == 0, install.stderr
+    module_path = target if layout == 'target' else sysconfig.get_path(
+        'purelib', vars={'base': str(target), 'platbase': str(target)})
+    env = cli_args.build_env({'PYTHONPATH': str(module_path)})
+    output = tmp_path / 'measurement.json'
+    for code in (0, 7):
+        result = cli_args.run_cli('btklib.nano_resources', output, '--',
+                                  sys.executable, '-S', '-c', f'raise SystemExit({code})',
+                                  python_options=('-S', '-m'), cwd=tmp_path, env=env, timeout=30)
+        assert result.returncode == code, result.stderr
+        report = json.loads(output.read_text())
+        assert report['returncode'] == code
+        if sys.platform in ('linux', 'darwin'):
+            assert report['peak_process_rss_bytes']['value'] > 0
+            assert report['cpu_seconds']['status'] == 'measured'
+    program = (
+        'from btklib import evidence_gif, nano_resources, vendor_sources; '
+        'import sys; '
+        'assert evidence_gif.cli_args is nano_resources.cli_args is vendor_sources.cli_args; '
+        'assert "_btklib_cli_args" not in sys.modules'
+    )
+    result = cli_args.run_cli('-c', program, python_options=('-S',), cwd=tmp_path, env=env, timeout=30)
+    assert result.returncode == 0, result.stderr
+
+
 def test_removed_shared_tools_are_not_reintroduced_by_layout_migration():
     """Consolidating specialists into btklib must preserve the #153 deletions."""
     import json
@@ -106,6 +148,7 @@ def test_removed_shared_tools_are_not_reintroduced_by_layout_migration():
         'app_digest_comment.py', 'fetch_member.py', 'gh_identity.py',
         'gh_ops.py', 'git_commit.py', 'publish_check.py', 'py_matrix.py',
         'pytest_brief.py', 'recreate_locked_vendor.py', 'repo_overview.py',
+        'btk_checkout.py',
     }
     for directory in ('scripts', 'btklib'):
         assert not {p.name for p in (ROOT / directory).glob('*.py')} & removed

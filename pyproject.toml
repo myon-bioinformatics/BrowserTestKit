@@ -48,3 +48,4 @@ btklib = ["*.mjs", "*.js"]
 "share/browsertestkit/pillow_min" = ["vendor/pillow_min/pillow_min.py", "vendor/pillow_min/myon-bioinformatics-LICENSE"]
 # 🔗 evidence_gif's links (cli_args.github_links / remote_repository / ls_remote), found by evidence_gif._sibling when installed.
 "share/browsertestkit/cli_args" = ["vendor/cli_args.py", "vendor/cli_args-LICENSE"]
+"share/browsertestkit/yourself" = ["vendor/yourself.py", "vendor/yourself-LICENSE"]
