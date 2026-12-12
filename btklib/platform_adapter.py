@@ -75,6 +75,7 @@ def horizontal_scroll_checkpoint(locator, *, require_scroll=False, selectors=Non
         const visible = r.width > 0 && r.height > 0 &&
             e.checkVisibility({opacityProperty:true, visibilityProperty:true});
         if (!visible) failed.push('invisible');
+        if (width <= 0 || height <= 0) failed.push('empty_scrollport');
         if (r.left < -.5 || r.right > viewport + .5) failed.push('outside_horizontal');
         if (documentWidth > viewport + .5) failed.push('horizontal_overflow');
         if (!['auto', 'scroll'].includes(overflow)) failed.push('not_local_scroller');
