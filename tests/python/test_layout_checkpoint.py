@@ -405,6 +405,26 @@ def test_overlap_policy_checks_intersection_against_same_frame_boxes():
         assert not verdict["ok"] and not verdict["accepted"]
 
 
+def test_waived_event_requires_all_declared_boxes_even_outside_the_allowed_pair():
+    a = {"selector": "#a", "x": 0, "y": 0, "width": 10, "height": 10}
+    b = {**a, "selector": "#b", "x": 5}
+    c = {**a, "selector": "#c", "x": 20}
+    boxes = [a, b, c]
+    witness = {"selectors": ["#a", "#b"], "x": 5, "y": 0, "width": 5, "height": 10}
+    event = {"reason": "overlap:#a:#b", "boxes": boxes, "overlaps": [witness]}
+    receipt = {"selectors": ["#a", "#b", "#c"], "frames": 2, "complete": True,
+               "ok": False, "boxes": boxes, "final_boxes": boxes,
+               "events": [event], "failed": [event["reason"]], "overlaps": [witness]}
+    for allow in (True, [("#a", "#b")]):
+        assert pa.evaluate_layout_checkpoint(receipt, allow_overlap=allow)["ok"]
+        for invalid in ([a, b], [a, b, c, c], [a, b, {**c, "width": 0}],
+                        [a, b, {**c, "x": float("nan")}], [a, b, {**c, "selector": "#other"}]):
+            altered = {**receipt, "events": [{**event, "boxes": invalid}]}
+            with pytest.raises(ValueError, match="complete finite positive boxes in every event"):
+                pa.evaluate_layout_checkpoint(altered, allow_overlap=allow)
+    assert receipt["events"] == [event] and event["boxes"] == boxes
+
+
 def test_overlap_policy_never_passes_incomplete_or_inconsistent_receipts():
     sample = {"selectors": ["#a"], "frames": 2, "boxes": [BOX], "final_boxes": [BOX],
               "complete": True, "ok": True, "failed": [], "events": [], "overlaps": []}
@@ -462,6 +482,19 @@ def test_selected_overlap_pairs_do_not_waive_other_pairs_or_blocked_input(checkp
     assert not selected["ok"] and selected["failed"] == ["overlap:#b:#c"]
     policy = [("#a", "#b"), ("#b", "#c")]
     assert pa.evaluate_layout_checkpoint(receipt, allow_overlap=policy)["ok"]
+    # The first pair remains geometrically correct, but the third declared
+    # selector's same-frame evidence must not disappear behind that waiver.
+    event = next(e for e in receipt["events"] if e["reason"] == "overlap:#a:#b")
+    third = next(box for box in event["boxes"] if box["selector"] == "#c")
+    for boxes in ([box for box in event["boxes"] if box["selector"] != "#c"],
+                  [*event["boxes"], third],
+                  [{**box, "width": 0} if box["selector"] == "#c" else box
+                   for box in event["boxes"]]):
+        altered = {**receipt, "events": [
+            {**e, "boxes": boxes} if e is event else e for e in receipt["events"]]}
+        for allow in (True, policy):
+            with pytest.raises(ValueError, match="complete finite positive boxes in every event"):
+                pa.evaluate_layout_checkpoint(altered, allow_overlap=allow)
     assert receipt == original
     for x in (128, 214, 300):
         page.mouse.click(x, 56)

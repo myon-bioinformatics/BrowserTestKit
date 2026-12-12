@@ -615,6 +615,14 @@ def evaluate_layout_checkpoint(receipt, *, allow_overlap=False, within=None, loc
                 raise ValueError("passing layout needs a box for every declared selector at both endpoints")
             if not all(_positive_box(box) for box in receipt[key]):
                 raise ValueError("passing layout needs finite coordinates and positive dimensions at both endpoints")
+        # Waiving one failure cannot hide a missing or malformed observation
+        # of a different declared element in that same recorded frame.
+        for event in receipt["events"]:
+            boxes = event.get("boxes")
+            if (not isinstance(boxes, list)
+                    or not all(_positive_box(box) for box in boxes)
+                    or [box.get("selector") for box in boxes] != receipt["selectors"]):
+                raise ValueError("passing layout needs complete finite positive boxes in every event")
     return {"ok": receipt["complete"] and not remaining,
             "complete": receipt["complete"], "allow_overlap": allow_overlap,
             "failed": remaining, "accepted": accepted}
