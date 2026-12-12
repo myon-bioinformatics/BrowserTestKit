@@ -482,6 +482,14 @@ def evaluate_layout_checkpoint(receipt, *, allow_overlap=False, within=None, loc
             or receipt["ok"] != (receipt["complete"] and not failed)
             or (receipt["complete"] and receipt["frames"] == 0)):
         raise ValueError("inconsistent layout checkpoint receipt")
+    # Native receipts retain auxiliary evidence both globally and per event.
+    # A removed failure cannot be hidden by editing only failed/events/ok.
+    for field in ("occlusions", "shifts", "unmatched"):
+        if field in receipt or any(field in event for event in receipt["events"]):
+            if (not isinstance(receipt.get(field), list)
+                    or not all(isinstance(event.get(field), list) for event in receipt["events"])
+                    or receipt[field] != [w for event in receipt["events"] for w in event[field]]):
+                raise ValueError(f"inconsistent layout checkpoint {field} evidence")
     if "hit_regions" in receipt:
         layout_options({"selectors": receipt["selectors"], "targets": receipt.get("targets"),
                         "hit_regions": receipt["hit_regions"]})
