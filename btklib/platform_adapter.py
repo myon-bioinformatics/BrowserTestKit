@@ -519,7 +519,12 @@ def evaluate_layout_checkpoint(receipt, *, allow_overlap=False, within=None, loc
             raise ValueError("local_scroll must cover the same declared selectors")
         if local_scroll["ok"]:
             # Recheck the actual witness rather than trusting an ok flag.
-            if (local_scroll.get("failed") != [] or local_scroll.get("restored") is not True
+            bounds = local_scroll.get("bounds")
+            if (not isinstance(bounds, dict)
+                    or not all(type(bounds.get(key)) in (int, float) and math.isfinite(bounds[key])
+                               for key in ("left", "right"))
+                    or bounds["right"] <= bounds["left"]
+                    or local_scroll.get("failed") != [] or local_scroll.get("restored") is not True
                     or local_scroll.get("visible") is not True
                     or local_scroll.get("overflow") not in ("auto", "scroll")
                     or local_scroll.get("overflow_y") not in ("auto", "scroll", "visible", "hidden", "clip")
@@ -537,7 +542,10 @@ def evaluate_layout_checkpoint(receipt, *, allow_overlap=False, within=None, loc
                     or local_scroll["moved"] != (local_scroll["extent"] > local_scroll["width"] + .5)
                     or local_scroll["viewport"] <= 0
                     or local_scroll["documentWidth"] > local_scroll["viewport"] + .5
-                    or any(row.get("failed") != [] or _scroll_target_failures(row) for row in rows)):
+                    or bounds["left"] < -.5 or bounds["right"] > local_scroll["viewport"] + .5
+                    or any(row.get("failed") != [] or _scroll_target_failures(row)
+                           or row["wrapper"]["width"] != local_scroll["width"]
+                           or row["wrapper"]["height"] != local_scroll["height"] for row in rows)):
                 raise ValueError("inconsistent successful local scroll receipt")
             scroll_moved = local_scroll["moved"]
             scroll_rows = {row["selector"]: row for row in rows}
