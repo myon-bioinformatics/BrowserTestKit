@@ -782,6 +782,7 @@ SCRIPTS = ROOT / "btklib"
 LIBRARY_MODULES = {"btklib.browser_parity", "btklib.image_backend", "btklib.svg_text", "btklib.proximity_wave", "btklib.__init__", "btklib.xray_tomography",
                    "btklib.lang_leak",
                    "btklib.temporal_wave",
+                   "btklib.vendor_sources",
                    "btklib.xml_structure"}  # 🏷 Ironmate's module (vendor.lock.json); its CLI is ironmate.py xml
 
 
