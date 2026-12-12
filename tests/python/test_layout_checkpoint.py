@@ -530,6 +530,27 @@ def test_html_scroll_clipping_still_fails(checkpoint_page):
     assert result["complete"] and result["failed"] == ["clipped:#box"], result
 
 
+@pytest.mark.browser
+@pytest.mark.parametrize("overflow", ["hidden", "clip", "auto", "visible"])
+@pytest.mark.parametrize("width", [320, 1280])
+def test_html_vertical_clipping_is_not_waived_by_overlap_policy(checkpoint_page, overflow, width):
+    page = checkpoint_page
+    page.set_viewport_size({"width": width, "height": 320})
+    page.set_content(f"""<!doctype html><style>body{{margin:0}}</style>
+        <div id="box" style="width:180px;height:24px;overflow-y:{overflow}">
+          <div style="height:80px">長いラベルABC123</div>
+        </div>""")
+    dimensions = page.locator("#box").evaluate(
+        "e => [e.scrollWidth, e.clientWidth, e.scrollHeight, e.clientHeight]")
+    assert dimensions[0] == dimensions[1] and dimensions[2] > dimensions[3], dimensions
+    receipt = pa.layout_checkpoint(page, ["#box"], targets=[], duration_ms=48)
+    expected = ["clipped:#box"] if overflow in ("hidden", "clip") else []
+    assert receipt["complete"] and receipt["failed"] == expected, receipt
+    for policy in (False, True):
+        result = pa.evaluate_layout_checkpoint(receipt, allow_overlap=policy)
+        assert result["ok"] == (not expected) and result["failed"] == expected, result
+
+
 def test_horizontal_scroll_requires_boolean():
     with pytest.raises(ValueError, match="require_scroll"):
         pa.horizontal_scroll_checkpoint(object(), require_scroll=1)
