@@ -425,6 +425,27 @@ def test_waived_event_requires_all_declared_boxes_even_outside_the_allowed_pair(
     assert receipt["events"] == [event] and event["boxes"] == boxes
 
 
+@pytest.mark.parametrize(("reason", "field", "witness"), [
+    ("occluded:#a", "occlusions", {"selector": "#a", "box": BOX, "blocked": [
+        {"x": 90, "y": 40, "blocker": "#b", "blocker_box": BOX}]}),
+    ("shift:#a", "shifts", {"expected": BOX, "actual": {**BOX, "x": 82}}),
+    ("missing_or_ambiguous:#a", "unmatched", {"selector": "#a", "count": 0}),
+])
+def test_auxiliary_evidence_cannot_disappear_from_only_one_receipt_view(reason, field, witness):
+    event = {"reason": reason, "boxes": [BOX], "overlaps": [], field: [witness]}
+    receipt = {"selectors": ["#a"], "frames": 2, "complete": True, "ok": False,
+               "boxes": [BOX], "final_boxes": [BOX], "failed": [reason],
+               "events": [event], "overlaps": [], field: [witness]}
+    assert not pa.evaluate_layout_checkpoint(receipt)["ok"]
+    erased = {**receipt, "ok": True, "events": [], "failed": []}
+    for altered in (erased, {**receipt, field: []},
+                    {**receipt, "events": [{**event, field: []}]}):
+        for allow in (False, True):
+            with pytest.raises(ValueError, match=f"inconsistent layout checkpoint {field} evidence"):
+                pa.evaluate_layout_checkpoint(altered, allow_overlap=allow)
+    assert receipt[field] == [witness] and receipt["events"] == [event]
+
+
 def test_overlap_policy_never_passes_incomplete_or_inconsistent_receipts():
     sample = {"selectors": ["#a"], "frames": 2, "boxes": [BOX], "final_boxes": [BOX],
               "complete": True, "ok": True, "failed": [], "events": [], "overlaps": []}
@@ -507,6 +528,15 @@ def test_selected_overlap_pairs_do_not_waive_other_pairs_or_blocked_input(checkp
     result = pa.evaluate_layout_checkpoint(blocked, allow_overlap=policy)
     assert not result["ok"] and result["accepted"] == ["overlap:#a:#b"]
     assert "occluded:#a" in result["failed"]
+    # Keep the native aggregate, but remove the unwaivable event and reason.
+    # The remaining overlap has a valid witness; it must not hide the occlusion.
+    kept = [event for event in blocked["events"] if event["reason"] in result["accepted"]]
+    assert kept and blocked["occlusions"]
+    altered = {**blocked, "events": kept, "failed": result["accepted"],
+               "overlaps": [w for event in kept for w in event["overlaps"]]}
+    for allow in (True, policy):
+        with pytest.raises(ValueError, match="inconsistent layout checkpoint occlusions evidence"):
+            pa.evaluate_layout_checkpoint(altered, allow_overlap=allow)
     page.mouse.click(128, 56)
     assert page.evaluate("window.clicked") == ["a", "b", "c", "b"]
 
