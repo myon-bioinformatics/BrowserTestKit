@@ -139,7 +139,9 @@ export function pressPoint(box, viewport, ratio = 0.9) {
   const h = Math.max(0, Math.min(box.y + box.height, viewport.height) - Math.max(box.y, 0));
   const visible = (w * h) / (box.width * box.height);
   if (visible < ratio) throw Error(`press target is ${visible.toFixed(2)} in the viewport; need ${ratio}`);
-  return {x: Math.floor(box.x + box.width / 2), y: Math.floor(box.y + box.height / 2), visible_ratio: round(visible)};
+  const x = Math.floor(box.x + box.width / 2), y = Math.floor(box.y + box.height / 2);
+  if (!(x >= 0 && x < viewport.width && y >= 0 && y < viewport.height)) throw Error(`press target centre (${x}, ${y}) is outside the viewport`);   // a lowered ratio must not press off screen
+  return {x, y, visible_ratio: round(visible)};
 }
 
 // Real pointer/touch input at the measured centre of a visible target.

@@ -77,7 +77,7 @@ def _round(value):
 
 
 def press_point(box, viewport, ratio=0.9):
-    """Integer centre of `box` if at least `ratio` of it is inside `viewport`."""
+    """Integer centre of `box` if at least `ratio` of it, and the centre itself, is inside `viewport`."""
     if not 0 < ratio <= 1:
         raise ValueError("ratio must be in (0, 1]")
     if not box or not (box["width"] >= 1 and box["height"] >= 1):
@@ -87,8 +87,10 @@ def press_point(box, viewport, ratio=0.9):
     visible = (w * h) / (box["width"] * box["height"])
     if visible < ratio:
         raise ValueError(f"press target is {visible:.2f} in the viewport; need {ratio}")
-    return {"x": math.floor(box["x"] + box["width"] / 2), "y": math.floor(box["y"] + box["height"] / 2),
-            "visible_ratio": _round(visible)}
+    x, y = math.floor(box["x"] + box["width"] / 2), math.floor(box["y"] + box["height"] / 2)
+    if not (0 <= x < viewport["width"] and 0 <= y < viewport["height"]):   # a lowered ratio must not press off screen
+        raise ValueError(f"press target centre ({x}, {y}) is outside the viewport")
+    return {"x": x, "y": y, "visible_ratio": _round(visible)}
 
 
 def _record(box, point, touch, source, hit):
