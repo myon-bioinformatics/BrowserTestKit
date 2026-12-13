@@ -894,7 +894,11 @@ def test_press_point_uses_integer_centre_and_viewport_ratio():
     assert interaction.press_point({"x": 40, "y": 10.25, "width": 161, "height": 47}, VIEW) == \
         {"x": 120, "y": 33, "visible_ratio": 1.0}
     half = {"x": 700, "y": 0, "width": 200, "height": 10}
-    assert interaction.press_point(half, VIEW, ratio=0.5)["visible_ratio"] == 0.5
+    assert interaction.press_point({**half, "x": 699}, VIEW, ratio=0.5) == {"x": 799, "y": 5, "visible_ratio": 0.505}
+    with pytest.raises(ValueError, match=r"centre \(800, 5\) is outside"):   # half on screen passes the ratio, yet x=800 is off it
+        interaction.press_point(half, VIEW, ratio=0.5)
+    with pytest.raises(ValueError, match=r"centre \(-40, 50\) is outside"):
+        interaction.press_point({"x": -160, "y": 30, "width": 240, "height": 40}, {"width": 600, "height": 360}, ratio=0.25)
     with pytest.raises(ValueError, match="0.50 in the viewport"):
         interaction.press_point(half, VIEW)
     for box in (None, {"x": 0, "y": 0, "width": 0, "height": 5}):
