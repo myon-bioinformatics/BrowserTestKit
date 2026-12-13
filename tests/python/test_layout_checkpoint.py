@@ -120,6 +120,11 @@ def test_descendants_are_valid_hits_and_completed_window_is_recorded(checkpoint_
     if result["frames"] > 1:
         assert result["sampled_ms"] > 0 and result["max_frame_gap_ms"] > 0
     assert result["boxes"][0] == BOX
+    assert pa.evaluate_layout_checkpoint(result)["ok"]
+    for field in ("occlusions", "shifts", "unmatched"):
+        altered = {key: value for key, value in result.items() if key != field}
+        with pytest.raises(ValueError, match=f"inconsistent layout checkpoint {field} evidence"):
+            pa.evaluate_layout_checkpoint(altered)
 
 
 @pytest.mark.browser
@@ -425,6 +430,26 @@ def test_waived_event_requires_all_declared_boxes_even_outside_the_allowed_pair(
     assert receipt["events"] == [event] and event["boxes"] == boxes
 
 
+@pytest.mark.parametrize("field", ["occlusions", "shifts", "unmatched"])
+def test_auxiliary_failure_cannot_be_attached_to_waived_overlap(field):
+    a = {**BOX, "selector": "#a", "x": 0, "y": 0, "width": 10, "height": 10}
+    b = {**a, "selector": "#b", "x": 5}
+    boxes = [a, b]
+    overlap = {"selectors": ["#a", "#b"], "x": 5, "y": 0, "width": 5, "height": 10}
+    auxiliary = {"occlusions": [{"selector": "#a", "box": a, "blocked": [{"x": 6, "y": 5}]}],
+                 "shifts": [{"expected": a, "actual": {**a, "x": 2}}],
+                 "unmatched": [{"selector": "#a", "count": 0}]}
+    event = {"reason": "overlap:#a:#b", "boxes": boxes, "overlaps": [overlap],
+             field: auxiliary[field]}
+    receipt = {"selectors": ["#a", "#b"], "frames": 2, "complete": True,
+               "ok": False, "boxes": boxes, "final_boxes": boxes,
+               "failed": [event["reason"]], "events": [event], "overlaps": [overlap],
+               field: auxiliary[field]}
+    for allow in (False, True, [("#a", "#b")]):
+        with pytest.raises(ValueError, match=f"inconsistent layout checkpoint {field} event reason"):
+            pa.evaluate_layout_checkpoint(receipt, allow_overlap=allow)
+
+
 @pytest.mark.parametrize(("reason", "field", "witness"), [
     ("occluded:#a", "occlusions", {"selector": "#a", "box": BOX, "blocked": [
         {"x": 90, "y": 40, "blocker": "#b", "blocker_box": BOX}]}),
@@ -537,6 +562,19 @@ def test_selected_overlap_pairs_do_not_waive_other_pairs_or_blocked_input(checkp
     for allow in (True, policy):
         with pytest.raises(ValueError, match="inconsistent layout checkpoint occlusions evidence"):
             pa.evaluate_layout_checkpoint(altered, allow_overlap=allow)
+    # Remove the entire projection from both views, or move the still-present
+    # occlusion witness onto the accepted overlap. Neither may pass.
+    original_blocked = deepcopy(blocked)
+    erased = {key: value for key, value in altered.items() if key != "occlusions"}
+    erased["events"] = [{key: value for key, value in e.items() if key != "occlusions"}
+                        for e in kept]
+    moved = {**altered, "events": [{**kept[0], "occlusions": blocked["occlusions"]}, *kept[1:]]}
+    for allow in (True, policy):
+        with pytest.raises(ValueError, match="inconsistent layout checkpoint occlusions evidence"):
+            pa.evaluate_layout_checkpoint(erased, allow_overlap=allow)
+        with pytest.raises(ValueError, match="inconsistent layout checkpoint occlusions event reason"):
+            pa.evaluate_layout_checkpoint(moved, allow_overlap=allow)
+    assert blocked == original_blocked
     page.mouse.click(128, 56)
     assert page.evaluate("window.clicked") == ["a", "b", "c", "b"]
 
