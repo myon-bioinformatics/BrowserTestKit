@@ -289,9 +289,24 @@ jobs:
           path: .ci-tools/cacherecycle
           sparse-checkout: ci/nano_apt.py
           persist-credentials: false
+      # The 61 MB fonts-noto-cjk download stalled past this step's 5 minutes in runs 46677461266, 46771863514, 47409909214 and 48848170453.
+      # Keep the .deb in a cache that only main writes; apt still checks the file against the signed indexes.
+      - name: Restore font downloads (written only by main)
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/apt-fonts
+          key: apt-ubuntu-26.04-fonts-${{ github.run_id }}
+          restore-keys: apt-ubuntu-26.04-fonts-
       - name: Noto CJK and color emoji fonts
+        id: fonts
         timeout-minutes: 5
-        run: python3 .ci-tools/cacherecycle/ci/nano_apt.py --list ci/apt-fonts.txt --install --strict
+        run: python3 .ci-tools/cacherecycle/ci/nano_apt.py --list ci/apt-fonts.txt --install --strict --archives "${{ runner.temp }}/apt-fonts" --github-output "$GITHUB_OUTPUT"
+      - name: Save font downloads (main only, when they changed)
+        if: steps.fonts.outputs.archives_changed == 'true' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/apt-fonts
+          key: apt-ubuntu-26.04-fonts-${{ github.run_id }}
       - name: Node launch tests (py_launch --site; observe, act, scenario in Chromium)
         run: uv run --locked --no-dev --group browser-test --group pages python scripts/ci_checks.py run-node-launch-tests
       - name: Checkout verified BlueProbe observer for DOM handoff
@@ -406,9 +421,16 @@ jobs:
           path: .ci-tools/cacherecycle
           sparse-checkout: ci/nano_apt.py
           persist-credentials: false
+      # Same font download cache as the Chromium job, which is the one that saves it.
+      - name: Restore font downloads (written only by main)
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/apt-fonts
+          key: apt-ubuntu-26.04-fonts-${{ github.run_id }}
+          restore-keys: apt-ubuntu-26.04-fonts-
       - name: Noto CJK and color emoji fonts
         timeout-minutes: 5
-        run: python3 .ci-tools/cacherecycle/ci/nano_apt.py --list ci/apt-fonts.txt --install --strict
+        run: python3 .ci-tools/cacherecycle/ci/nano_apt.py --list ci/apt-fonts.txt --install --strict --archives "${{ runner.temp }}/apt-fonts"
       - name: Checkout verified BlueProbe observer for DOM handoff
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
