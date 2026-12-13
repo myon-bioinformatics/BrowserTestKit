@@ -485,11 +485,17 @@ def evaluate_layout_checkpoint(receipt, *, allow_overlap=False, within=None, loc
     # Native receipts retain auxiliary evidence both globally and per event.
     # A removed failure cannot be hidden by editing only failed/events/ok.
     for field in ("occlusions", "shifts", "unmatched"):
-        if field in receipt or any(field in event for event in receipt["events"]):
+        if ("duration_ms" in receipt or field in receipt
+                or any(field in event for event in receipt["events"])):
             if (not isinstance(receipt.get(field), list)
                     or not all(isinstance(event.get(field), list) for event in receipt["events"])
                     or receipt[field] != [w for event in receipt["events"] for w in event[field]]):
                 raise ValueError(f"inconsistent layout checkpoint {field} evidence")
+            # Native overlap/outside events carry only their own failure witness.
+            # Moving an auxiliary failure into a waivable event must not hide it.
+            if any(event[field] and event["reason"].startswith(("overlap:", "outside:"))
+                   for event in receipt["events"]):
+                raise ValueError(f"inconsistent layout checkpoint {field} event reason")
     if "hit_regions" in receipt:
         layout_options({"selectors": receipt["selectors"], "targets": receipt.get("targets"),
                         "hit_regions": receipt["hit_regions"]})
