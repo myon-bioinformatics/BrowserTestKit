@@ -114,6 +114,7 @@ result at the search floor (256px, or 250px with step 1) is lower-bound-censored
 nothing about narrower widths (Windows WebKit refuses viewports below 250). The first passing width and explicit
 `--widths` also receive independent real clicks; a click failure
 makes the record fail, without relabelling the layout threshold as a click threshold.
+The real click uses the shared `interaction.press_point` geometry: at least 90% of the box and its integer centre must be inside the viewport. An unreachable target returns a failed click receipt without dispatching input or scrolling to change the observed placement.
 Each click sample uses a **fresh browser context**, isolating cookies and persistent
 browser storage. Records contain per-width boxes, failure reasons and click before/
 after values. Screenshots capture initial and tested widths.

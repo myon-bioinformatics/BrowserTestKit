@@ -27,6 +27,7 @@ from pathlib import Path
 
 from btk import os_name, serve_static
 from btklib import platform_adapter as adapters
+from btklib.interaction import press_point
 
 FACTS_SCHEMA = "btk-platform-facts/1"
 DATASET_SCHEMA = "btk-platform-matrix/1"
@@ -208,7 +209,8 @@ def _collect(browser_name: str, profile: str, *, headed: bool, channel: str | No
                 click_result = adapters.click_check(page, config, touch)
             else:
                 box = page.locator("#action").bounding_box()
-                x, y = int(box["x"] + box["width"] / 2), int(box["y"] + box["height"] / 2)
+                point = press_point(box, size)
+                x, y = point["x"], point["y"]
                 (page.touchscreen.tap if touch else page.mouse.click)(x, y)
                 clicks = int(page.locator("#action").get_attribute("data-clicks"))
                 click_result = {"ok": clicks == 1, "count": clicks, "input": "touch" if touch else "mouse", "point": [x, y]}

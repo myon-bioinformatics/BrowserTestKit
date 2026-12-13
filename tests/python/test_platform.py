@@ -8,6 +8,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -297,6 +298,48 @@ def test_exact_grid_finds_the_true_edge_and_device_widths_are_allowed(applicatio
     assert record['verdict'] == 'pass' and record['min_ok_width'] == 260
     assert record['width_search']['step'] == 1 and record['width_search']['low'] == 250
     assert [s['width'] for s in record['samples']] == [260, 390]
+
+
+@pytest.mark.parametrize('touch', [False, True])
+@pytest.mark.parametrize('box', [
+    None,
+    {'x': -40.25, 'y': 20, 'width': 80, 'height': 40},
+    {'x': -20, 'y': 20, 'width': 100, 'height': 40},
+])
+def test_adapter_rejects_unreachable_press_without_sending_input(touch, box):
+    target = SimpleNamespace(bounding_box=lambda: box, get_attribute=lambda _: '0')
+    # No mouse, touchscreen, wait or scroll methods: reaching any is a failure.
+    page = SimpleNamespace(locator=lambda _: target, viewport_size={'width': 320, 'height': 844})
+    assert pa.click_check(page, config(), touch) == {
+        'ok': False, 'count': 0, 'input': 'touch' if touch else 'mouse',
+        'point': [], 'before': '0',
+    }
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize('width', [320, 1280])
+@pytest.mark.parametrize('touch', [False, True])
+def test_adapter_does_not_press_offscreen_fractional_centre(application, width, touch):
+    from playwright.sync_api import sync_playwright
+    url, cfg, _ = application
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        try:
+            page = browser.new_page(viewport={'width': width, 'height': 844}, has_touch=touch)
+            page.goto(url)
+            target = page.locator('#increment')
+            target.evaluate("e => e.style.cssText='position:fixed;left:-130.25px;top:80px'")
+            box = target.bounding_box()
+            assert -1 < box['x'] + box['width'] / 2 < 0
+            rejected = pa.click_check(page, cfg, touch)
+            assert not rejected['ok'] and rejected['point'] == [] and rejected['count'] == 0
+            assert target.get_attribute('data-value') == '0'
+            target.evaluate("e => e.removeAttribute('style')")
+            assert pa.layout(page, cfg)['ok']
+            result = pa.click_check(page, cfg, touch)
+            assert result['ok'] and result['count'] == 1 and result['after'] == '1'
+        finally:
+            browser.close()
 
 
 @pytest.mark.browser

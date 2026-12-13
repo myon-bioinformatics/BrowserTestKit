@@ -7,6 +7,8 @@ from __future__ import annotations
 import hashlib, json, math
 from pathlib import Path; from urllib.parse import urljoin, urlsplit
 
+from btklib.interaction import press_point
+
 
 def _positive_box(box) -> bool:
     """A usable screen-space rectangle, independent of its selector."""
@@ -801,9 +803,13 @@ def click_check(page, config: dict, touch: bool) -> dict:
     target, observed = page.locator(click['target']), page.locator(click['observe'])
     before = observed.inner_text() if click['attribute'] == 'textContent' else observed.get_attribute(click['attribute'])
     box = target.bounding_box()
-    if not box:
+    viewport = page.viewport_size or page.evaluate("() => ({width: innerWidth, height: innerHeight})")
+    try:
+        # Do not scroll: this is the same placement that layout() observed.
+        point = press_point(box, viewport)
+    except ValueError:
         return {'ok': False, 'count': 0, 'input': 'touch' if touch else 'mouse', 'point': [], 'before': before}
-    x, y = int(box['x'] + box['width']/2), int(box['y'] + box['height']/2)
+    x, y = point['x'], point['y']
     (page.touchscreen.tap if touch else page.mouse.click)(x, y)
     from playwright.sync_api import TimeoutError
     try:
