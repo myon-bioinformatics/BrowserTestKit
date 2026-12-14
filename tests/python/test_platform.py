@@ -82,9 +82,81 @@ def test_fixture_workflow_remains_42_and_published_lane_is_retired():
     helper = (ROOT / 'scripts/ci_checks.py').read_text()
     assert 'os: [ubuntu-26.04, windows-latest, macos-latest]' in fixture
     assert 'scripts/ci_checks.py collect-platform-matrix' in fixture
-    assert 'for profile in ("desktop", "iphone", "pixel"):' in helper
     assert '--adapter' not in fixture
     assert not (ROOT / '.github/workflows/platform-apps.yml').exists() and not (ROOT / 'adapters/flutter.json').exists()
+
+
+
+@pytest.mark.parametrize("hosted,nested,quota,expected_workers", [
+    (False, False, 4, 1),
+    (True, True, 4, 1),
+    (True, False, 1, 1),
+    (True, False, 4, 2),
+])
+def test_headless_platform_collection_is_bounded_and_preserves_every_failure(
+        tmp_path, monkeypatch, hosted, nested, quota, expected_workers):
+    from argparse import Namespace
+    from threading import Barrier, Lock
+
+    spec = importlib.util.spec_from_file_location("btk_platform_ci_checks", ROOT / "scripts/ci_checks.py")
+    checks = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(checks)
+    monkeypatch.setattr(checks, "ROOT", tmp_path)
+    monkeypatch.setenv("GITHUB_ACTIONS", "true" if hosted else "false")
+    monkeypatch.delenv("LOCALCI_INPUT_LOG", raising=False)
+    if nested:
+        monkeypatch.setenv("LOCALCI_INPUT_LOG", "outer-input-log")
+    monkeypatch.setenv("RUNNER_OS", "Linux")
+    observed_resources = []
+
+    def load(name, path):
+        assert name == "browser_test_kit_ci_yourself"
+        assert Path(path).resolve() == ROOT / "vendor/yourself.py"
+        observed_resources.append(name)
+        return SimpleNamespace(resource_facts=lambda: {"usable_cpus": 4, "cpus": 4, "cpu_limit": quota})
+
+    monkeypatch.setattr(checks._cli_args, "load_vendored", load)
+    lock = Lock()
+    barrier = Barrier(2) if expected_workers == 2 else None
+    cases = []
+    active = peak = 0
+    headed_calls = []
+
+    def observe(command, **kwargs):
+        nonlocal active, peak
+        argv = command.argv
+        if "summary" in argv:
+            return SimpleNamespace(returncode=0, stdout="")
+        if "--headed" in argv or "--channel" in argv:
+            headed_calls.append(argv)
+            return SimpleNamespace(returncode=0)
+        assert kwargs == {"cwd": tmp_path, "check": False, "capture": False}
+        case = (argv[argv.index("--browser") + 1], argv[argv.index("--profile") + 1])
+        with lock:
+            cases.append(case)
+            active += 1
+            peak = max(peak, active)
+        try:
+            if barrier and case in {("chromium", "desktop"), ("chromium", "iphone")}:
+                barrier.wait(timeout=10)
+            return SimpleNamespace(returncode=int(case == ("firefox", "pixel")))
+        finally:
+            with lock:
+                active -= 1
+
+    monkeypatch.setattr(checks._cli_args, "run_command", observe)
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    assert checks._cmd_collect_platform_matrix(Namespace(headed=False, mode="headless", os="test")) == 0
+    assert len(cases) == 9
+    assert set(cases) == {(browser, profile) for browser in ("chromium", "firefox", "webkit")
+                          for profile in ("desktop", "iphone", "pixel")}
+    assert peak == expected_workers and active == 0
+    assert len(observed_resources) == int(hosted and not nested)
+    marker = tmp_path / "platform-results/.collect-status"
+    assert marker.read_text(encoding="utf-8") == "1"
+    assert checks._cmd_collect_platform_matrix(Namespace(headed=True, mode="headed", os="test")) == 1
+    assert len(headed_calls) == 5
+    assert len(cases) == 9 and not marker.exists()
 
 
 def test_fixture_linux_system_setup_has_its_own_bounded_allowance():

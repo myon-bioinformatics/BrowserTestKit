@@ -310,12 +310,31 @@ def _cmd_collect_platform_matrix(args: argparse.Namespace) -> int:
     status = int(status_file.read_text(encoding="utf-8")) if (mode == "headed" and status_file.is_file()) else 0
     probe = [sys.executable, "-m", "btklib.platform_probe"]
     if mode in ("headless", "all"):
-        for browser in ("chromium", "firefox", "webkit"):
-            for profile in ("desktop", "iphone", "pixel"):
-                res = _cli_args.run_command(
-                    _cli_args.Command([*probe, "collect", "--out", "platform-results", "--browser", browser, "--profile", profile]),
-                    cwd=ROOT, check=False, capture=False,
-                )
+        from concurrent.futures import ThreadPoolExecutor
+        from btklib.vendor_sources import source_path
+
+        # Each headless probe has its own process/context, ephemeral loopback
+        # port and browser/profile result key. Headed probes stay serial.
+        workers = 1
+        if os.environ.get("GITHUB_ACTIONS") == "true" and not os.environ.get("LOCALCI_INPUT_LOG"):
+            yourself = _cli_args.load_vendored(
+                "browser_test_kit_ci_yourself", source_path("yourself.py", "yourself/yourself.py"))
+            facts = yourself.resource_facts()
+            cpus = facts["usable_cpus"] or facts["cpus"] or 1
+            quota = facts["cpu_limit"]
+            workers = max(1, min(2, cpus, int(quota) if quota is not None else cpus))
+
+        def observe(case):
+            browser, profile = case
+            return _cli_args.run_command(
+                _cli_args.Command([*probe, "collect", "--out", "platform-results", "--browser", browser, "--profile", profile]),
+                cwd=ROOT, check=False, capture=False,
+            )
+
+        cases = [(browser, profile) for browser in ("chromium", "firefox", "webkit")
+                 for profile in ("desktop", "iphone", "pixel")]
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            for res in pool.map(observe, cases):
                 if res.returncode != 0:
                     status = 1
         if mode == "headless":
