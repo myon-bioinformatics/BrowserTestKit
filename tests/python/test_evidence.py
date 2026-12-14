@@ -1545,6 +1545,27 @@ def test_overlay_survives_navigation_in_a_recording(tmp_path):
 
 
 @pytest.mark.browser
+def test_gif_only_mark_does_not_capture_an_unused_clean_still(tmp_path, monkeypatch):
+    pytest.importorskip("pysaiyanweboo")
+    (tmp_path / "index.html").write_text("<h1 id=t>ok</h1>", encoding="utf-8")
+
+    def forbidden_clean(self, page):
+        pytest.fail("GIF-only recording must not capture an unrequested still")
+
+    monkeypatch.setattr(eg.CaptureOverlay, "clean", forbidden_clean)
+    out = tmp_path / "only.gif"
+    plan = _plan(tmp_path, [{"url": "/index.html", "viewport": "392x320",
+                            "steps": [{"overlay": {}}, {"frame": "#t"}]}])
+    assert eg.main([str(out), "--serve", str(tmp_path), "--plan", str(plan)]) == 0
+    receipt = json.loads(out.with_suffix(".json").read_text(encoding="utf-8"))
+    assert receipt["summary"] == {"pass": 1, "fail": 0}
+    assert receipt["shots"][0]["steps"][-1] == "🔲 #t"
+    assert receipt["stills"]["dir"] is None and receipt["stills"]["files"] == []
+    assert receipt["transfer"]["screenshots"] == 3
+    assert receipt["frames"] == len(gif_blocks(out.read_bytes())["frames"]) >= 2
+
+
+@pytest.mark.browser
 def test_overlay_steps_in_a_recording_and_clean_stills(tmp_path, monkeypatch):
     """🎬 Overlay steps in a plan: notes in the receipt, the overlay in the GIF, the 📸 stills identical to a run without it, missing on a failure."""
     pytest.importorskip("pysaiyanweboo")
