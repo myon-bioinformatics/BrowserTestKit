@@ -319,8 +319,16 @@ def test_locked_baseline_runs_automatically_without_candidate_snapshot():
     assert all(len(values) == 1 for values in matrix.values())
     steps = job['steps']
     recreate = next(i for i, s in enumerate(steps) if s.get('name') == 'Recreate locked vendor files from GitHub')
+    identity = next(i for i, s in enumerate(steps) if s.get('name') == 'Verify restored checkout matches committed files')
+    assert steps[identity]['run'] == 'git diff --exit-code HEAD --'
+    assert not steps[identity].get('if') and not steps[identity].get('continue-on-error')
     tests = [i for i, s in enumerate(steps) if 'pytest ' in s.get('run', '')]
-    assert tests and recreate < min(tests)
+    assert len(tests) == 1 and recreate < identity < tests[0]
+    assert steps[tests[0]]['name'] == 'Wrapper tests with btk-events plugin enabled'
+    assert 'tests/python/test_terminal_browser_wrapper.py' in steps[tests[0]]['run']
+    full = next(s for s in ci['jobs'][TEST_JOB]['steps'] if s.get('name') == 'Run Python tests with JUnit')
+    assert ' '.join(full['run'].split()) == COMMAND
+    assert not full.get('if') and not full.get('continue-on-error')
     for step in steps:
         if step.get('uses', '').startswith('actions/upload-artifact@'):
             assert step['with']['name'].startswith('locked-')
