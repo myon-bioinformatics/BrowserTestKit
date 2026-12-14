@@ -344,16 +344,15 @@ async def awalk(page, trail, registry, *, base='http://localhost:8080/', hash_ro
     return _receipt(done, len(steps))
 
 
-def _close_result(result, close):
-    try:
-        close()
-    except Exception as exc:
-        if result['ok']:
-            result['ok'] = False
-            result['error'] = {'phase': 'cleanup', 'message': str(exc)[:2000]}
-        else:
-            result['cleanup_error'] = str(exc)[:2000]
-    return result
+def _record_cleanup_failure(result, exc):
+    if result is None:
+        # Let an active interrupt or cancellation propagate.
+        return
+    if result['ok']:
+        result['ok'] = False
+        result['error'] = {'phase': 'cleanup', 'message': str(exc)[:2000]}
+    else:
+        result['cleanup_error'] = str(exc)[:2000]
 
 
 def _viewport(value):
@@ -391,6 +390,7 @@ def _worker(request):
         import asyncio
         from playwright.async_api import async_playwright
         async def run():
+            result = None
             async with async_playwright() as pw:
                 browser = await getattr(pw, engine).launch()
                 try:
@@ -406,17 +406,15 @@ def _worker(request):
                     result = exc.receipt
                 except Exception as exc:
                     result = _receipt([], len(steps), {'phase': 'setup', 'message': str(exc)[:2000]})
-                try:
-                    await browser.close()
-                except Exception as exc:
-                    if result['ok']:
-                        result['ok'] = False
-                        result['error'] = {'phase': 'cleanup', 'message': str(exc)[:2000]}
-                    else:
-                        result['cleanup_error'] = str(exc)[:2000]
+                finally:
+                    try:
+                        await browser.close()
+                    except Exception as exc:
+                        _record_cleanup_failure(result, exc)
                 return result
         return asyncio.run(run())
     from playwright.sync_api import sync_playwright
+    result = None
     with sync_playwright() as pw:
         browser = getattr(pw, engine).launch()
         try:
@@ -432,7 +430,12 @@ def _worker(request):
             result = exc.receipt
         except Exception as exc:
             result = _receipt([], len(steps), {'phase': 'setup', 'message': str(exc)[:2000]})
-        return _close_result(result, browser.close)
+        finally:
+            try:
+                browser.close()
+            except Exception as exc:
+                _record_cleanup_failure(result, exc)
+        return result
 
 
 def _worker_main():

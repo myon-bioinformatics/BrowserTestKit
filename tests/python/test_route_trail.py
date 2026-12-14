@@ -1,13 +1,9 @@
 """Route trails: shared navigation, execution, URL contracts and real-browser runs."""
 
-import asyncio
-import copy
-import importlib.util
-import json
-import subprocess
-import sys
+import asyncio, copy, importlib.util, json, subprocess, sys
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock, Mock
 
 import pytest
 
@@ -280,6 +276,60 @@ def test_run_plan_rejects_bad_viewport_before_the_runtime(monkeypatch, bad):
         route_trail.run_plan([step], page_checks="yes")
 
 
+@pytest.mark.parametrize(("backend", "failure"), [
+    ("python", None),
+    ("python", ValueError),
+    ("python", KeyboardInterrupt),
+    ("python-async", None),
+    ("python-async", ValueError),
+    ("python-async", KeyboardInterrupt),
+    ("python-async", asyncio.CancelledError),
+])
+def test_worker_closes_browser_before_exiting_playwright(monkeypatch, backend, failure):
+    events = []
+    navigation_error = failure("navigation interrupted") if failure else None
+
+    def close():
+        events.append("close")
+        raise OSError("close failed")
+
+    is_async = backend == "python-async"
+    call = AsyncMock if is_async else Mock
+    page = SimpleNamespace(url=BASE, goto=call(return_value=None, side_effect=navigation_error), wait_for_url=call())
+    browser = SimpleNamespace(new_page=call(return_value=page), close=call(side_effect=close))
+    playwright = SimpleNamespace(chromium=SimpleNamespace(launch=call(return_value=browser)))
+    context = MagicMock()
+    if is_async:
+        context.__aenter__.return_value = playwright
+        context.__aexit__.side_effect = lambda *exc: events.append("exit")
+        api = SimpleNamespace(async_playwright=Mock(return_value=context))
+        monkeypatch.setitem(sys.modules, "playwright.async_api", api)
+    else:
+        context.__enter__.return_value = playwright
+        context.__exit__.side_effect = lambda *exc: events.append("exit")
+        api = SimpleNamespace(sync_playwright=Mock(return_value=context))
+        monkeypatch.setitem(sys.modules, "playwright.sync_api", api)
+
+    steps = [{"emoji": "🏠", "route": "/", "url": BASE}]
+    request = {"backend": backend, "browser": "chromium", "steps": steps, "timeout_ms": 1000}
+    if failure in (KeyboardInterrupt, asyncio.CancelledError):
+        with pytest.raises(failure) as raised:
+            route_trail._worker(request)
+        assert raised.value is navigation_error
+    else:
+        receipt = route_trail.validate_receipt(steps, route_trail._worker(request))
+        assert receipt["ok"] is False
+        if failure is None:
+            assert receipt["completed"] == 1
+            assert receipt["error"] == {"phase": "cleanup", "message": "close failed"}
+        else:
+            assert receipt["completed"] == 0
+            assert receipt["error"]["phase"] == "navigate"
+            assert receipt["error"]["message"] == "navigation interrupted"
+            assert receipt["cleanup_error"] == "close failed"
+    assert events == ["close", "exit"]
+
+
 # ═══ · route trail execution ═════════════════════════════════════════════════════════════════════════════
 
 spec_route_trail_execution=importlib.util.spec_from_file_location('trail_execution',ROOT/'btklib/route_trail.py')
@@ -371,8 +421,8 @@ def test_async_iterator_awaits_hooks_and_preserves_page_state():
 
 def test_cleanup_failure_does_not_hide_primary_failure():
     r=m._receipt([],2,{'phase':'ready','message':'primary'})
-    def close():raise RuntimeError('cleanup')
-    assert m._close_result(r,close)['error']['message']=='primary'
+    m._record_cleanup_failure(r, RuntimeError('cleanup'))
+    assert r['error']['message']=='primary'
     assert r['cleanup_error']=='cleanup'
 
 
@@ -433,10 +483,7 @@ def test_empty_cleanup_message_preserves_completed_steps_in_failed_receipt():
     receipt = m.walk(Page(), '🏠 ↔ 🗺', LEGACY)
     verified = copy.deepcopy(receipt['steps'])
 
-    def close():
-        raise RuntimeError()
-
-    m._close_result(receipt, close)
+    m._record_cleanup_failure(receipt, RuntimeError())
     assert m.validate_receipt(plan, receipt) is receipt
     assert not receipt['ok'] and receipt['completed'] == len(plan)
     assert receipt['steps'] == verified
