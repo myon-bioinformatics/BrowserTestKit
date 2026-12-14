@@ -184,8 +184,11 @@ def test_browserless_lanes_do_not_install_engines_and_gate_browser_work():
         commands = '\n'.join(step.get('run', '') for step in jobs[name]['steps'])
         assert 'uv run --locked' in commands
         assert '--group browser' not in commands
-        assert '-m "not browser"' in commands
         assert 'pip install' not in commands
+    # The full suite runs only in the Python lane; vendor-locked exercises its
+    # dedicated wrapper tests after proving the restored checkout is identical.
+    full = next(step for step in jobs['python']['steps'] if step.get('name') == 'Run Python tests with JUnit')
+    assert '-m "not browser"' in full['run']
     dev_group = re.search(r'(?ms)^dev = \[(.*?)^\]', (ROOT / 'pyproject.toml').read_text())
     assert dev_group and 'playwright' not in dev_group.group(1).lower()
     for name in ('node', 'python-browser'):
