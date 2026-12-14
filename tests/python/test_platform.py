@@ -1245,12 +1245,12 @@ def test_async_inventory_names():
 # ═══ · engine selection ══════════════════════════════════════════════════════════════════════════════════
 # BTK_BROWSER_ENGINES chooses which optional engines a browser lane collects (offline collect-only).
 
-def collect(engines: str | None) -> str:
+def collect(engines: str | None, *, paths=("tests/python/test_platform.py",), extra=()) -> str:
     env = dict(os.environ)
     env.pop("BTK_BROWSER_ENGINES", None)
     if engines is not None:
         env["BTK_BROWSER_ENGINES"] = engines
-    command = cli_args.pytest_command(["tests/python/test_platform.py"], quiet=True, extra=("--collect-only", "-m", "browser"))
+    command = cli_args.pytest_command(list(paths), quiet=True, extra=("--collect-only", "-m", "browser", *extra))
     done = cli_args.run_command(command, cwd=ROOT, env=env, timeout=120)
     assert done.returncode == 0, done.stderr
     return done.stdout
@@ -1262,3 +1262,18 @@ def test_default_collects_every_engine_and_chromium_only_drops_the_optional_ones
     chromium = collect("chromium")
     assert "chromium" in chromium
     assert "firefox" not in chromium and "webkit" not in chromium
+
+
+def test_optional_browser_matrix_partitions_the_real_collection():
+    # Exactly the same marker and keyword filter as the optional CI producers.
+    def ids(engines):
+        output = collect(engines, paths=("tests/python",), extra=("-k", "firefox or webkit"))
+        lines = [line for line in output.splitlines()
+                 if "::" in line and line.partition("::")[0].endswith(".py")]
+        assert lines and len(lines) == len(set(lines))
+        return set(lines)
+
+    combined = ids("firefox,webkit")
+    firefox, webkit = ids("firefox"), ids("webkit")
+    assert firefox.isdisjoint(webkit)
+    assert firefox | webkit == combined

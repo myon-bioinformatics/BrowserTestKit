@@ -139,8 +139,15 @@ def test_browser_install_and_config_parity() -> None:
     }
     for name, wanted in expected.items():
         assert 1 <= len(installs[name]) <= 2 and len(set(installs[name])) == 1, name
-        words = installs[name][0].strip().split()
-        assert wanted == {w for w in words if not w.startswith("-")}, name
+        if name == "python-browser-optional":
+            matrix = jobs[name]["strategy"]["matrix"]["engine"]
+            assert set(matrix) == wanted and len(matrix) == len(wanted)
+            for engine in matrix:
+                words = installs[name][0].replace("${{ matrix.engine }}", engine).split()
+                assert {w for w in words if not w.startswith("-")} == {engine}, name
+        else:
+            words = installs[name][0].strip().split()
+            assert wanted == {w for w in words if not w.startswith("-")}, name
     # Headless Chromium lanes launch only the headless shell; the full build is never used in CI.
     for name in ("node", "python-browser"):
         assert "--only-shell" in installs[name][0].split(), name
@@ -171,7 +178,8 @@ def test_evidence_expectations_match_the_test_matrices() -> None:
     jobs = yaml.safe_load(workflow)["jobs"]
     for name, wanted in lanes.items():
         steps = "\n".join(step.get("run", "") for step in jobs[name]["steps"])
-        assert set(re.findall(r"btk\.py check-evidence test-results/python .*--expect ([\w,-]+)", steps)[0].split(",")) == wanted, name
+        matches = re.findall(r"btk\.py check-evidence test-results/python .*--expect ([\w,-]+)", steps)
+        assert set(",".join(matches).split(",")) == wanted, name
 
 
 def test_browserless_lanes_do_not_install_engines_and_gate_browser_work():

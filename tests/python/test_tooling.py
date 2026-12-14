@@ -62,9 +62,34 @@ def _assert_browser_groups(workflow):
         assert not step.get("if")
         suffix = ('-m browser --junitxml=test-results/junit/python-browser-3.15.xml'
                   if name == "python-browser" else
-                  '-m browser -k "firefox or webkit" --junitxml=test-results/junit/python-browser-optional-3.15.xml')
+                  '-m browser -k "firefox or webkit" --junitxml=test-results/junit/python-browser-${{ matrix.engine }}-3.15.xml')
         assert shlex.split(step["run"]) == shlex.split(
             "uv run --locked --no-dev --group browser-test --group pages python -m pytest tests/python -q " + suffix)
+    optional = workflow["jobs"]["python-browser-optional"]
+    assert optional["strategy"] == {"fail-fast": False, "matrix": {"engine": ["firefox", "webkit"]}}
+    run = _step(optional, "Run optional browser tests with JUnit")
+    assert run["env"]["BTK_BROWSER_ENGINES"] == "${{ matrix.engine }}"
+    upload = _upload(optional, "junit-python-browser-${{ matrix.engine }}-3.15")
+    assert optional["steps"].index(run) < optional["steps"].index(upload)
+    assert upload["if"] == "always()" and not upload.get("continue-on-error")
+    assert upload["with"]["path"] == "test-results/junit/python-browser-${{ matrix.engine }}-3.15.xml"
+    assert upload["with"]["if-no-files-found"] == "error" and upload["with"]["retention-days"] == 14
+    for engine, display in (("firefox", "Firefox"), ("webkit", "WebKit")):
+        check = _step(optional, f"Validate Python API screenshots ({display})")
+        assert check["if"] == "${{ always() && matrix.engine == '" + engine + "' }}"
+        assert check["run"].endswith(f"--expect {engine}-desktop,{engine}-mobile")
+        assert not check.get("continue-on-error")
+    for name in ("Python Playwright CLI screenshot (WebKit)", "Validate Python Playwright CLI screenshot (WebKit)"):
+        assert _step(optional, name)["if"] == "matrix.engine == 'webkit'"
+    gate = workflow["jobs"]["python-browser-optional-gate"]
+    assert gate["name"] == "Python browser integration (Firefox and WebKit)"
+    assert gate["needs"] == "python-browser-optional"
+    assert gate["if"] == "${{ !cancelled() && needs.python-browser-optional.result != 'skipped' }}"
+    assert not gate.get("continue-on-error")
+    failure = _step(gate, "Reject incomplete optional browser matrix")
+    assert failure["if"] == "needs.python-browser-optional.result != 'success'"
+    assert failure["run"] == "exit 1" and not failure.get("continue-on-error")
+    assert _step(gate, "Confirm both optional browser lanes succeeded")["if"] == "needs.python-browser-optional.result == 'success'"
 
 
 def test_browser_lanes_include_pinned_page_renderer():
@@ -87,6 +112,16 @@ def test_browser_contract_rejects_missing_pages_or_masked_tests():
                 step["if"] = "false"
             with pytest.raises(AssertionError):
                 _assert_browser_groups(broken)
+    for mutation in ("cancel sibling", "drop engine", "mask gate"):
+        broken = deepcopy(workflow)
+        if mutation == "cancel sibling":
+            broken["jobs"]["python-browser-optional"]["strategy"]["fail-fast"] = True
+        elif mutation == "drop engine":
+            broken["jobs"]["python-browser-optional"]["strategy"]["matrix"]["engine"] = ["firefox"]
+        else:
+            _step(broken["jobs"]["python-browser-optional-gate"], "Reject incomplete optional browser matrix")["run"] = "exit 0"
+        with pytest.raises(AssertionError):
+            _assert_browser_groups(broken)
 
 
 # ═══ · browser test kit junit workflow contract ══════════════════════════════════════════════════════════
@@ -140,7 +175,7 @@ def _assert_contract(workflow):
     collector = workflow["jobs"]["failure-identity"]
     assert collector["needs"] == [
         "changes", "python", "node-browserless", "node", "vendor-locked",
-        "python-browser", "python-browser-optional", "python-result-parity", "actionlint",
+        "python-browser", "python-browser-optional", "python-browser-optional-gate", "python-result-parity", "actionlint",
         "stdlib", "development-floor", "follow-main",
     ]
     assert collector["if"] == "${{ !cancelled() && ((github.event_name == 'schedule' && needs.follow-main.result == 'success' && (needs.follow-main.outputs.result-commit-sha != github.sha || needs.follow-main.outputs.result-tree-sha == '')) || (github.event_name != 'schedule' && needs.changes.result == 'success' && needs.changes.outputs.product_changed == 'true') || (github.event_name == 'schedule' && needs.follow-main.outputs.tested-commit-sha != '') || contains(needs.*.result, 'failure')) }}"
@@ -153,15 +188,16 @@ def _assert_contract(workflow):
     assert collector["permissions"] == {"contents": "read", "actions": "read"}
     assert collector.get("continue-on-error", False) is False
     assert collector["uses"] == COLLECTOR
-    assert collector["with"]["expected-reports"] == "${{ (github.event_name == 'schedule' && needs.follow-main.result == 'success' && (needs.follow-main.outputs.result-commit-sha != github.sha || needs.follow-main.outputs.result-tree-sha == '')) && format('[\"junit-python-3.15/python-3.15.xml\",\"junit-controlled-python-3.15/junit.xml\",\"junit-node-browserless/browserless-node.xml\",\"junit-python-browser-3.15/python-browser-3.15.xml\",\"junit-python-browser-optional-3.15/python-browser-optional-3.15.xml\",\"junit-follow-main-{0}/follow-main-junit.xml\"]', github.run_attempt) || (github.event_name != 'schedule' && needs.changes.result == 'success' && needs.changes.outputs.product_changed == 'true') && '[\"junit-python-3.15/python-3.15.xml\",\"junit-controlled-python-3.15/junit.xml\",\"junit-node-browserless/browserless-node.xml\",\"junit-python-browser-3.15/python-browser-3.15.xml\",\"junit-python-browser-optional-3.15/python-browser-optional-3.15.xml\"]' || (github.event_name == 'schedule' && needs.follow-main.outputs.tested-commit-sha != '') && format('[\"junit-follow-main-{0}/follow-main-junit.xml\"]', github.run_attempt) || '[]' }}"
-    reports = json.loads("[\"junit-python-3.15/python-3.15.xml\", \"junit-controlled-python-3.15/junit.xml\", \"junit-node-browserless/browserless-node.xml\", \"junit-python-browser-3.15/python-browser-3.15.xml\", \"junit-python-browser-optional-3.15/python-browser-optional-3.15.xml\"]")
-    assert isinstance(reports, list) and len(reports) == 5
+    assert collector["with"]["expected-reports"] == "${{ (github.event_name == 'schedule' && needs.follow-main.result == 'success' && (needs.follow-main.outputs.result-commit-sha != github.sha || needs.follow-main.outputs.result-tree-sha == '')) && format('[\"junit-python-3.15/python-3.15.xml\",\"junit-controlled-python-3.15/junit.xml\",\"junit-node-browserless/browserless-node.xml\",\"junit-python-browser-3.15/python-browser-3.15.xml\",\"junit-python-browser-firefox-3.15/python-browser-firefox-3.15.xml\",\"junit-python-browser-webkit-3.15/python-browser-webkit-3.15.xml\",\"junit-follow-main-{0}/follow-main-junit.xml\"]', github.run_attempt) || (github.event_name != 'schedule' && needs.changes.result == 'success' && needs.changes.outputs.product_changed == 'true') && '[\"junit-python-3.15/python-3.15.xml\",\"junit-controlled-python-3.15/junit.xml\",\"junit-node-browserless/browserless-node.xml\",\"junit-python-browser-3.15/python-browser-3.15.xml\",\"junit-python-browser-firefox-3.15/python-browser-firefox-3.15.xml\",\"junit-python-browser-webkit-3.15/python-browser-webkit-3.15.xml\"]' || (github.event_name == 'schedule' && needs.follow-main.outputs.tested-commit-sha != '') && format('[\"junit-follow-main-{0}/follow-main-junit.xml\"]', github.run_attempt) || '[]' }}"
+    reports = json.loads("[\"junit-python-3.15/python-3.15.xml\", \"junit-controlled-python-3.15/junit.xml\", \"junit-node-browserless/browserless-node.xml\", \"junit-python-browser-3.15/python-browser-3.15.xml\", \"junit-python-browser-firefox-3.15/python-browser-firefox-3.15.xml\",\"junit-python-browser-webkit-3.15/python-browser-webkit-3.15.xml\"]")
+    assert isinstance(reports, list) and len(reports) == 6
     assert set(reports) == {
         "junit-python-3.15/python-3.15.xml",
         "junit-controlled-python-3.15/junit.xml",
         "junit-node-browserless/browserless-node.xml",
         "junit-python-browser-3.15/python-browser-3.15.xml",
-        "junit-python-browser-optional-3.15/python-browser-optional-3.15.xml",
+        "junit-python-browser-firefox-3.15/python-browser-firefox-3.15.xml",
+        "junit-python-browser-webkit-3.15/python-browser-webkit-3.15.xml",
     }
     browser = _upload(workflow["jobs"]["python-browser"], "python-browser-evidence")
     assert browser["with"]["path"].splitlines() == [
