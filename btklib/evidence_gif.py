@@ -943,7 +943,7 @@ def record(out: Path, shots: list[dict], *, serve_dir: Path | None = None, width
                             show.after(step)
                             show.place(page)                           # 🧭 off this step's 🔲 labels
                             png = captures.full(page, w, note, shot["hold"], **extra)
-                            if "frame" in step:                        # 📸 a marked view is what a slide wants, without the 🎬 overlay
+                            if stills is not None and "frame" in step:  # 📸 only capture a clean still when requested
                                 keep_still(show.clean(page) if show.shown else png, frame_what(step["frame"]))
                 except Exception as exc:  # noqa: BLE001 - the failure is the evidence; keep recording the other shots
                     errors.append(f"{type(exc).__name__}: {exc}".splitlines()[0][:300])
