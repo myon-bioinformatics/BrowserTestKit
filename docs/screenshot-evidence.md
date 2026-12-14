@@ -219,6 +219,25 @@ page ──📸 PNG──▶ Python ──(identical? ♻️ skip)──▶ enco
   The kit scrolls the element into view and points at the centre of its visible part. PySaiyanWeBoo's GIF
   encoder draws the pointer at composition time, so source screenshots and PNG stills keep their original pixels.
   The graphic can extend into the padded area around the image and is clipped at the canvas edges.
+  To tie the graphic to real input, opt into `action` on a pointer step:
+  ```json
+  {"pointer": {"selector": "#save", "action": "hover"}}
+  {"pointer": {"selector": "#save", "action": "click"}}
+  {"pointer": {"selector": "#save", "action": "tap", "preset": "callout", "label": "タップ"}}
+  ```
+  These invoke Playwright's native locator actions (tap requires a touch-enabled context). They do
+  not alter the application's DOM/CSS, inject synthetic events, bypass actionability checks,
+  or replace the coordinate-input `interaction.press` API. Hover defaults to an arrow,
+  click/tap to a finger. The receipt's `pointer_actions` contains the trusted event type,
+  pointer source, CSS client coordinates, normalized screenshot position, viewport and computed
+  cursor at the event; a click may use MouseEvent rather than PointerEvent, so its input type
+  comes from pointerdown. The marker denotes the historical input point, not a successful
+  postcondition. Assert the application's actual state separately. No event, document navigation
+  (including same-document navigation reported by Playwright) or a changed viewport is explicitly
+  incomplete, fails the shot and adds no misleading pointer to the later image.
+  A plan that intentionally navigates can instead use the ordinary click step; it has no observed
+  pointer marker. Product styles remain intact; any hover/pressed/disabled variants introduced
+  specifically for a regression belong to local test fixtures.
 - 📸 `--stills DIR` also writes the page as loaded and every 🔲 frame as a PNG (no caption, for a deck or a doc), named
   `<--stills-prefix>01-top-1280x800-02-save<--stills-suffix>.png`: shot number and label, viewport, the still's number
   in the shot and what is marked. The receipt lists each file with its sha256.

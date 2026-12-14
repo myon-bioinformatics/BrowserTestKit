@@ -37,6 +37,9 @@ A shot is ``label|url|WIDTHxHEIGHT`` or, in ``--plan`` JSON, ``{"label", "url", 
 * 👆 ``{"pointer": sel}`` or ``{"pointer": {"selector": sel, "preset": "callout", "label": "保存する"}}`` points at
   the visible centre of the element for one GIF frame. PySaiyanWeBoo draws the ``arrow`` (default), ``finger`` or
   ``callout`` when composing the GIF. The source PNG stays clean.
+  Add ``"action": "hover" | "click" | "tap"`` to perform native locator input and mark the observed trusted
+  event instead of the estimated centre. The receipt keeps event coordinates, input type and computed cursor.
+  Click/tap default to finger; a missing event or changed document/viewport is an incomplete observation.
 
 * 🎬 ``{"overlay": {"seed": 7, "label": "Demo", "grid": [{"caption": "📱", "viewport": "390x844"}, {"caption": "🖥️ dark", "viewport": "1440x900",
   "color_scheme": "dark"}]}}`` shows (or updates) PySaiyanWeBoo's capture overlay over the page — ● LIVE, step n/m and the time since
@@ -196,9 +199,12 @@ def check_step(step) -> dict:
         return {"overlay": check_overlay(value, step)}
     if kind == "pointer":
         value = {"selector": value} if isinstance(value, str) else value
-        if not isinstance(value, dict) or set(value) - {"selector", "preset", "label"}:
-            raise ValueError(f"pointer takes a selector, preset and callout label: {step!r}")
-        selector, preset = value.get("selector"), value.get("preset", "arrow")
+        if not isinstance(value, dict) or set(value) - {"selector", "preset", "label", "action"}:
+            raise ValueError(f"pointer takes a selector, preset, callout label and optional action: {step!r}")
+        action = value.get("action")
+        if "action" in value and action not in ("hover", "click", "tap"):
+            raise ValueError(f"pointer: action is hover, click or tap: {step!r}")
+        selector, preset = value.get("selector"), value.get("preset", "finger" if action in ("click", "tap") else "arrow")
         if not isinstance(selector, str) or not selector.strip() or not isinstance(preset, str) or preset not in POINTER_ICONS:
             raise ValueError(f"pointer: selector must be nonempty and preset is arrow, finger or callout: {step!r}")
         if preset == "callout":
@@ -612,6 +618,90 @@ def point_at(page, pointer: dict) -> tuple[str, dict]:
     return caption, {**asset, **position}
 
 
+# The existing pointer preset is a composition-only annotation. An action opts
+# into real locator input and an observation of trusted events, not a forced
+# coordinate press (interaction.press is the separate canvas/semantics API).
+_POINTER_OBSERVER = """(el, action) => {
+    const controller = new AbortController();
+    const events = [];
+    const types = action === 'hover' ? ['pointermove'] : ['pointerdown', 'click'];
+    const collect = e => {
+        if (!e.isTrusted || !e.composedPath().includes(el)) return;
+        const v = window.visualViewport;
+        const x = v?.offsetLeft ?? 0, y = v?.offsetTop ?? 0;
+        const w = v?.width ?? innerWidth, h = v?.height ?? innerHeight;
+        const fx = (e.clientX - x) / w, fy = (e.clientY - y) / h;
+        const target = e.composedPath()[0];
+        if (events.length >= 16) events.shift();
+        events.push({event: e.type, input: e.pointerType || null,
+            client: {x: e.clientX, y: e.clientY}, buttons: e.buttons,
+            cursor: target instanceof Element ? getComputedStyle(target).cursor : null,
+            target: target instanceof Element ? target.tagName.toLowerCase() : null,
+            viewport: {x, y, width: w, height: h},
+            position: fx >= 0 && fx < 1 && fy >= 0 && fy < 1 ? {x: fx, y: fy} : null});
+    };
+    for (const type of types) window.addEventListener(type, collect,
+        {capture: true, passive: true, signal: controller.signal});
+    return {finish: () => { controller.abort(); return events; }};
+}"""
+
+
+def observe_pointer(page, pointer: dict) -> tuple[str, dict | None, dict]:
+    """Perform native locator input; mark only an observed event in the same document.
+
+    The GIF marker is historical input position, not a successful UI assertion.
+    No DOM/CSS mutation or synthetic event is used. Navigation is explicit
+    unobserved evidence; the old coordinate must not be painted onto a new page.
+    """
+    action, selector = pointer["action"], pointer["selector"]
+    target = page.locator(selector).first
+    record = {"action": action, "selector": selector, "events": [], "status": "not_observed"}
+    changed = False
+
+    def navigated(frame):
+        nonlocal changed
+        if frame == page.main_frame:
+            changed = True
+
+    page.on("framenavigated", navigated)
+    observer = None
+    try:
+        observer = target.evaluate_handle(_POINTER_OBSERVER, action)
+        getattr(target, action)()
+        page.wait_for_timeout(400)
+        if changed:
+            record["status"] = "document_changed"
+        else:
+            record["events"] = observer.evaluate("o => o.finish()")
+            expected = "pointermove" if action == "hover" else "click"
+            event = next((e for e in reversed(record["events"]) if e["event"] == expected), None)
+            if event and event["position"] is not None:
+                # Mouse/touch input is measured at pointerdown/move; older
+                # engines may expose a click as MouseEvent without pointerType.
+                input_type = "touch" if action == "tap" else "mouse"
+                source = event if action == "hover" else next(
+                    (e for e in reversed(record["events"]) if e["event"] == "pointerdown"), None)
+                current = page.evaluate("""() => { const v = visualViewport;
+                    return {x: v?.offsetLeft ?? 0, y: v?.offsetTop ?? 0,
+                        width: v?.width ?? innerWidth, height: v?.height ?? innerHeight}; }""")
+                if source and source["input"] == input_type and event["viewport"] == current:
+                    record["status"] = "observed"
+                    asset = {k: v for k, v in pointer.items() if k not in ("selector", "action")}
+                    return f"{POINTER_ICONS[asset['preset']]} {action} {selector}", {**asset, **event["position"]}, record
+                if event["viewport"] != current:
+                    record["status"] = "viewport_changed"
+        return f"{action} {selector} ({record['status']})", None, record
+    finally:
+        page.remove_listener("framenavigated", navigated)
+        # The shot context is closed on any action failure; cleanup must not
+        # replace the original exception or a navigation's diagnostic.
+        if observer is not None:
+            with contextlib.suppress(Exception):
+                observer.evaluate("o => o.finish()")
+            with contextlib.suppress(Exception):
+                observer.dispose()
+
+
 def console_error(msg, errors: list, external: list) -> None:
     """A console error, with the resource URL Chromium attaches; a refused external request was already listed."""
     if msg.type != "error":
@@ -881,6 +971,7 @@ def record(out: Path, shots: list[dict], *, serve_dir: Path | None = None, width
                 page = context.new_page()
                 page.set_default_timeout(10000)            # a missing selector fails the shot in 10 s, not Playwright's 30 s
                 layouts = []
+                pointer_actions = []
                 errors: list[str] = []
                 external: list[str] = []
                 generator = None
@@ -935,12 +1026,19 @@ def record(out: Path, shots: list[dict], *, serve_dir: Path | None = None, width
                             captures.full(page, w, done[-1], shot["hold"])
                         else:
                             extra = {}
-                            if "pointer" in step:
+                            if "pointer" in step and "action" in step["pointer"]:
+                                note, asset, observed = observe_pointer(page, step["pointer"])
+                                pointer_actions.append({"step": group, **observed})
+                                if asset is not None:
+                                    extra["pointer"] = asset
+                                else:
+                                    errors.append(f"pointer step {group}: {observed['status']}")
+                            elif "pointer" in step:
                                 note, extra["pointer"] = point_at(page, step["pointer"])
                             else:
                                 note = run_step(page, step)
                             done.append(note)
-                            show.after(step)
+                            show.after(step, ok=not ("pointer" in step and "action" in step["pointer"] and "pointer" not in extra))
                             show.place(page)                           # 🧭 off this step's 🔲 labels
                             png = captures.full(page, w, note, shot["hold"], **extra)
                             if stills is not None and "frame" in step:  # 📸 only capture a clean still when requested
@@ -979,6 +1077,7 @@ def record(out: Path, shots: list[dict], *, serve_dir: Path | None = None, width
                 results.append({"label": shot["label"], "url": shot["url"], "viewport": f"{w}x{h}", "steps": done,
                                 "status": "pass" if ok else "fail", "errors": errors, "allowed": allowed,
                                 **({"layout_checks": layouts} if layouts else {}),
+                                **({"pointer_actions": pointer_actions} if pointer_actions else {}),
                                 "external": sorted(set(external)), "generator": generator,
                                 "overlay": {**show.state(), "remounts": show.remounts, "place": show.placed and show.placed["place"],
                                             "clashes": show.clashes} if show.frame is not None else None})   # 🎬 what it showed last

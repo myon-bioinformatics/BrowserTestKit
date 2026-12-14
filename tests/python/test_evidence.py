@@ -851,6 +851,91 @@ def test_pointer_step_validation(tmp_path, monkeypatch):
         eg.record(tmp_path / "test.gif", shots, stills=tmp_path / "stills")
 
 
+def test_pointer_action_validation():
+    for action, preset in (("hover", "arrow"), ("click", "finger"), ("tap", "finger")):
+        assert eg.check_step({"pointer": {"selector": "#save", "action": action}}) == {
+            "pointer": {"selector": "#save", "action": action, "preset": preset}}
+    for action in ("", "eval", "drag", True, None, [], {}):
+        with pytest.raises(ValueError, match="pointer: action"):
+            eg.check_step({"pointer": {"selector": "#save", "action": action}})
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize("browser_name", ["chromium", "firefox", "webkit"])
+def test_native_pointer_action_observes_real_button_reaction(tmp_path, browser_name, monkeypatch):
+    pytest.importorskip("pysaiyanweboo")
+    (tmp_path / "index.html").write_text(
+        """<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
+        <style>body{margin:0}button{margin:60px;width:100px;height:48px;cursor:pointer}
+        button:hover{background:lime}button:active{background:orange}
+        button[aria-pressed=true]{background:blue;color:white}</style>
+        <button id=save aria-pressed=false>保存</button><output id=result>0</output>
+        <script>save.addEventListener('click', e => {
+            if (e.isTrusted) { save.setAttribute('aria-pressed', 'true'); result.textContent = '1'; }
+        });</script>""", encoding="utf-8")
+    # The capture pipeline keeps the unmodified screenshot; only GIF metadata
+    # contains the actual pointer position and preset.
+    original_send = eg.send
+    def inspect(kernel, items, transfer):
+        assert items[1]["pointer"]["preset"] == "arrow"
+        assert items[2]["pointer"]["preset"] == "finger"
+        assert "pointer" not in items[3]
+        original_send(kernel, items, transfer)
+    monkeypatch.setattr(eg, "send", inspect)
+    for width, height, action in ((1280, 800, "click"), (320, 640, "tap")):
+        if action == "tap" and browser_name == "firefox":
+            # Firefox Playwright mobile emulation is not supported by the recorder.
+            continue
+        steps = [
+            {"pointer": "#save"},
+            {"pointer": {"selector": "#save", "action": action}},
+            {"eval": "(() => {if (result.textContent !== '1' || save.getAttribute('aria-pressed') !== 'true') throw Error('button did not react');})()"},
+        ]
+        out = tmp_path / f"{width}.gif"
+        raw = [{"url": "/index.html", "viewport": f"{width}x{height}", "steps": steps}]
+        assert eg.main([str(out), "--browser", browser_name, "--serve", str(tmp_path),
+                        "--width", "480", "--height", "480", "--plan", str(_plan(tmp_path, raw))]) == 0
+        receipt = json.loads(out.with_suffix(".json").read_text(encoding="utf-8"))
+        (observed,) = receipt["shots"][0]["pointer_actions"]
+        assert observed["step"] == 2 and observed["action"] == action and observed["status"] == "observed"
+        down = next(e for e in observed["events"] if e["event"] == "pointerdown")
+        click = next(e for e in observed["events"] if e["event"] == "click")
+        assert down["input"] == ("touch" if action == "tap" else "mouse")
+        assert click["target"] == "button" and click["cursor"] == "pointer"
+        assert 0 < click["position"]["x"] < 1 and 0 < click["position"]["y"] < 1
+        assert receipt["plan"] == raw
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize("browser_name", ["chromium", "firefox", "webkit"])
+def test_native_pointer_hover_and_navigation_are_distinguished(tmp_path, browser_name, monkeypatch):
+    pytest.importorskip("pysaiyanweboo")
+    (tmp_path / "index.html").write_text(
+        """<!doctype html><meta charset=utf-8><style>a{display:block;margin:80px;width:100px;height:48px;cursor:crosshair}
+        a:hover{background:lime}</style><a id=next href="/next.html">next</a>""", encoding="utf-8")
+    (tmp_path / "next.html").write_text("<!doctype html><p>next document</p>", encoding="utf-8")
+    original_send = eg.send
+    def inspect(kernel, items, transfer):
+        assert items[1]["pointer"]["preset"] == "arrow"
+        assert "pointer" not in items[2]
+        original_send(kernel, items, transfer)
+    monkeypatch.setattr(eg, "send", inspect)
+    steps = [{"pointer": {"selector": "#next", "action": "hover"}},
+             {"pointer": {"selector": "#next", "action": "click"}}]
+    out = tmp_path / "navigation.gif"
+    raw = [{"url": "/index.html", "steps": steps}]
+    assert eg.main([str(out), "--browser", browser_name, "--serve", str(tmp_path),
+                    "--width", "480", "--height", "480", "--plan", str(_plan(tmp_path, raw))]) == 1
+    shot = json.loads(out.with_suffix(".json").read_text(encoding="utf-8"))["shots"][0]
+    hover, navigation = shot["pointer_actions"]
+    assert hover["status"] == "observed"
+    assert hover["events"][-1]["event"] == "pointermove"
+    assert hover["events"][-1]["cursor"] == "crosshair"
+    assert navigation["status"] == "document_changed"
+    assert "pointer step 2: document_changed" in shot["errors"]
+    assert shot["status"] == "fail"
+
+
 def test_cli_usage_errors_exit_2(capsys):
     with pytest.raises(SystemExit) as exit_info:
         eg.main(["out.gif"])
