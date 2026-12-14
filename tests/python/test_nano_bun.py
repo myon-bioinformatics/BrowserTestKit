@@ -534,8 +534,35 @@ class ResourceTests(unittest.TestCase):
             (root / 'memory.max').write_text('max')
             self.assertIsNone(resources.read_cgroup(root)['cpu.max']['value']['quota_usec'])
             self.assertEqual(resources.read_cgroup(root)['memory.max']['value'], 'max')
-            with patch.object(Path, 'read_text', side_effect=PermissionError('denied')):
-                self.assertEqual(resources.read_cgroup(root)['cpu.max']['status'], 'unmeasured')
+            with patch.object(Path, 'open', side_effect=PermissionError('private path')):
+                denied = resources.read_cgroup(root)['cpu.max']
+                self.assertEqual(denied, resources.reading(reason='PermissionError'))
+            (root / 'memory.current').unlink()
+            self.assertEqual(resources.read_cgroup(root)['memory.current'],
+                             resources.reading(reason='FileNotFoundError'))
+
+    def test_scope_reads_endpoints_once_and_samples_only_current_memory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.fixture(root)
+            (root / 'memory.current').write_text('0')
+            original_open = Path.open
+            with patch.object(Path, 'open', autospec=True, side_effect=original_open) as opened:
+                meter = resources.ScopeMeter(root, interval=3600).start()
+                try:
+                    initial = [call.args[0].name for call in opened.call_args_list]
+                    self.assertCountEqual(initial, ['cpu.stat', 'cpu.max', 'memory.current',
+                                                   'memory.peak', 'memory.max', 'memory.events'])
+                    # Explicit sampling avoids relying on scheduling or sleeping.
+                    meter.sample()
+                    self.assertEqual([call.args[0].name for call in opened.call_args_list[6:]],
+                                     ['memory.current'])
+                finally:
+                    report = meter.finish()
+                self.assertCountEqual([call.args[0].name for call in opened.call_args_list[7:]], initial)
+                self.assertEqual(opened.call_count, 13)
+                self.assertEqual(report['samples'], 3)
+                self.assertEqual(report['sampled_peak_memory_bytes'], resources.reading(0))
 
     def test_scope_peak_is_sampled_not_historical_and_deltas(self):
         with tempfile.TemporaryDirectory() as tmp:

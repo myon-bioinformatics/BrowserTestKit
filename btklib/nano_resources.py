@@ -18,35 +18,11 @@ def reading(value=None, reason=None):
             'reason': reason}
 
 
-def read_cgroup(root):
-    """Explicit path only: never guess host visibility from /proc/self/cgroup."""
-    root = Path(root) if root is not None else None
-    result = {}
-    for name in ('cpu.stat', 'cpu.max', 'memory.current', 'memory.peak',
-                 'memory.max', 'memory.events'):
-        try:
-            if root is None:
-                raise ValueError('no cgroup path supplied')
-            text = (root / name).read_text().strip()
-            if name in ('cpu.stat', 'memory.events'):
-                value = dict((key, int(number)) for key, number in
-                             (line.split() for line in text.splitlines()))
-                if not value or any(number < 0 for number in value.values()):
-                    raise ValueError('invalid counter')
-            elif name == 'cpu.max':
-                quota, period = text.split()
-                value = {'quota_usec': None if quota == 'max' else int(quota),
-                         'period_usec': int(period)}
-                if value['period_usec'] <= 0 or (quota != 'max' and int(quota) <= 0):
-                    raise ValueError('invalid CPU quota')
-            else:
-                value = text if text == 'max' and name == 'memory.max' else int(text)
-                if isinstance(value, int) and value < 0:
-                    raise ValueError('negative memory')
-            result[name] = reading(value)
-        except (OSError, ValueError) as exc:
-            result[name] = reading(reason=f'{type(exc).__name__}: {exc}')
-    return result
+def read_cgroup(root, **selection):
+    """Project canonical observations into the existing measurement report."""
+    facts = yourself.cgroup_v2_facts(root, **selection)
+    return {name: reading(fact["value"]) if fact["ok"] else reading(reason=fact["reason"])
+            for name, fact in facts.items()}
 
 
 def counter_delta(before, after, name, key):
@@ -67,14 +43,18 @@ class ScopeMeter:
         self.stop_event = Event()
         self.samples = []
 
-    def sample(self):
-        current = read_cgroup(self.root)['memory.current']['value']
+    def _record_sample(self, observation):
+        current = observation['value']
         if current is not None:
             self.samples.append(current)
 
+    def sample(self):
+        observation = read_cgroup(self.root, fields=('memory.current',))['memory.current']
+        self._record_sample(observation)
+
     def start(self):
         self.before = read_cgroup(self.root)
-        self.sample()
+        self._record_sample(self.before['memory.current'])
         def loop():
             while not self.stop_event.wait(self.interval):
                 self.sample()
@@ -85,8 +65,8 @@ class ScopeMeter:
     def finish(self):
         self.stop_event.set()
         self.thread.join()
-        self.sample()
         after = read_cgroup(self.root)
+        self._record_sample(after['memory.current'])
         return {'scope': str(self.root) if self.root is not None else None,
                 'budget_verified': False,
                 'physical_host_peak_memory_bytes': reading(reason='physical host high-water mark unavailable'),
