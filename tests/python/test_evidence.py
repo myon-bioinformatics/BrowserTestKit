@@ -1045,6 +1045,43 @@ def test_native_pointer_departure_and_occlusion(tmp_path, browser_name, monkeypa
     assert shot["status"] == "fail"
 
 
+@pytest.mark.browser
+@pytest.mark.parametrize("browser_name", ["chromium", "firefox", "webkit"])
+def test_native_pointer_viewport_change_keeps_input_but_rejects_marker(browser_name, monkeypatch):
+    """A real click can succeed without a valid marker for the later viewport."""
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as pw:
+        browser = getattr(pw, browser_name).launch()
+        try:
+            page = browser.new_page(viewport={"width": 480, "height": 480})
+            page.set_content("""<!doctype html><button id=save>Save</button>
+                <output id=result>0</output><script>
+                document.querySelector('#save').addEventListener('click', e => {
+                    if (e.isTrusted) document.querySelector('#result').textContent = '1';
+                });</script>""")
+            wait = page.wait_for_timeout
+
+            def resize_then_wait(ms):
+                # Resize after native locator input, before the receipt's
+                # viewport comparison. The trusted event itself is not mocked.
+                page.set_viewport_size({"width": 320, "height": 480})
+                wait(ms)
+
+            monkeypatch.setattr(page, "wait_for_timeout", resize_then_wait)
+            _, marker, record = eg.observe_pointer(
+                page, {"selector": "#save", "action": "click", "preset": "finger"})
+            assert page.locator("#result").text_content() == "1"
+            assert page.evaluate("visualViewport.width") == 320
+            click = next(e for e in record["events"] if e["event"] == "click")
+            assert click["viewport"]["width"] == 480
+            assert click["position"] is not None
+            assert record["status"] == "viewport_changed"
+            assert marker is None and "marker" not in record
+        finally:
+            browser.close()
+
+
 def test_cli_usage_errors_exit_2(capsys):
     with pytest.raises(SystemExit) as exit_info:
         eg.main(["out.gif"])
