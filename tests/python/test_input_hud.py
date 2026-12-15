@@ -1,0 +1,214 @@
+"""Unit tests for the test-only btklib.input_hud module."""
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from btklib import input_hud
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def test_normalize_key_and_parse_shortcut():
+    assert input_hud.normalize_key("Primary") == "Ctrl"
+    assert input_hud.normalize_key("ControlOrMeta") == "Ctrl"
+    assert input_hud.normalize_key("s") == "S"
+    assert input_hud.normalize_key("Tab") == "Tab"
+    assert input_hud.normalize_key("Escape") == "Esc"
+    assert input_hud.normalize_key("ArrowDown") == "Down"
+    assert input_hud.normalize_key("Hankaku") == "半角"
+    assert input_hud.normalize_key("Eisu") == "英数"
+    assert input_hud.normalize_key("NonConvert") == "無変換"
+    assert input_hud.normalize_key(" ") == "Space"
+
+    assert input_hud.parse_shortcut("Primary+s") == ["Ctrl", "S"]
+    assert input_hud.parse_shortcut("ControlOrMeta+Shift+z") == ["Ctrl", "Shift", "Z"]
+
+    with pytest.raises(ValueError):
+        input_hud.normalize_key("")
+    with pytest.raises(ValueError):
+        input_hud.parse_shortcut("   ")
+
+
+def test_validate_state_full_and_negative_inputs():
+    raw = {
+        "schema": input_hud.SCHEMA,
+        "shortcut": "Ctrl+S",
+        "keys": ["Tab"],
+        "ime": {"mode": "zenkaku", "composing": True, "text": "ほぞん"},
+        "mouse": {
+            "x": 320,
+            "y": 240,
+            "norm_x": 0.75,
+            "norm_y": 0.25,
+            "buttons": ["left"],
+            "wheel_dy": -120,
+            "dragging": True,
+            "drag_from": [0.2, 0.2],
+            "cursor": "grabbing",
+        },
+        "touch": {"active": True, "gesture": "swipe", "points": [{"id": 0, "norm_x": 0.4, "norm_y": 0.6}]},
+        "focus": {"selector": "#save-btn", "role": "button", "tag": "button", "name": "保存"},
+        "nav": {"url": "http://127.0.0.1:8765/", "can_back": True, "can_forward": False, "viewport": "390x844"},
+        "toast": {"status": "ok", "label": "Ctrl+S 保存完了", "detail": "200 OK"},
+        "scenario": {
+            "network": "latency",
+            "latency_ms": 800,
+            "http_status": None,
+            "color_scheme": "dark",
+            "reduced_motion": True,
+            "locale": "ja-JP",
+        },
+        "hit_test": {"status": "hit", "target": "#save-btn", "actual": "#save-btn"},
+        "step": {"index": 2, "total": 5, "action": "shortcut:Primary+s", "settle_quiet": True, "dialog": "confirm"},
+    }
+    validated = input_hud.validate_state(raw)
+    assert validated["keys"] == ["Tab", "Ctrl", "S"]
+    assert validated["ime"]["composing"] is True
+    assert validated["scenario"]["network"] == "latency"
+
+    with pytest.raises(ValueError, match="schema"):
+        input_hud.validate_state({"schema": "other/1"})
+    with pytest.raises(ValueError, match="norm_x"):
+        input_hud.validate_state({"mouse": {"norm_x": 1.5, "norm_y": 0.5}})
+    with pytest.raises(ValueError, match="network"):
+        input_hud.validate_state({"scenario": {"network": "broken"}})
+    with pytest.raises(ValueError, match="toast.status"):
+        input_hud.validate_state({"toast": {"status": "nope"}})
+    with pytest.raises(ValueError, match="hit_test.status"):
+        input_hud.validate_state({"hit_test": {"status": "unknown"}})
+
+
+def test_states_from_observe_run_maps_actions_and_errors():
+    run_doc = {
+        "schema": "btk-page-observe-run/1",
+        "steps": [
+            {
+                "step": "shortcut:Primary+s",
+                "after": {"url": "http://127.0.0.1:8765/", "viewport": {"width": 1280, "height": 800}},
+                "result": {"ok": True},
+            },
+            {
+                "step": "drag:id:win",
+                "after": {"viewport": {"width": 1280, "height": 800}, "dialogs": [{"type": "alert", "message": "応答なし"}]},
+                "result": {"ok": True, "quiet": False},
+            },
+            {
+                "step": "swipe:id:canvas",
+                "after": {"viewport": {"width": 390, "height": 844}},
+                "result": {"ok": False, "status": "unsupported"},
+            },
+        ],
+    }
+    states = input_hud.states_from_observe_run(run_doc)
+    assert len(states) == 3
+
+    assert states[0]["keys"] == ["Ctrl", "S"]
+    assert states[0]["toast"]["status"] == "ok"
+    assert states[0]["step"]["index"] == 1
+    assert states[0]["step"]["total"] == 3
+
+    assert states[1]["mouse"]["dragging"] is True
+    assert states[1]["step"]["dialog"] == "alert"
+    assert states[1]["step"]["settle_quiet"] is False
+    assert states[1]["toast"]["status"] == "warn"
+
+    assert states[2]["touch"]["active"] is True
+    assert states[2]["touch"]["gesture"] == "swipe"
+    assert states[2]["toast"]["status"] == "warn"
+
+
+def test_render_svg_html_and_js_escape_and_highlight():
+    state = input_hud.validate_state({
+        "shortcut": "Ctrl+S",
+        "mouse": {"buttons": ["left"], "dragging": True, "drag_from": [0.1, 0.2], "norm_x": 0.8, "norm_y": 0.7},
+        "toast": {"status": "ok", "label": "Ctrl+S <保存完了>"},
+        "focus": {"selector": "#x<script>"},
+        "hit_test": {"status": "occluded", "target": "#a", "actual": "#b"},
+    })
+    svg = input_hud.render_hud_svg(state)
+    assert 'data-btk-hud="1"' in svg
+    assert 'data-key="Ctrl" data-pressed="true"' in svg
+    assert 'data-key="S" data-pressed="true"' in svg
+    assert 'data-key="Tab" data-pressed="false"' in svg
+    assert "Ctrl+S &lt;保存完了&gt;" in svg
+    assert "#x&lt;script&gt;" in svg
+    assert "HIT: OCCLUDED" in svg
+
+    html_doc = input_hud.render_hud_html(state, standalone=True)
+    assert "<!DOCTYPE html>" in html_doc
+    assert 'id="btk-hud-state"' in html_doc
+
+    mount = input_hud.hud_mount_js(state)
+    unmount = input_hud.hud_unmount_js()
+    assert "pointerEvents: 'none'" in mount
+    assert "data-btk-hud-host" in unmount
+
+
+def test_cli_runs_under_python_s(tmp_path):
+    state_path = tmp_path / "state.json"
+    out_path = tmp_path / "hud.html"
+    state_path.write_text(json.dumps({"shortcut": "Ctrl+S", "toast": {"status": "ok", "label": "保存完了"}}), encoding="utf-8")
+
+    ok = subprocess.run(
+        [sys.executable, "-S", "-m", "btklib.input_hud", "--state", str(state_path), "--format", "html", "--out", str(out_path)],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert ok.returncode == 0, ok.stderr
+    assert out_path.exists()
+    assert 'data-key="S" data-pressed="true"' in out_path.read_text(encoding="utf-8")
+
+    bad_path = tmp_path / "bad.json"
+    bad_path.write_text(json.dumps({"scenario": {"network": "invalid"}}), encoding="utf-8")
+    bad = subprocess.run(
+        [sys.executable, "-S", "-m", "btklib.input_hud", "--state", str(bad_path)],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert bad.returncode == 2
+    assert "scenario.network" in bad.stderr
+
+
+def test_state_from_gif_step_and_evidence_gif_cli_flag():
+    press_state = input_hud.state_from_gif_step({"press": "ControlOrMeta+s"}, index=1, total=3, note="press Ctrl+S")
+    assert press_state["keys"] == ["Ctrl", "S"]
+    assert press_state["toast"] == {"status": "ok", "label": "press Ctrl+S", "detail": ""}
+
+    fill_state = input_hud.state_from_gif_step({"fill": ["#title", "保存テスト"]}, index=2, total=3)
+    assert fill_state["focus"]["selector"] == "#title"
+    assert fill_state["ime"]["mode"] == "zenkaku"
+    assert fill_state["ime"]["text"] == "保存テスト"
+
+    ptr_state = input_hud.state_from_gif_step(
+        {"pointer": {"selector": "#btn", "action": "tap"}},
+        index=3,
+        total=3,
+        viewport="390x844",
+        pointer_asset={"x": 0.25, "y": 0.75},
+        layout_check={"status": "fail"},
+        ok=False,
+    )
+    assert ptr_state["touch"]["active"] is True
+    assert ptr_state["touch"]["points"] == [{"id": 0, "norm_x": 0.25, "norm_y": 0.75}]
+    assert ptr_state["hit_test"]["status"] == "occluded"
+    assert ptr_state["toast"]["status"] == "fail"
+
+    help_res = subprocess.run(
+        [sys.executable, "-m", "btklib.evidence_gif", "--help"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert help_res.returncode == 0
+    assert "--input-hud" in help_res.stdout
+
