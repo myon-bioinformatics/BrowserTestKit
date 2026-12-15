@@ -5,9 +5,23 @@ JSON adapters are trusted test configuration, not code supplied by the target pa
 from __future__ import annotations
 
 import hashlib, json, math
+from contextlib import contextmanager
 from pathlib import Path; from urllib.parse import urljoin, urlsplit
 
 from btklib.interaction import press_point
+
+
+@contextmanager
+def temporary_style(locator, properties):
+    """Apply CSS faults to a stable target and restore the exact inline attribute."""
+    original = locator.get_attribute("style")
+    try:
+        locator.evaluate("(e, props) => { for (const [k,v] of Object.entries(props)) e.style.setProperty(k,v); }",
+                         properties)
+        yield
+    finally:
+        locator.evaluate("(e, s) => s === null ? e.removeAttribute('style') : e.setAttribute('style', s)",
+                         original)
 
 
 def _positive_box(box) -> bool:

@@ -1277,3 +1277,21 @@ def test_optional_browser_matrix_partitions_the_real_collection():
     firefox, webkit = ids("firefox"), ids("webkit")
     assert firefox.isdisjoint(webkit)
     assert firefox | webkit == combined
+
+
+@pytest.mark.browser
+def test_temporary_style_restores_inline_attribute_on_failure(application):
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as pw, pw.chromium.launch() as browser:
+        page = browser.new_page()
+        page.goto(application[0])
+        target = page.locator('#increment')
+        for original in (None, '', 'color:red;  opacity:1 !important'):
+            if original is not None:
+                target.evaluate("(e,s) => e.setAttribute('style',s)", original)
+            with pytest.raises(AssertionError, match='injected failure'):
+                with pa.temporary_style(target, {'opacity': '0', 'width': '50%'}):
+                    assert target.evaluate('e => [e.style.opacity, e.style.width]') == ['0', '50%']
+                    raise AssertionError('injected failure')
+            assert target.get_attribute('style') == original
