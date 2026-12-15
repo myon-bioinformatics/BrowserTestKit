@@ -227,14 +227,21 @@ page ──📸 PNG──▶ Python ──(identical? ♻️ skip)──▶ enco
   ```
   These invoke Playwright's native locator actions (tap requires a touch-enabled context). They do
   not alter the application's DOM/CSS, inject synthetic events, bypass actionability checks,
-  or replace the coordinate-input `interaction.press` API. Hover defaults to an arrow,
-  click/tap to a finger. The receipt's `pointer_actions` contains the trusted event type,
+  or replace the coordinate-input `interaction.press` API. An annotation-only step shows an arrow;
+  a real hover defaults to `preset: "auto"`, a PSWB callout such as `hover: help`, `hover: pointer`
+  or `hover: text`, derived from the CSS cursor observed at the trusted event. Click/tap default to
+  a finger; `preset: "auto"` can label those actions as well. Explicit arrow/finger/callout overrides
+  still work. `auto` requires an action and does not reproduce OS cursor artwork or custom cursor
+  URLs. This makes contact visibly distinct without changing product styles or adding GIF frames.
+  The receipt's `pointer_actions` contains the resolved `marker`, the trusted event type,
   pointer source, CSS client coordinates, normalized screenshot position, viewport and computed
   cursor at the event; a click may use MouseEvent rather than PointerEvent, so its input type
   comes from pointerdown. The marker denotes the historical input point, not a successful
   postcondition. Assert the application's actual state separately. No event, document navigation
   (including same-document navigation reported by Playwright) or a changed viewport is explicitly
-  incomplete, fails the shot and adds no misleading pointer to the later image.
+  incomplete, fails the shot and adds no misleading pointer to the later image. A planned action
+  interrupted or skipped by another failure is recorded as `not_completed`; the page-error
+  `allow` list cannot waive missing pointer evidence.
   A plan that intentionally navigates can instead use the ordinary click step; it has no observed
   pointer marker. Product styles remain intact; any hover/pressed/disabled variants introduced
   specifically for a regression belong to local test fixtures.

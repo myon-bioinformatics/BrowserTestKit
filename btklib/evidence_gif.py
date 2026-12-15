@@ -39,7 +39,8 @@ A shot is ``label|url|WIDTHxHEIGHT`` or, in ``--plan`` JSON, ``{"label", "url", 
   ``callout`` when composing the GIF. The source PNG stays clean.
   Add ``"action": "hover" | "click" | "tap"`` to perform native locator input and mark the observed trusted
   event instead of the estimated centre. The receipt keeps event coordinates, input type and computed cursor.
-  Click/tap default to finger; a missing event or changed document/viewport is an incomplete observation.
+  Before contact the annotation is an arrow; a real hover defaults to ``auto`` (a callout with the observed CSS cursor),
+  click/tap to finger. ``auto`` requires an action. Missing or invalidated observations never get a contact marker.
 
 * 🎬 ``{"overlay": {"seed": 7, "label": "Demo", "grid": [{"caption": "📱", "viewport": "390x844"}, {"caption": "🖥️ dark", "viewport": "1440x900",
   "color_scheme": "dark"}]}}`` shows (or updates) PySaiyanWeBoo's capture overlay over the page — ● LIVE, step n/m and the time since
@@ -204,9 +205,11 @@ def check_step(step) -> dict:
         action = value.get("action")
         if "action" in value and action not in ("hover", "click", "tap"):
             raise ValueError(f"pointer: action is hover, click or tap: {step!r}")
-        selector, preset = value.get("selector"), value.get("preset", "finger" if action in ("click", "tap") else "arrow")
-        if not isinstance(selector, str) or not selector.strip() or not isinstance(preset, str) or preset not in POINTER_ICONS:
-            raise ValueError(f"pointer: selector must be nonempty and preset is arrow, finger or callout: {step!r}")
+        selector, preset = value.get("selector"), value.get("preset", "auto" if action == "hover" else "finger" if action else "arrow")
+        if not isinstance(selector, str) or not selector.strip() or not isinstance(preset, str) or preset not in (*POINTER_ICONS, "auto"):
+            raise ValueError(f"pointer: selector must be nonempty and preset is arrow, finger, callout or auto: {step!r}")
+        if preset == "auto" and action is None:
+            raise ValueError(f"pointer: auto requires an observed action: {step!r}")
         if preset == "callout":
             label = value.get("label")
             if not isinstance(label, str) or not label.strip() or len(label) > 40 or any(
@@ -646,6 +649,24 @@ _POINTER_OBSERVER = """(el, action) => {
 }"""
 
 
+def observed_pointer_asset(pointer: dict, event: dict) -> dict:
+    """Resolve BTK's automatic contact marker using PSWB's existing callout.
+
+    CSS cursor images can include arbitrary URLs; only the fallback keyword
+    is displayed, never the image URL or a claim to reproduce its OS glyph.
+    """
+    asset = {k: v for k, v in pointer.items() if k not in ("selector", "action")}
+    if asset["preset"] == "auto":
+        cursor = event.get("cursor")
+        keyword = cursor.rsplit(",", 1)[-1].strip() if isinstance(cursor, str) else ""
+        # Computed CSS cursor keywords are short ASCII words/hyphenated
+        # identifiers. Do not echo custom image data in the GIF.
+        if not re.fullmatch(r"[a-z][a-z-]{0,19}", keyword):
+            keyword = "unknown"
+        asset = {"preset": "callout", "label": f"{pointer['action']}: {keyword}"}
+    return {**asset, **event["position"]}
+
+
 def observe_pointer(page, pointer: dict) -> tuple[str, dict | None, dict]:
     """Perform native locator input; mark only an observed event in the same document.
 
@@ -686,8 +707,9 @@ def observe_pointer(page, pointer: dict) -> tuple[str, dict | None, dict]:
                         width: v?.width ?? innerWidth, height: v?.height ?? innerHeight}; }""")
                 if source and source["input"] == input_type and event["viewport"] == current:
                     record["status"] = "observed"
-                    asset = {k: v for k, v in pointer.items() if k not in ("selector", "action")}
-                    return f"{POINTER_ICONS[asset['preset']]} {action} {selector}", {**asset, **event["position"]}, record
+                    asset = observed_pointer_asset(pointer, event)
+                    record["marker"] = asset
+                    return f"{POINTER_ICONS[asset['preset']]} {action} {selector}", asset, record
                 if event["viewport"] != current:
                     record["status"] = "viewport_changed"
         return f"{action} {selector} ({record['status']})", None, record
@@ -1031,8 +1053,6 @@ def record(out: Path, shots: list[dict], *, serve_dir: Path | None = None, width
                                 pointer_actions.append({"step": group, **observed})
                                 if asset is not None:
                                     extra["pointer"] = asset
-                                else:
-                                    errors.append(f"pointer step {group}: {observed['status']}")
                             elif "pointer" in step:
                                 note, extra["pointer"] = point_at(page, step["pointer"])
                             else:
@@ -1060,6 +1080,15 @@ def record(out: Path, shots: list[dict], *, serve_dir: Path | None = None, width
                             layouts.append({"step": number, "ok": False, "complete": False, "frames": 0,
                                             "failed": ["not_run"], **options})
                             errors.append(f"layout step {number}: not_run")
+                    # Missing input evidence cannot be waived by the page-error allowlist.
+                    completed_pointers = {row["step"] for row in pointer_actions}
+                    for number, planned in enumerate(shot["steps"], 1):
+                        value = planned.get("pointer")
+                        if value and "action" in value and number not in completed_pointers:
+                            pointer_actions.append({"step": number, "action": value["action"],
+                                                    "selector": value["selector"], "events": [], "status": "not_completed"})
+                    errors.extend(f"pointer step {row['step']}: {row['status']}"
+                                  for row in pointer_actions if row["status"] != "observed")
                     ok = not errors
                     for item in captures.items:
                         note = item.pop("note")
