@@ -852,12 +852,33 @@ def test_pointer_step_validation(tmp_path, monkeypatch):
 
 
 def test_pointer_action_validation():
-    for action, preset in (("hover", "arrow"), ("click", "finger"), ("tap", "finger")):
+    for action, preset in (("hover", "auto"), ("click", "finger"), ("tap", "finger")):
         assert eg.check_step({"pointer": {"selector": "#save", "action": action}}) == {
             "pointer": {"selector": "#save", "action": action, "preset": preset}}
+    with pytest.raises(ValueError, match="auto requires"):
+        eg.check_step({"pointer": {"selector": "#save", "preset": "auto"}})
+    for action in ("hover", "click", "tap"):
+        for preset in ("auto", "arrow", "finger"):
+            pointer = {"selector": "#save", "action": action, "preset": preset}
+            assert eg.check_step({"pointer": pointer}) == {"pointer": pointer}
     for action in ("", "eval", "drag", True, None, [], {}):
         with pytest.raises(ValueError, match="pointer: action"):
             eg.check_step({"pointer": {"selector": "#save", "action": action}})
+
+
+@pytest.mark.parametrize(("cursor", "keyword"), [
+    ("help", "help"), ("pointer", "pointer"), ("text", "text"), ("not-allowed", "not-allowed"),
+    ("auto", "auto"), ("crosshair", "crosshair"), ('url("secret.png"), help', "help"),
+    ('url("data:image/png;base64,abc=="),  pointer', "pointer"), (None, "unknown"),
+    ("not a keyword", "unknown"),
+])
+def test_observed_pointer_asset(cursor, keyword):
+    event = {"cursor": cursor, "position": {"x": 0.25, "y": 0.5}}
+    pointer = {"selector": "#save", "action": "hover", "preset": "auto"}
+    assert eg.observed_pointer_asset(pointer, event) == {
+        "preset": "callout", "label": f"hover: {keyword}", "x": 0.25, "y": 0.5}
+    assert eg.observed_pointer_asset({**pointer, "preset": "arrow"}, event) == {
+        "preset": "arrow", "x": 0.25, "y": 0.5}
 
 
 @pytest.mark.browser
@@ -898,6 +919,7 @@ def test_native_pointer_action_observes_real_button_reaction(tmp_path, browser_n
         receipt = json.loads(out.with_suffix(".json").read_text(encoding="utf-8"))
         (observed,) = receipt["shots"][0]["pointer_actions"]
         assert observed["step"] == 2 and observed["action"] == action and observed["status"] == "observed"
+        assert observed["marker"]["preset"] == "finger"
         down = next(e for e in observed["events"] if e["event"] == "pointerdown")
         click = next(e for e in observed["events"] if e["event"] == "click")
         assert down["input"] == ("touch" if action == "tap" else "mouse")
@@ -911,29 +933,53 @@ def test_native_pointer_action_observes_real_button_reaction(tmp_path, browser_n
 def test_native_pointer_hover_and_navigation_are_distinguished(tmp_path, browser_name, monkeypatch):
     pytest.importorskip("pysaiyanweboo")
     (tmp_path / "index.html").write_text(
-        """<!doctype html><meta charset=utf-8><style>a{display:block;margin:80px;width:100px;height:48px;cursor:crosshair}
-        a:hover{background:lime}</style><a id=next href="/next.html">next</a>""", encoding="utf-8")
+        """<!doctype html><meta charset=utf-8><style>a{display:block;margin:80px;width:100px;height:48px;cursor:default}
+        a:hover{background:lime;cursor:help}</style><a id=next href="/next.html">next</a>""", encoding="utf-8")
     (tmp_path / "next.html").write_text("<!doctype html><p>next document</p>", encoding="utf-8")
     original_send = eg.send
     def inspect(kernel, items, transfer):
         assert items[1]["pointer"]["preset"] == "arrow"
-        assert "pointer" not in items[2]
+        marker = items[2]["pointer"]
+        assert marker["preset"] == "callout" and marker["label"] == "hover: help"
+        assert marker["x"] == pytest.approx(items[1]["pointer"]["x"], abs=0.002)
+        assert marker["y"] == pytest.approx(items[1]["pointer"]["y"], abs=0.002)
+        assert "pointer" not in items[3] and "pointer" not in items[4]
         original_send(kernel, items, transfer)
     monkeypatch.setattr(eg, "send", inspect)
-    steps = [{"pointer": {"selector": "#next", "action": "hover"}},
+    steps = [{"pointer": "#next"}, {"pointer": {"selector": "#next", "action": "hover"}},
+             {"eval": "(() => {if (!document.querySelector(\'#next\').matches(\':hover\')) throw Error(\'hover did not react\');})()"},
              {"pointer": {"selector": "#next", "action": "click"}}]
     out = tmp_path / "navigation.gif"
-    raw = [{"url": "/index.html", "steps": steps}]
+    raw = [{"url": "/index.html", "steps": steps, "allow": ["document_changed"]}]
     assert eg.main([str(out), "--browser", browser_name, "--serve", str(tmp_path),
                     "--width", "480", "--height", "480", "--plan", str(_plan(tmp_path, raw))]) == 1
     shot = json.loads(out.with_suffix(".json").read_text(encoding="utf-8"))["shots"][0]
     hover, navigation = shot["pointer_actions"]
     assert hover["status"] == "observed"
     assert hover["events"][-1]["event"] == "pointermove"
-    assert hover["events"][-1]["cursor"] == "crosshair"
-    assert navigation["status"] == "document_changed"
-    assert "pointer step 2: document_changed" in shot["errors"]
+    assert hover["events"][-1]["cursor"] == "help"
+    assert hover["marker"]["label"] == "hover: help"
+    assert "marker" not in navigation and navigation["status"] == "document_changed"
+    assert "pointer step 4: document_changed" in shot["errors"]
+    assert not shot["allowed"]
     assert shot["status"] == "fail"
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize("browser_name", ["chromium", "firefox", "webkit"])
+def test_pointer_action_not_completed_cannot_be_waived(tmp_path, browser_name):
+    pytest.importorskip("pysaiyanweboo")
+    (tmp_path / "index.html").write_text("<!doctype html><button id=save>Save</button>", encoding="utf-8")
+    steps = [{"eval": "() => {throw Error('fixture stops');}"},
+             {"pointer": {"selector": "#save", "action": "hover"}}]
+    raw = [{"url": "/index.html", "steps": steps, "allow": ["fixture stops", "not_completed"]}]
+    out = tmp_path / "incomplete.gif"
+    assert eg.main([str(out), "--browser", browser_name, "--serve", str(tmp_path),
+                    "--width", "480", "--height", "480", "--plan", str(_plan(tmp_path, raw))]) == 1
+    shot = json.loads(out.with_suffix(".json").read_text(encoding="utf-8"))["shots"][0]
+    assert shot["pointer_actions"] == [{"step": 2, "action": "hover", "selector": "#save",
+                                        "events": [], "status": "not_completed"}]
+    assert "pointer step 2: not_completed" in shot["errors"]
 
 
 def test_cli_usage_errors_exit_2(capsys):
