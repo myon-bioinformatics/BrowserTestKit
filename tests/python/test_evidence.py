@@ -982,6 +982,69 @@ def test_pointer_action_not_completed_cannot_be_waived(tmp_path, browser_name):
     assert "pointer step 2: not_completed" in shot["errors"]
 
 
+
+@pytest.mark.browser
+@pytest.mark.parametrize("browser_name", ["chromium", "firefox", "webkit"])
+def test_native_pointer_departure_and_occlusion(tmp_path, browser_name, monkeypatch):
+    pytest.importorskip("pysaiyanweboo")
+    (tmp_path / "index.html").write_text(
+        """<!doctype html><meta charset=utf-8><style>
+        button{position:absolute;top:60px;width:100px;height:48px}
+        #save{left:40px;cursor:help}#away{left:180px;cursor:crosshair}
+        #cover{position:fixed;inset:0;background:#ddd;z-index:1}
+        </style><button id=save>Save</button><button id=away>Away</button>
+        <output id=result>0</output><div id=cover hidden></div>
+        <script>document.addEventListener('click', e => {
+            if (e.isTrusted) document.querySelector('#result').textContent = '1';
+        });</script>""", encoding="utf-8")
+    original_send = eg.send
+    def inspect(kernel, items, transfer):
+        markers = [item["pointer"] for item in items if "pointer" in item]
+        assert [m["label"] for m in markers] == ["hover: help", "hover: crosshair"]
+        assert markers[0]["x"] < markers[1]["x"]
+        assert "pointer" not in items[-1]
+        original_send(kernel, items, transfer)
+    monkeypatch.setattr(eg, "send", inspect)
+    original_observe = eg.observe_pointer
+    after_attempt = []
+    def observe(page, pointer):
+        if pointer["action"] != "click":
+            return original_observe(page, pointer)
+        # Bound the real Playwright actionability wait; do not force input.
+        page.set_default_timeout(1000)
+        try:
+            return original_observe(page, pointer)
+        finally:
+            after_attempt.append(page.locator("#result").text_content())
+    monkeypatch.setattr(eg, "observe_pointer", observe)
+    steps = [
+        {"pointer": {"selector": "#save", "action": "hover"}},
+        {"eval": "() => {if (!document.querySelector('#save').matches(':hover')) throw Error('no contact');}"},
+        {"pointer": {"selector": "#away", "action": "hover"}},
+        {"eval": """() => {
+            const save = document.querySelector('#save'), away = document.querySelector('#away');
+            if (save.matches(':hover') || !away.matches(':hover')) throw Error('no departure');
+            document.querySelector('#cover').hidden = false;
+            const r = save.getBoundingClientRect();
+            if (document.elementFromPoint(r.x+r.width/2, r.y+r.height/2).id !== 'cover')
+                throw Error('fixture is not occluded');
+        }"""},
+        {"pointer": {"selector": "#save", "action": "click"}},
+    ]
+    raw = [{"url": "/index.html", "steps": steps, "allow": ["TimeoutError", "not_completed"]}]
+    out = tmp_path / "occluded.gif"
+    assert eg.main([str(out), "--browser", browser_name, "--serve", str(tmp_path),
+                    "--width", "480", "--height", "480", "--plan", str(_plan(tmp_path, raw))]) == 1
+    shot = json.loads(out.with_suffix(".json").read_text(encoding="utf-8"))["shots"][0]
+    first, away, blocked = shot["pointer_actions"]
+    assert first["status"] == away["status"] == "observed"
+    assert blocked == {"step": 5, "action": "click", "selector": "#save",
+                       "events": [], "status": "not_completed"}
+    assert "pointer step 5: not_completed" in shot["errors"]
+    assert after_attempt == ["0"]
+    assert shot["status"] == "fail"
+
+
 def test_cli_usage_errors_exit_2(capsys):
     with pytest.raises(SystemExit) as exit_info:
         eg.main(["out.gif"])
