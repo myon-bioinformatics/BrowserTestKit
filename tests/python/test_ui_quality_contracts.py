@@ -591,11 +591,21 @@ def test_contrast_contract_on_fragments(browsers, browser_name, size):
                 ("svg-text", "svg_text", '1 text element(s), e.g. section#svg-text > svg > text "SVG の文字"'),
                 ("file-input", "file_input", '1 text element(s), e.g. section#file-input > input "file input"')):
             assert _record(page, "contrast", scope)["not_checked"][key] == want, (scope, key)
-        # a first letter that differs only by -webkit-text-fill-color is seen where the engine reports it for the pseudo-element (not Chromium)
+        # Engines can change which properties ::first-letter accepts. When the
+        # vendor-only fill stays at the inherited value, the ordinary text is judged.
+        normal_ink, first_ink = page.locator("#first-fill .fx").evaluate("""el => [
+            getComputedStyle(el).webkitTextFillColor,
+            getComputedStyle(el, '::first-letter').webkitTextFillColor,
+        ]""")
+        assert first_ink in (normal_ink, "rgb(238, 238, 238)")
         fill = _record(page, "contrast", "first-fill")
-        assert (set(fill.get("not_checked", {})) == set()) == (browser_name == "chromium"), fill
-        if browser_name != "chromium":
-            assert fill["not_checked"]["first_letter"] == '1 text element(s), e.g. section#first-fill > p.fx "塗りだけ薄い先頭の一字"'
+        if first_ink != normal_ink:
+            assert fill["not_checked"] == {
+                "first_letter": '1 text element(s), e.g. section#first-fill > p.fx "塗りだけ薄い先頭の一字"',
+            }
+        else:
+            assert not fill.get("not_checked") and fill["status"] == "pass", fill
+            assert fill["counts"]["observed"] == 1, fill
         assert _record(page, "contrast", "lg-14pt")["checks"][2]["detail"] == "1 judged, 0 below 3:1"          # 14pt bold is large
         assert _record(page, "contrast", "long")["checks"][1]["detail"].split('"')[1] == "0123456789" * 4          # 40 characters of the text
         assert _record(page, "contrast", "thin")["checks"][1]["detail"].startswith("2 judged, 2 below 4.5:1: ")
