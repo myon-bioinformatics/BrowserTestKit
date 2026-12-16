@@ -343,5 +343,45 @@ def test_dom_order_preserves_mixed_slots_and_rejects_lost_restoration():
             lp.restore_variant(page, undo)
 
 
+@pytest.mark.browser
+def test_css_order_restores_priority_and_preserves_unrelated_styles():
+    from playwright.sync_api import Error, sync_playwright
+
+    html = ('<style>#row {display:flex} #c {order:20 !important}</style>'
+            '<div id="row"><button id="a" style="order: 5 !important; color: red">A</button>'
+            '<button id="b">B</button><button id="c" style="">C</button></div>')
+    buttons = [{"locator": f"id:{name}"} for name in "abc"]
+    snapshot = ("() => Array.from(document.querySelectorAll('#row button')).map(e => ["
+                "e.style.getPropertyValue('order'), e.style.getPropertyPriority('order'), "
+                "e.hasAttribute('style'), getComputedStyle(e).order])")
+    with sync_playwright() as pw, pw.chromium.launch() as browser:
+        page = browser.new_page()
+        for width in (320, 1280):
+            page.set_viewport_size({"width": width, "height": 640})
+            for theme in ("light", "dark"):
+                page.emulate_media(color_scheme=theme)
+                for order in itertools.permutations(range(3)):
+                    page.set_content(html)
+                    original = page.evaluate(snapshot)
+                    undo = lp.apply_variant(page, {"css_order": list(order)}, buttons)
+                    assert [int(row[3]) for row in page.evaluate(snapshot)] == [
+                        order.index(i) for i in range(3)]
+                    lp.restore_variant(page, undo)
+                    assert page.evaluate(snapshot) == original
+        page.set_content(html)
+        undo = lp.apply_variant(page, {"css_order": "reverse"}, buttons)
+        page.locator("#b").evaluate("(e) => e.style.color = 'blue'")
+        lp.restore_variant(page, undo)
+        assert page.locator("#b").evaluate("(e) => e.style.color") == "blue"
+        for change in ("e => e.remove()", "e => e.style.order = '77'"):
+            page.set_content(html)
+            undo = lp.apply_variant(page, {"css_order": "reverse"}, buttons)
+            page.locator("#b").evaluate(change)
+            changed = page.evaluate(snapshot)
+            with pytest.raises(Error, match="CSS order changed before restoration"):
+                lp.restore_variant(page, undo)
+            assert page.evaluate(snapshot) == changed
+
+
 if __name__ == "__main__":
     unittest.main()
