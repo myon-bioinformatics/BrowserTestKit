@@ -1025,7 +1025,7 @@ def record(out: Path, shots: list[dict], *, serve_dir: Path | None = None, width
                         step_dict, index=group_num, total=len(shot["steps"]), viewport=f"{w}x{h}",
                         note=note, ok=ok, pointer_asset=pointer_asset, layout_check=layout_check,
                     )
-                    page.evaluate(input_hud.hud_mount_js(hud_state))
+                    input_hud.mount_observed_hud(page, hud_state)
 
                 def clean_still(what: str, png: bytes) -> None:
                     if stills is None:
