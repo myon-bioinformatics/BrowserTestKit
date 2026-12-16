@@ -364,3 +364,32 @@ def test_standalone_hud_json_remains_inert_and_round_trips(label):
     assert json.loads(payload) == state
     assert doc.count("</script>") == 1
     assert "<span id=hud-inert-marker>" not in doc
+
+
+def test_mouse_displacement_requires_two_observations_in_one_viewport():
+    pointer = {"selector": "#save", "action": "hover"}
+    move = {"event": "pointermove", "input": "mouse", "target": "button", "buttons": 0,
+            "position": {"x": 0.1, "y": 0.2}, "client": {"x": 32, "y": 64},
+            "viewport": {"x": 0, "y": 0, "width": 320, "height": 320}, "cursor": "help"}
+    first = {**pointer, "events": [move], "status": "observed"}
+    end = {**move, "position": {"x": 0.8, "y": 0.5}, "client": {"x": 256, "y": 160}}
+    last = {**first, "events": [end]}
+
+    def project(previous, current=last):
+        return input_hud.state_from_gif_step({"pointer": pointer}, ok=True, pointer_record=current,
+                                             previous_pointer=previous)
+
+    state = project(first)
+    assert state["mouse"]["move_from"] == [0.1, 0.2]
+    assert not state["mouse"]["dragging"] and state["mouse"]["drag_from"] is None
+    assert '<line x1="572.0" y1="93.2" x2="712.0" y2="140.0" stroke="#80deea"' in input_hud.render_hud_svg(state)
+    click = {**first, "action": "click", "events": [{**move, "event": "pointerdown", "buttons": 1},
+                                                     {**move, "event": "click"}]}
+    assert project(click)["mouse"]["move_from"] == [0.1, 0.2]
+    for previous in (None, last, {**first, "status": "document_changed"}, {**first, "action": "tap"},
+                     {**first, "events": [{**move, "buttons": 1}]},
+                     {**first, "events": [{**move, "viewport": {"width": 640}}]}):
+        assert project(previous)["mouse"]["move_from"] is None
+    assert project(first, {**last, "status": "not_observed"})["mouse"]["move_from"] is None
+    with pytest.raises(ValueError, match="move_from"):
+        input_hud.validate_state({"mouse": {"move_from": [0, float("nan")]}})

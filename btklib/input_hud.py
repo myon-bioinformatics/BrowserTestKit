@@ -196,6 +196,7 @@ def default_state() -> dict[str, Any]:
             "wheel_dy": 0.0,
             "dragging": False,
             "drag_from": None,
+            "move_from": None,
             "cursor": "unknown",
         },
         "touch": {"active": False, "gesture": None, "points": []},
@@ -285,13 +286,15 @@ def validate_state(raw: dict[str, Any]) -> dict[str, Any]:
         dragging = m.get("dragging", False)
         if not isinstance(dragging, bool):
             raise ValueError("mouse.dragging must be a boolean")
-        drag_from = m.get("drag_from")
-        if drag_from is not None:
-            if (not isinstance(drag_from, (list, tuple)) or len(drag_from) != 2
-                    or not all(_is_finite_number(v) for v in drag_from)
-                    or not (0.0 <= float(drag_from[0]) <= 1.0 and 0.0 <= float(drag_from[1]) <= 1.0)):
-                raise ValueError("mouse.drag_from must be [norm_x, norm_y] in [0, 1] or null")
-            drag_from = [float(drag_from[0]), float(drag_from[1])]
+        def origin(key):
+            point = m.get(key)
+            if point is None:
+                return None
+            if (not isinstance(point, (list, tuple)) or len(point) != 2
+                    or not all(_is_finite_number(v) and 0 <= v <= 1 for v in point)):
+                raise ValueError(f"mouse.{key} must be [norm_x, norm_y] in [0, 1] or null")
+            return list(map(float, point))
+
         cursor = m.get("cursor", "unknown")
         if not isinstance(cursor, str) or not re.fullmatch(r"[a-z][a-z-]{0,24}", cursor):
             raise ValueError(f"mouse.cursor must be a CSS cursor keyword: {cursor!r}")
@@ -304,7 +307,8 @@ def validate_state(raw: dict[str, Any]) -> dict[str, Any]:
             "wheel_dx": wheel_dx,
             "wheel_dy": wheel_dy,
             "dragging": dragging,
-            "drag_from": drag_from,
+            "drag_from": origin("drag_from"),
+            "move_from": origin("move_from"),
             "cursor": cursor,
         }
 
@@ -554,6 +558,7 @@ def state_from_gif_step(
     note: str = "",
     ok: bool | None = None,
     pointer_record: dict[str, Any] | None = None,
+    previous_pointer: dict[str, Any] | None = None,
     layout_check: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Project completed actions and their browser receipts. A plan alone is pending."""
@@ -588,6 +593,12 @@ def state_from_gif_step(
                     state["touch"].update(active=True, gesture=gesture,
                                           points=[{"id": event["pointer_id"], "norm_x": x, "norm_y": y}])
                 else:
+                    previous = previous_pointer or {}
+                    if previous.get("status") == "observed" and previous.get("action") in ("hover", "click"):
+                        prior = pointer_event(previous["action"], previous.get("events", []))
+                        if (prior and event.get("viewport") and prior.get("viewport") == event["viewport"]
+                                and prior["position"] != event["position"]):
+                            state["mouse"]["move_from"] = [prior["position"][k] for k in ("x", "y")]
                     client = event["client"]
                     state["mouse"].update(x=client["x"], y=client["y"], norm_x=x, norm_y=y,
                                           cursor=cursor_keyword(event.get("cursor")),
@@ -714,15 +725,6 @@ def render_hud_svg(state: dict[str, Any], *, width: int = 780, height: int = 270
     # Cursor point & drag trail on pad
     cx = pad_x + 14 + mouse["norm_x"] * (pad_w - 28)
     cy = pad_y + 14 + mouse["norm_y"] * (pad_h - 28)
-    if mouse["dragging"] and mouse["drag_from"]:
-        fx = pad_x + 14 + mouse["drag_from"][0] * (pad_w - 28)
-        fy = pad_y + 14 + mouse["drag_from"][1] * (pad_h - 28)
-        parts.append(
-            f'<line x1="{fx:.1f}" y1="{fy:.1f}" x2="{cx:.1f}" y2="{cy:.1f}" '
-            f'stroke="#ffd54f" stroke-width="2.5" stroke-dasharray="4 3"/>'
-        )
-        parts.append(f'<circle cx="{fx:.1f}" cy="{fy:.1f}" r="4" fill="#ffd54f" opacity="0.7"/>')
-
     # Mouse body centered around (pad_x + 114, pad_y + 92) or at cursor dot
     mx, my = pad_x + pad_w / 2, pad_y + pad_h / 2
     left_fill = "#f7c948" if "left" in mouse["buttons"] else "#eceae2"
@@ -736,6 +738,17 @@ def render_hud_svg(state: dict[str, Any], *, width: int = 780, height: int = 270
     if mouse["wheel_dy"] != 0:
         w_arrow = "↓" if mouse["wheel_dy"] > 0 else "↑"
         parts.append(f'<text x="{mx:.1f}" y="{my + 16:.1f}" text-anchor="middle" fill="#1c1f24" font-size="14" font-weight="700">{w_arrow}</text>')
+
+    start = mouse["drag_from"] if mouse["dragging"] else mouse["move_from"]
+    if start and (mouse["dragging"] or mouse["cursor"] != "unknown"):
+        color = "#ffd54f" if mouse["dragging"] else "#80deea"
+        fx = pad_x + 14 + start[0] * (pad_w - 28)
+        fy = pad_y + 14 + start[1] * (pad_h - 28)
+        parts.append(
+            f'<line x1="{fx:.1f}" y1="{fy:.1f}" x2="{cx:.1f}" y2="{cy:.1f}" '
+            f'stroke="{color}" stroke-width="2.5" stroke-dasharray="4 3"/>'
+        )
+        parts.append(f'<circle cx="{fx:.1f}" cy="{fy:.1f}" r="4" fill="{color}" opacity="0.7"/>')
 
     # Cursor coordinate dot
     if mouse["cursor"] != "unknown":
