@@ -82,6 +82,7 @@ class _FakePage:
         self.mouse = _FakeMouse(self)
         self.touchscreen = None
         self.undo_calls = []
+        self.class_snapshots = []
 
     def locator(self, selector):
         return _FakeLocator(self, selector)
@@ -111,23 +112,19 @@ class _FakePage:
             return False
         if "entries.sort" in script:
             return {"local": {"keys": 0, "fingerprint": "fnv1a32:00000000"}, "session": None}
+        if "classList.add" in script and isinstance(arg, list):
+            self.class_snapshots.append(self.classes.copy())
+            self.classes.update(arg[1])
+            self.classes.difference_update(arg[2])
+            return "class-token"
         if "window.__btkLpSaved" in script and isinstance(arg, list):
             return "tok-1"
         if "delete window.__btkLpSaved" in script:
-            self.undo_calls.append(arg)
+            if arg == "class-token":
+                self.classes = self.class_snapshots.pop()
+            else:
+                self.undo_calls.append(arg)
             return True
-        if "classList.add" in script and isinstance(arg, list):
-            for c in arg[1]:
-                self.classes.add(c)
-            for c in arg[2]:
-                self.classes.discard(c)
-            return {"selector": ":root", "added": list(arg[1]), "removed": list(arg[2])}
-        if "classList.remove" in script and isinstance(arg, dict):
-            for c in arg.get("added", ()):
-                self.classes.discard(c)
-            for c in arg.get("removed", ()):
-                self.classes.add(c)
-            return None
         return None
 
 
@@ -407,6 +404,46 @@ def test_combined_layout_failure_restores_completed_steps():
                 ("reorder", "missing-token"),
             ])
         assert page.viewport_size == {"width": 800, "height": 600}
+
+
+@pytest.mark.browser
+def test_class_restoration_uses_original_node_and_rejects_stale_state():
+    from playwright.sync_api import Error, sync_playwright
+
+    cases = (
+        ('<div id="a" class="original"></div>', ".original", ["changed"], ["original"]),
+        ('<div id="a"></div>', "#a", ["both"], ["both"]),
+        ('<div id="a"></div>', "#a", ["temp"], []),
+        ('<div id="a" class="x  y"></div>', "#a", ["temp"], ["x"]),
+    )
+    with sync_playwright() as pw, pw.chromium.launch() as browser:
+        page = browser.new_page()
+        for width in (320, 1280):
+            page.set_viewport_size({"width": width, "height": 640})
+            for theme in ("light", "dark"):
+                page.emulate_media(color_scheme=theme)
+                for html, selector, added, removed in cases:
+                    page.set_content(html)
+                    before = page.locator("#a").get_attribute("class")
+                    undo = lp.apply_variant(page, {
+                        "class_target": selector, "add_class": added, "remove_class": removed,
+                    }, [])
+                    lp.restore_variant(page, undo)
+                    assert page.locator("#a").get_attribute("class") == before
+
+        for change in ("e => e.remove()", "e => e.classList.add('external')",
+                       "e => e.replaceWith(e.cloneNode(true))"):
+            page.set_content(cases[0][0])
+            undo = lp.apply_variant(page, {
+                "class_target": "#a", "add_class": ["changed"], "remove_class": ["original"],
+            }, [])
+            page.locator("#a").evaluate(change)
+            changed = page.locator("body").inner_html()
+            with pytest.raises(Error, match="layout class changed before restoration"):
+                lp.restore_variant(page, undo)
+            assert page.locator("body").inner_html() == changed
+            with pytest.raises(RuntimeError, match="restoration token missing"):
+                lp.restore_variant(page, undo)
 
 
 @pytest.mark.browser
