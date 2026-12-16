@@ -30,9 +30,9 @@ from typing import Any
 SCHEMA = "btk-input-hud/1"
 
 VALID_TOAST_STATUSES = ("ok", "fail", "warn", "pending")
-VALID_NETWORK_MODES = ("online", "offline", "latency", "http-error")
-VALID_COLOR_SCHEMES = ("light", "dark")
-VALID_IME_MODES = ("alnum", "hankaku", "zenkaku", "kana")
+VALID_NETWORK_MODES = ("unknown", "online", "offline", "latency", "http-error")
+VALID_COLOR_SCHEMES = ("unknown", "light", "dark")
+VALID_IME_MODES = ("unknown", "alnum", "hankaku", "zenkaku", "kana")
 VALID_MOUSE_BUTTONS = ("left", "middle", "right")
 VALID_HIT_STATUSES = ("hit", "occluded", "miss")
 
@@ -185,7 +185,7 @@ def default_state() -> dict[str, Any]:
         "test_only": True,
         "keys": [],
         "shortcut": None,
-        "ime": {"mode": "alnum", "composing": False, "text": ""},
+        "ime": {"mode": "unknown", "composing": False, "text": ""},
         "mouse": {
             "x": 0.0,
             "y": 0.0,
@@ -196,19 +196,19 @@ def default_state() -> dict[str, Any]:
             "wheel_dy": 0.0,
             "dragging": False,
             "drag_from": None,
-            "cursor": "default",
+            "cursor": "unknown",
         },
         "touch": {"active": False, "gesture": None, "points": []},
         "focus": {"selector": None, "role": None, "tag": None, "name": None, "frame": None},
-        "nav": {"url": None, "can_back": False, "can_forward": False, "viewport": "1280x800"},
+        "nav": {"url": None, "can_back": False, "can_forward": False, "viewport": "unknown"},
         "toast": {"status": "pending", "label": "待機中", "detail": ""},
         "scenario": {
-            "network": "online",
+            "network": "unknown",
             "latency_ms": 0,
             "http_status": None,
-            "color_scheme": "light",
-            "reduced_motion": False,
-            "locale": "ja-JP",
+            "color_scheme": "unknown",
+            "reduced_motion": None,
+            "locale": None,
         },
         "hit_test": {"status": None, "target": None, "actual": None},
         "step": {"index": 0, "total": 0, "action": None, "settle_quiet": None, "dialog": None},
@@ -252,7 +252,7 @@ def validate_state(raw: dict[str, Any]) -> dict[str, Any]:
         ime = raw["ime"]
         if not isinstance(ime, dict):
             raise ValueError("ime must be an object")
-        mode = ime.get("mode", "alnum")
+        mode = ime.get("mode", "unknown")
         if mode not in VALID_IME_MODES:
             raise ValueError(f"ime.mode must be one of {VALID_IME_MODES}: {mode!r}")
         composing = ime.get("composing", False)
@@ -292,7 +292,7 @@ def validate_state(raw: dict[str, Any]) -> dict[str, Any]:
                     or not (0.0 <= float(drag_from[0]) <= 1.0 and 0.0 <= float(drag_from[1]) <= 1.0)):
                 raise ValueError("mouse.drag_from must be [norm_x, norm_y] in [0, 1] or null")
             drag_from = [float(drag_from[0]), float(drag_from[1])]
-        cursor = m.get("cursor", "default")
+        cursor = m.get("cursor", "unknown")
         if not isinstance(cursor, str) or not re.fullmatch(r"[a-z][a-z-]{0,24}", cursor):
             raise ValueError(f"mouse.cursor must be a CSS cursor keyword: {cursor!r}")
         state["mouse"] = {
@@ -356,7 +356,7 @@ def validate_state(raw: dict[str, Any]) -> dict[str, Any]:
             "url": n.get("url"),
             "can_back": can_back,
             "can_forward": can_forward,
-            "viewport": n.get("viewport", "1280x800"),
+            "viewport": n.get("viewport", "unknown"),
         }
 
     if "toast" in raw and raw["toast"] is not None:
@@ -376,7 +376,7 @@ def validate_state(raw: dict[str, Any]) -> dict[str, Any]:
         sc = raw["scenario"]
         if not isinstance(sc, dict):
             raise ValueError("scenario must be an object")
-        network = sc.get("network", "online")
+        network = sc.get("network", "unknown")
         if network not in VALID_NETWORK_MODES:
             raise ValueError(f"scenario.network must be one of {VALID_NETWORK_MODES}: {network!r}")
         latency_ms = sc.get("latency_ms", 0)
@@ -385,13 +385,13 @@ def validate_state(raw: dict[str, Any]) -> dict[str, Any]:
         http_status = sc.get("http_status")
         if http_status is not None and (type(http_status) is not int or http_status < 100 or http_status > 599):
             raise ValueError("scenario.http_status must be an HTTP status code or null")
-        color_scheme = sc.get("color_scheme", "light")
+        color_scheme = sc.get("color_scheme", "unknown")
         if color_scheme not in VALID_COLOR_SCHEMES:
             raise ValueError(f"scenario.color_scheme must be one of {VALID_COLOR_SCHEMES}")
-        reduced_motion = sc.get("reduced_motion", False)
-        if not isinstance(reduced_motion, bool):
-            raise ValueError("scenario.reduced_motion must be a boolean")
-        locale = sc.get("locale", "ja-JP")
+        reduced_motion = sc.get("reduced_motion")
+        if reduced_motion is not None and not isinstance(reduced_motion, bool):
+            raise ValueError("scenario.reduced_motion must be a boolean or null")
+        locale = sc.get("locale")
         if locale is not None and not isinstance(locale, str):
             raise ValueError("scenario.locale must be a string or null")
         state["scenario"] = {
@@ -448,9 +448,6 @@ def state_from_observe_step(step_entry: dict[str, Any], *, index: int = 1, total
         raise ValueError("observe step action must be a non-empty string")
     state = default_state()
     state["step"].update(index=index, total=total, action=action)
-    # Observe snapshots do not contain cursor coordinates or computed cursor CSS.
-    state["mouse"]["cursor"] = "unknown"
-    state["nav"]["viewport"] = "unknown"
     url = step_entry.get("url_after")
     if isinstance(url, str):
         state["nav"]["url"] = url
@@ -504,89 +501,106 @@ def states_from_observe_run(run_doc: dict[str, Any]) -> list[dict[str, Any]]:
             for i, step in enumerate(steps, 1)]
 
 
+def cursor_keyword(cursor: Any) -> str:
+    """Retain only the CSS fallback keyword, never a cursor image URL."""
+    keyword = cursor.rsplit(",", 1)[-1].strip() if isinstance(cursor, str) else ""
+    return keyword if re.fullmatch(r"[a-z][a-z-]{0,19}", keyword) else "unknown"
+
+
+def pointer_event(action: str, events: list[dict]) -> dict | None:
+    """Match a move, mouse click or touch release to the observed input in order."""
+    if (action not in ("hover", "click", "tap") or not isinstance(events, list)
+            or not all(isinstance(event, dict) for event in events)):
+        return None
+    expected = {"hover": "pointermove", "click": "click", "tap": "pointerup"}[action]
+    i = next((i for i in reversed(range(len(events))) if events[i].get("event") == expected), None)
+    if i is None:
+        return None
+    event = events[i]
+    source = event if action == "hover" else next(
+        (e for e in reversed(events[:i]) if e.get("event") == "pointerdown"), {})
+    # WebKit emits a separate compatibility mouse click after a real touch.
+    # Use the matched touch release, never that click, for the tap marker.
+    if action == "tap":
+        if (source.get("input") != "touch" or event.get("input") != "touch"
+                or type(source.get("pointer_id")) is not int or type(event.get("pointer_id")) is not int
+                or source["pointer_id"] != event["pointer_id"] or event.get("same_target") is not True
+                or source.get("target") != event.get("target") or event.get("buttons") != 0):
+            return None
+    # Older engines may expose a click as MouseEvent without pointerType.
+    elif source.get("input") != "mouse" or event.get("input") not in (None, "mouse"):
+        return None
+    position = event.get("position")
+    client = event.get("client")
+    if (all(isinstance(e.get("target"), str) and e["target"].strip() for e in (source, event))
+            and isinstance(client, dict) and all(_is_finite_number(client.get(k)) for k in ("x", "y"))
+            and type(event.get("buttons")) is int and event["buttons"] >= 0
+            and isinstance(position, dict)
+            and all(_is_finite_number(position.get(k)) and 0 <= position[k] < 1 for k in ("x", "y"))):
+        return event
+    return None
+
+
 def state_from_gif_step(
     step: dict[str, Any],
     *,
     index: int = 1,
     total: int = 1,
-    viewport: str = "1280x800",
     note: str = "",
-    ok: bool = True,
-    pointer_asset: dict[str, Any] | None = None,
+    ok: bool | None = None,
+    pointer_record: dict[str, Any] | None = None,
     layout_check: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Convert an ``evidence_gif.py`` step dictionary into a ``btk-input-hud/1`` state."""
+    """Project completed actions and their browser receipts. A plan alone is pending."""
     if not isinstance(step, dict):
         raise ValueError("gif step must be a dict")
     state = default_state()
-    state["step"]["index"] = max(0, int(index))
-    state["step"]["total"] = max(0, int(total))
-    state["nav"]["viewport"] = viewport
+    action = next(iter(step), "wait")
+    state["step"].update(index=max(0, int(index)), total=max(0, int(total)), action=action)
 
-    action_name = next((k for k in step if k not in ("frame", "hold")), "wait")
-    state["step"]["action"] = action_name
-
-    if "press" in step:
-        raw_key = str(step["press"])
-        if "+" in raw_key:
-            state["shortcut"] = raw_key
-            state["keys"] = parse_shortcut(raw_key)
+    # Key highlights describe a completed press. fill, select and window.scrollTo
+    # provide no evidence of an IME, pressed mouse button or wheel event.
+    if action == "press" and ok is True:
+        key = step["press"]
+        if "+" in key and key != "+":
+            state["shortcut"] = key
         else:
-            state["keys"] = [normalize_key(raw_key)]
-    elif "click" in step:
-        state["mouse"]["buttons"] = ["left"]
-        state["mouse"]["cursor"] = "pointer"
-        state["focus"]["selector"] = str(step["click"])
-    elif "fill" in step and isinstance(step["fill"], (list, tuple)) and len(step["fill"]) >= 2:
-        state["focus"]["selector"] = str(step["fill"][0])
-        val = str(step["fill"][1])
-        if any(ord(ch) > 127 for ch in val):
-            state["ime"] = {"mode": "zenkaku", "composing": False, "text": val[:24]}
-    elif "select" in step and isinstance(step["select"], (list, tuple)) and step["select"]:
-        state["focus"]["selector"] = str(step["select"][0])
-        state["mouse"]["buttons"] = ["left"]
-    elif "scroll" in step:
-        val = step["scroll"]
-        if isinstance(val, (int, float)):
-            state["mouse"]["wheel_dy"] = float(val)
-        elif isinstance(val, dict):
-            state["mouse"]["wheel_dy"] = float(val.get("y", 0.0))
-            state["mouse"]["wheel_dx"] = float(val.get("x", 0.0))
+            state["keys"] = [normalize_key(key)]
+    elif action == "pointer":
+        pointer = step["pointer"]
+        gesture = pointer.get("action") if isinstance(pointer, dict) else None
+        record = pointer_record if isinstance(pointer_record, dict) else {}
+        if gesture and ok is True:
+            event = None
+            if (record.get("status") == "observed" and record.get("action") == gesture
+                    and pointer.get("selector") and record.get("selector") == pointer["selector"]):
+                event = pointer_event(gesture, record.get("events", []))
+            if event is None:
+                ok = None
+            else:
+                x, y = event["position"]["x"], event["position"]["y"]
+                if gesture == "tap":
+                    state["touch"].update(active=True, gesture=gesture,
+                                          points=[{"id": event["pointer_id"], "norm_x": x, "norm_y": y}])
+                else:
+                    client = event["client"]
+                    state["mouse"].update(x=client["x"], y=client["y"], norm_x=x, norm_y=y,
+                                          cursor=cursor_keyword(event.get("cursor")),
+                                          buttons=[name for bit, name in ((1, "left"), (2, "right"), (4, "middle"))
+                                                   if event["buttons"] & bit])
+                state["hit_test"].update(status="hit", target=record["selector"], actual=event.get("target"))
+    elif action == "layout" and isinstance(layout_check, dict):
+        # A timeout, overlap or failed annotation is not evidence of occlusion.
+        layout = step["layout"]
+        if not (isinstance(layout, dict) and layout.get("flutter_semantics")):
+            if layout_check.get("occlusions"):
+                state["hit_test"]["status"] = "occluded"
+            elif (layout_check.get("ok") is True and layout_check.get("complete") is True
+                  and layout_check.get("targets") and layout_check.get("frames")):
+                state["hit_test"]["status"] = "hit"
 
-    if "pointer" in step and isinstance(step["pointer"], dict):
-        ptr = step["pointer"]
-        state["focus"]["selector"] = ptr.get("selector")
-        p_action = ptr.get("action")
-        if p_action == "tap":
-            state["touch"]["active"] = True
-            state["touch"]["gesture"] = "tap"
-        elif p_action == "click":
-            state["mouse"]["buttons"] = ["left"]
-            state["mouse"]["cursor"] = "pointer"
-        elif p_action == "hover":
-            state["mouse"]["cursor"] = "pointer"
-
-    if isinstance(pointer_asset, dict):
-        px = pointer_asset.get("x")
-        py = pointer_asset.get("y")
-        if isinstance(px, (int, float)) and isinstance(py, (int, float)):
-            nx = min(1.0, max(0.0, float(px)))
-            ny = min(1.0, max(0.0, float(py)))
-            state["mouse"]["norm_x"] = nx
-            state["mouse"]["norm_y"] = ny
-            if state["touch"]["active"]:
-                state["touch"]["points"] = [{"id": 0, "norm_x": nx, "norm_y": ny}]
-
-    if isinstance(layout_check, dict):
-        passed = layout_check.get("status") == "pass"
-        state["hit_test"] = {
-            "status": "hit" if passed else "occluded",
-            "target": None,
-            "actual": None,
-        }
-
-    label = note or action_name
-    state["toast"] = {"status": "ok" if ok else "fail", "label": label[:60], "detail": ""}
+    status = "ok" if ok is True else "fail" if ok is False else "pending"
+    state["toast"] = {"status": status, "label": (note or action)[:60], "detail": ""}
     return validate_state(state)
 
 
@@ -613,7 +627,7 @@ def render_hud_svg(state: dict[str, Any], *, width: int = 780, height: int = 270
     parts: list[str] = [
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}" '
         f'width="{width}" height="{height}" data-btk-hud="1" '
-        f'style="font-family: ui-sans-serif, system-ui, -apple-system, sans-serif;">',
+        f'style="max-width:100%;height:auto;font-family: ui-sans-serif, system-ui, -apple-system, sans-serif;">',
         f'<rect x="1" y="1" width="{width - 2}" height="{height - 2}" rx="12" '
         f'fill="#1c1f24" stroke="#3a404a" stroke-width="2"/>',
     ]
@@ -626,7 +640,7 @@ def render_hud_svg(state: dict[str, Any], *, width: int = 780, height: int = 270
     )
 
     # Environment pills
-    net_color = "#1e7e34" if sc["network"] == "online" else "#c62828"
+    net_color = {"online": "#1e7e34", "unknown": "#455a64"}.get(sc["network"], "#c62828")
     net_label = sc["network"].upper()
     if sc["network"] == "latency" and sc["latency_ms"]:
         net_label = f"LATENCY {sc['latency_ms']}ms"
@@ -638,7 +652,7 @@ def render_hud_svg(state: dict[str, Any], *, width: int = 780, height: int = 270
         f'{esc(net_label)}</text>'
     )
 
-    vp_txt = state["nav"]["viewport"] or "1280x800"
+    vp_txt = state["nav"]["viewport"] or "unknown"
     theme_txt = f"{vp_txt} · {sc['color_scheme']}"
     if sc["reduced_motion"]:
         theme_txt += " · reduced"
@@ -779,12 +793,22 @@ def render_hud_html(state: dict[str, Any], *, standalone: bool = True) -> str:
 
 def mount_observed_hud(page, state: dict[str, Any]) -> None:
     """Show the active element after input without collecting field values or labels."""
-    focus = page.evaluate("""() => {
+    facts = page.evaluate("""() => {
         let el = document.activeElement;
         while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement;
-        return !el || el === document.body || el === document.documentElement ? null : el.localName;
+        return {
+            focus: !el || el === document.body || el === document.documentElement ? null : el.localName,
+            viewport: innerWidth + "x" + innerHeight,
+            scenario: {
+                color_scheme: matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light",
+                reduced_motion: matchMedia("(prefers-reduced-motion: reduce)").matches,
+                locale: navigator.language
+            }
+        };
     }""")
-    page.evaluate(hud_mount_js({**state, "focus": {"selector": focus}}))
+    page.evaluate(hud_mount_js({**state, "focus": {"selector": facts["focus"]},
+                                "nav": {**state["nav"], "viewport": facts["viewport"]},
+                                "scenario": {**state["scenario"], **facts["scenario"]}}))
 
 
 def hud_mount_js(state: dict[str, Any] | None = None) -> str:

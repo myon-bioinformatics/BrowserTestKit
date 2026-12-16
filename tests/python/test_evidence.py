@@ -881,6 +881,19 @@ def test_observed_pointer_asset(cursor, keyword):
         "preset": "arrow", "x": 0.25, "y": 0.5}
 
 
+def _mounted_hud_states(monkeypatch):
+    """Inspect the exact arguments passed to the real renderer, without repeating input."""
+    states = []
+    mount = eg.input_hud.hud_mount_js
+
+    def capture(state):
+        states.append(state)
+        return mount(state)
+
+    monkeypatch.setattr(eg.input_hud, "hud_mount_js", capture)
+    return states
+
+
 @pytest.mark.browser
 @pytest.mark.parametrize("browser_name", ["chromium", "firefox", "webkit"])
 def test_native_pointer_action_observes_real_button_reaction(tmp_path, browser_name, monkeypatch):
@@ -903,10 +916,12 @@ def test_native_pointer_action_observes_real_button_reaction(tmp_path, browser_n
         assert "pointer" not in items[3]
         original_send(kernel, items, transfer)
     monkeypatch.setattr(eg, "send", inspect)
+    states = _mounted_hud_states(monkeypatch)
     for width, height, action in ((1280, 800, "click"), (320, 640, "tap")):
         if action == "tap" and browser_name == "firefox":
             # Firefox Playwright mobile emulation is not supported by the recorder.
             continue
+        states.clear()
         steps = [
             {"pointer": "#save"},
             {"pointer": {"selector": "#save", "action": action}},
@@ -915,7 +930,7 @@ def test_native_pointer_action_observes_real_button_reaction(tmp_path, browser_n
         out = tmp_path / f"{width}.gif"
         raw = [{"url": "/index.html", "viewport": f"{width}x{height}", "steps": steps}]
         assert eg.main([str(out), "--browser", browser_name, "--serve", str(tmp_path),
-                        "--width", "480", "--height", "480", "--plan", str(_plan(tmp_path, raw))]) == 0
+                        "--input-hud", "--width", "480", "--height", "480", "--plan", str(_plan(tmp_path, raw))]) == 0
         receipt = json.loads(out.with_suffix(".json").read_text(encoding="utf-8"))
         (observed,) = receipt["shots"][0]["pointer_actions"]
         assert observed["step"] == 2 and observed["action"] == action and observed["status"] == "observed"
@@ -925,6 +940,22 @@ def test_native_pointer_action_observes_real_button_reaction(tmp_path, browser_n
         assert down["input"] == ("touch" if action == "tap" else "mouse")
         assert click["target"] == "button" and click["cursor"] == "pointer"
         assert 0 < click["position"]["x"] < 1 and 0 < click["position"]["y"] < 1
+        annotation, contact, reaction = states
+        assert [s["hit_test"]["status"] for s in states] == [None, "hit", None]
+        assert annotation["mouse"]["cursor"] == reaction["mouse"]["cursor"] == "unknown"
+        assert contact["hit_test"]["actual"] == click["target"]
+        assert contact["toast"]["status"] == reaction["toast"]["status"] == "ok"
+        if action == "tap":
+            assert [e["event"] for e in observed["events"]] == ["pointerdown", "pointerup", "click"]
+            up = observed["events"][1]
+            assert up["input"] == "touch" and up["pointer_id"] == down["pointer_id"]
+            assert up["same_target"] and up["target"] == "button" and up["cursor"] == "pointer"
+            assert contact["touch"]["points"] == [{"id": up["pointer_id"], "norm_x": up["position"]["x"],
+                                                   "norm_y": up["position"]["y"]}]
+            assert contact["mouse"]["cursor"] == "unknown"
+        else:
+            assert contact["mouse"]["cursor"] == click["cursor"]
+            assert contact["mouse"]["x"] == click["client"]["x"]
         assert receipt["plan"] == raw
 
 
@@ -949,16 +980,19 @@ def test_native_pointer_hover_and_navigation_are_distinguished(tmp_path, browser
     steps = [{"pointer": "#next"}, {"pointer": {"selector": "#next", "action": "hover"}},
              {"eval": "(() => {if (!document.querySelector(\'#next\').matches(\':hover\')) throw Error(\'hover did not react\');})()"},
              {"pointer": {"selector": "#next", "action": "click"}}]
+    states = _mounted_hud_states(monkeypatch)
     out = tmp_path / "navigation.gif"
     raw = [{"url": "/index.html", "steps": steps, "allow": ["document_changed"]}]
     assert eg.main([str(out), "--browser", browser_name, "--serve", str(tmp_path),
-                    "--width", "480", "--height", "480", "--plan", str(_plan(tmp_path, raw))]) == 1
+                    "--input-hud", "--width", "480", "--height", "480", "--plan", str(_plan(tmp_path, raw))]) == 1
     shot = json.loads(out.with_suffix(".json").read_text(encoding="utf-8"))["shots"][0]
     hover, navigation = shot["pointer_actions"]
     assert hover["status"] == "observed"
     assert hover["events"][-1]["event"] == "pointermove"
     assert hover["events"][-1]["cursor"] == "help"
     assert hover["marker"]["label"] == "hover: help"
+    assert [s["mouse"]["cursor"] for s in states] == ["unknown", "help", "unknown", "unknown"]
+    assert states[-1]["hit_test"]["status"] is None and states[-1]["toast"]["status"] == "fail"
     assert "marker" not in navigation and navigation["status"] == "document_changed"
     assert "pointer step 4: document_changed" in shot["errors"]
     assert not shot["allowed"]
@@ -1032,9 +1066,10 @@ def test_native_pointer_departure_and_occlusion(tmp_path, browser_name, monkeypa
         {"pointer": {"selector": "#save", "action": "click"}},
     ]
     raw = [{"url": "/index.html", "steps": steps, "allow": ["TimeoutError", "not_completed"]}]
+    states = _mounted_hud_states(monkeypatch)
     out = tmp_path / "occluded.gif"
     assert eg.main([str(out), "--browser", browser_name, "--serve", str(tmp_path),
-                    "--width", "480", "--height", "480", "--plan", str(_plan(tmp_path, raw))]) == 1
+                    "--input-hud", "--width", "480", "--height", "480", "--plan", str(_plan(tmp_path, raw))]) == 1
     shot = json.loads(out.with_suffix(".json").read_text(encoding="utf-8"))["shots"][0]
     first, away, blocked = shot["pointer_actions"]
     assert first["status"] == away["status"] == "observed"
@@ -1042,6 +1077,11 @@ def test_native_pointer_departure_and_occlusion(tmp_path, browser_name, monkeypa
                        "events": [], "status": "not_completed"}
     assert "pointer step 5: not_completed" in shot["errors"]
     assert after_attempt == ["0"]
+    assert [s["mouse"]["cursor"] for s in states] == ["help", "unknown", "crosshair", "unknown", "unknown"]
+    assert [s["hit_test"]["status"] for s in states] == ["hit", None, "hit", None, None]
+    assert states[-1]["toast"]["status"] == "fail" and not states[-1]["mouse"]["buttons"]
+    assert states[-1]["toast"]["label"] == "TimeoutError"
+    assert any(error.startswith("TimeoutError: ") for error in shot["allowed"])
     assert shot["status"] == "fail"
 
 
@@ -1808,8 +1848,18 @@ def test_overlay_steps_in_a_recording_and_clean_stills(tmp_path, monkeypatch):
     out, bare = tmp_path / "with.gif", tmp_path / "without.gif"
     shots = [{"label": "📱", "url": "/index.html", "viewport": "390x844"}, {"label": "🖥️", "url": "/index.html", "viewport": "1440x900"}]
     clock = {"label": "⏱", "url": "/index.html", "viewport": "390x844"}             # the clock starts when the page has loaded
-    assert eg.main([str(out), "--serve", str(tmp_path), "--stills", str(tmp_path / "a"), "--plan",
-                    str(_plan(tmp_path, [{**s, "steps": steps} for s in shots] + [{**clock, "steps": [{"overlay": {}}]}]))]) == 1
+    with monkeypatch.context() as hud:
+        states = _mounted_hud_states(hud)
+        capture_step = eg.capture_step
+
+        def capture(page, step, *args):
+            assert states[-1]["step"]["action"] == "zoom"
+            assert states[-1]["toast"]["status"] == "pending"
+            return capture_step(page, step, *args)
+
+        hud.setattr(eg, "capture_step", capture)
+        assert eg.main([str(out), "--input-hud", "--serve", str(tmp_path), "--stills", str(tmp_path / "a"), "--plan",
+                        str(_plan(tmp_path, [{**s, "steps": steps} for s in shots] + [{**clock, "steps": [{"overlay": {}}]}]))]) == 1
     assert eg.main([str(bare), "--serve", str(tmp_path), "--stills", str(tmp_path / "b"), "--plan",
                     str(_plan(tmp_path, [{**s, "steps": plain} for s in shots] + [{**clock, "steps": []}]))]) == 1
     receipt, without = (json.loads(p.with_suffix(".json").read_text(encoding="utf-8")) for p in (out, bare))
@@ -3094,12 +3144,15 @@ def test_layout_stills_keep_diagnostics_and_frame_step_order(tmp_path, monkeypat
              {"layout": {"selectors": ["#a", "#b"], "duration_ms": 64}}]
     plan = _plan(tmp_path, [{"label": "Layout", "url": "/index.html", "viewport": "392x320", "steps": steps}])
     out, stills = tmp_path / "layout.gif", tmp_path / "stills"
-    assert eg.main([str(out), "--serve", str(tmp_path), "--plan", str(plan),
+    states = _mounted_hud_states(monkeypatch)
+    assert eg.main([str(out), "--input-hud", "--serve", str(tmp_path), "--plan", str(plan),
                     "--stills", str(stills), "--sha", "e" * 40]) == 1
     receipt = json.loads(out.with_suffix(".json").read_text(encoding="utf-8"))
     assert (receipt["gif"] is not None) == with_pswb and out.is_file() == with_pswb
     measured, recovered = receipt["shots"][0]["layout_checks"]
     assert "occluded:#a" in measured["failed"] and recovered["ok"]
+    assert [(s["toast"]["status"], s["hit_test"]["status"]) for s in states
+            if s["step"]["action"] == "layout"] == [("fail", "occluded"), ("ok", "hit")]
     assert receipt["stills"]["stage"] == "failed"
     saved = receipt["stills"]["files"]
     assert [row["what"] for row in saved] == ["page", "layout", "#b", "layout"]
