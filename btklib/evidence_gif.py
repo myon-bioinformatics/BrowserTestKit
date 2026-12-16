@@ -1009,14 +1009,28 @@ def record(out: Path, shots: list[dict], *, serve_dir: Path | None = None, width
                     width, height = btk.png_dimensions(png)
                     written.append({"file": name, "shot": shot, "what": what, "bytes": len(png), "sha256": hashlib.sha256(png).hexdigest(),
                                     "width": width, "height": height})
+
+                previous_pointer = None
+
+                def reset_pointer(frame):
+                    nonlocal previous_pointer
+                    if frame == page.main_frame:
+                        previous_pointer = None
+
+                if show_input_hud:
+                    page.on("framenavigated", reset_pointer)
+
                 def mount_hud(step_dict: dict, *, group_num: int, note: str = "", ok: bool | None = True,
                               pointer_record: dict | None = None, layout_check: dict | None = None) -> None:
+                    nonlocal previous_pointer
                     if not show_input_hud:
                         return
                     hud_state = input_hud.state_from_gif_step(
                         step_dict, index=group_num, total=len(shot["steps"]),
                         note=note, ok=ok, pointer_record=pointer_record, layout_check=layout_check,
+                        previous_pointer=previous_pointer,
                     )
+                    previous_pointer = pointer_record if ok else None
                     input_hud.mount_observed_hud(page, hud_state)
 
                 def clean_still(what: str, png: bytes) -> None:

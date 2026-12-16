@@ -1034,7 +1034,7 @@ def test_native_pointer_departure_and_occlusion(tmp_path, browser_name, monkeypa
     original_send = eg.send
     def inspect(kernel, items, transfer):
         markers = [item["pointer"] for item in items if "pointer" in item]
-        assert [m["label"] for m in markers] == ["hover: help", "hover: crosshair"]
+        assert [m["label"] for m in markers] == ["hover: help", "hover: crosshair", "hover: help"]
         assert markers[0]["x"] < markers[1]["x"]
         assert "pointer" not in items[-1]
         original_send(kernel, items, transfer)
@@ -1043,7 +1043,10 @@ def test_native_pointer_departure_and_occlusion(tmp_path, browser_name, monkeypa
     after_attempt = []
     def observe(page, pointer):
         if pointer["action"] != "click":
-            return original_observe(page, pointer)
+            result = original_observe(page, pointer)
+            if pointer["selector"] == "#away":
+                assert page.locator("#away:hover").count() and not page.locator("#save:hover").count()
+            return result
         # Bound the real Playwright actionability wait; do not force input.
         page.set_default_timeout(1000)
         try:
@@ -1055,9 +1058,9 @@ def test_native_pointer_departure_and_occlusion(tmp_path, browser_name, monkeypa
         {"pointer": {"selector": "#save", "action": "hover"}},
         {"eval": "() => {if (!document.querySelector('#save').matches(':hover')) throw Error('no contact');}"},
         {"pointer": {"selector": "#away", "action": "hover"}},
+        {"pointer": {"selector": "#save", "action": "hover"}},
         {"eval": """() => {
-            const save = document.querySelector('#save'), away = document.querySelector('#away');
-            if (save.matches(':hover') || !away.matches(':hover')) throw Error('no departure');
+            const save = document.querySelector('#save');
             document.querySelector('#cover').hidden = false;
             const r = save.getBoundingClientRect();
             if (document.elementFromPoint(r.x+r.width/2, r.y+r.height/2).id !== 'cover')
@@ -1071,14 +1074,16 @@ def test_native_pointer_departure_and_occlusion(tmp_path, browser_name, monkeypa
     assert eg.main([str(out), "--browser", browser_name, "--serve", str(tmp_path),
                     "--input-hud", "--width", "480", "--height", "480", "--plan", str(_plan(tmp_path, raw))]) == 1
     shot = json.loads(out.with_suffix(".json").read_text(encoding="utf-8"))["shots"][0]
-    first, away, blocked = shot["pointer_actions"]
-    assert first["status"] == away["status"] == "observed"
-    assert blocked == {"step": 5, "action": "click", "selector": "#save",
+    first, away, back, blocked = shot["pointer_actions"]
+    assert first["status"] == away["status"] == back["status"] == "observed"
+    assert blocked == {"step": 6, "action": "click", "selector": "#save",
                        "events": [], "status": "not_completed"}
-    assert "pointer step 5: not_completed" in shot["errors"]
+    assert "pointer step 6: not_completed" in shot["errors"]
     assert after_attempt == ["0"]
-    assert [s["mouse"]["cursor"] for s in states] == ["help", "unknown", "crosshair", "unknown", "unknown"]
-    assert [s["hit_test"]["status"] for s in states] == ["hit", None, "hit", None, None]
+    assert [s["mouse"]["cursor"] for s in states] == ["help", "unknown", "crosshair", "help", "unknown", "unknown"]
+    assert [s["hit_test"]["status"] for s in states] == ["hit", None, "hit", "hit", None, None]
+    origin = away["events"][-1]["position"]
+    assert [s["mouse"]["move_from"] for s in states] == [None, None, None, [origin["x"], origin["y"]], None, None]
     assert states[-1]["toast"]["status"] == "fail" and not states[-1]["mouse"]["buttons"]
     assert states[-1]["toast"]["label"] == "TimeoutError"
     assert any(error.startswith("TimeoutError: ") for error in shot["allowed"])

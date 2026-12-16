@@ -249,6 +249,10 @@ page ──📸 PNG──▶ Python ──(identical? ♻️ skip)──▶ enco
   specifically for a regression belong to local test fixtures.
 - ⌨️ `--input-hud` displays the recorded input for each step. The cursor, click and tap
   indicators use the same trusted event as the GIF marker. A preset alone is only a graphic.
+  The cyan dotted segment on the HUD pad links distinct positions from consecutive observed
+  mouse hovers or clicks in one document and viewport. It shows displacement only. Intermediate
+  positions are unknown. A tap, failed action or intervening step breaks the segment.
+  The yellow drag vector remains separate.
   A completed keyboard press highlights the executed keys. Fill values stay out of the HUD.
   The live page supplies focus type, viewport and media preferences. Unobserved metadata
   stays unknown. Layout failures show occlusion only when the checkpoint saw a blocked target.
