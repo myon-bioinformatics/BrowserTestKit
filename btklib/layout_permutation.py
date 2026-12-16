@@ -343,67 +343,83 @@ def apply_variant(page, variant: dict[str, Any], buttons: list[dict[str, Any]]) 
         "dom_order" in variant or "css_order" in variant
     ) else None
 
-    if "viewport" in variant:
-        vp = variant["viewport"]
-        if isinstance(vp, str) and "x" in vp:
-            w, h = (int(p) for p in vp.split("x", 1))
-            vp_dict = {"width": w, "height": h}
-        elif isinstance(vp, dict):
-            vp_dict = {"width": int(vp["width"]), "height": int(vp["height"])}
-        else:
-            raise ValueError(f"invalid viewport: {vp!r}")
-        prev_vp = page.viewport_size
-        page.set_viewport_size(vp_dict)
-        if prev_vp:
-            undo.append(("viewport", prev_vp))
+    try:
+        if "viewport" in variant:
+            vp = variant["viewport"]
+            if isinstance(vp, str) and "x" in vp:
+                w, h = (int(p) for p in vp.split("x", 1))
+                vp_dict = {"width": w, "height": h}
+            elif isinstance(vp, dict):
+                vp_dict = {"width": int(vp["width"]), "height": int(vp["height"])}
+            else:
+                raise ValueError(f"invalid viewport: {vp!r}")
+            prev_vp = page.viewport_size
+            page.set_viewport_size(vp_dict)
+            if prev_vp:
+                undo.append(("viewport", prev_vp))
 
-    if "url" in variant:
-        prev_url = page.url
-        page.goto(variant["url"])
-        undo.append(("url", prev_url))
+        if "url" in variant:
+            prev_url = page.url
+            page.goto(variant["url"])
+            undo.append(("url", prev_url))
 
-    if "add_class" in variant or "remove_class" in variant:
-        add_cls = list(variant.get("add_class") or ())
-        rem_cls = list(variant.get("remove_class") or ())
-        saved_cls = page.evaluate(_CLASS_APPLY_JS, [variant.get("class_target"), add_cls, rem_cls])
-        undo.append(("class", saved_cls))
+        if "add_class" in variant or "remove_class" in variant:
+            add_cls = list(variant.get("add_class") or ())
+            rem_cls = list(variant.get("remove_class") or ())
+            saved_cls = page.evaluate(_CLASS_APPLY_JS, [variant.get("class_target"), add_cls, rem_cls])
+            undo.append(("class", saved_cls))
 
-    if "css_styles" in variant:
-        saved_styles = page.evaluate(_STYLES_APPLY_JS, variant["css_styles"])
-        undo.append(("styles", saved_styles))
+        if "css_styles" in variant:
+            saved_styles = page.evaluate(_STYLES_APPLY_JS, variant["css_styles"])
+            undo.append(("styles", saved_styles))
 
-    if "click_switch" in variant:
-        _resolve_target(page, variant["click_switch"]).click()
+        if "click_switch" in variant:
+            _resolve_target(page, variant["click_switch"]).click()
 
-    if "dom_order" in variant:
-        assert selectors is not None
-        order = resolve_permutation(len(buttons), variant["dom_order"])
-        token = page.evaluate(_REORDER_JS, [selectors, "dom_order", order])
-        undo.append(("reorder", token))
+        if "dom_order" in variant:
+            assert selectors is not None
+            order = resolve_permutation(len(buttons), variant["dom_order"])
+            token = page.evaluate(_REORDER_JS, [selectors, "dom_order", order])
+            undo.append(("reorder", token))
 
-    if "css_order" in variant:
-        assert selectors is not None
-        order = resolve_permutation(len(buttons), variant["css_order"])
-        token = page.evaluate(_REORDER_JS, [selectors, "css_order", order])
-        undo.append(("reorder", token))
+        if "css_order" in variant:
+            assert selectors is not None
+            order = resolve_permutation(len(buttons), variant["css_order"])
+            token = page.evaluate(_REORDER_JS, [selectors, "css_order", order])
+            undo.append(("reorder", token))
+
+    except Exception as exc:
+        try:
+            restore_variant(page, undo)
+        except Exception as rollback_exc:
+            raise ExceptionGroup("layout application and rollback failed", [exc, rollback_exc]) from None
+        raise
 
     return undo
 
 
 def restore_variant(page, undo: list[tuple[str, Any]]) -> None:
     """Restore temporary DOM/CSS/viewport changes in reverse order."""
+    errors: list[Exception] = []
     for kind, payload in reversed(undo):
-        if kind == "reorder":
-            if page.evaluate(_RESTORE_JS, payload) is not True:
-                raise RuntimeError("layout restoration token missing")
-        elif kind == "styles":
-            page.evaluate(_STYLES_RESTORE_JS, payload)
-        elif kind == "class":
-            page.evaluate(_CLASS_RESTORE_JS, payload)
-        elif kind == "viewport":
-            page.set_viewport_size(payload)
-        elif kind == "url":
-            page.goto(payload)
+        try:
+            if kind == "reorder":
+                if page.evaluate(_RESTORE_JS, payload) is not True:
+                    raise RuntimeError("layout restoration token missing")
+            elif kind == "styles":
+                page.evaluate(_STYLES_RESTORE_JS, payload)
+            elif kind == "class":
+                page.evaluate(_CLASS_RESTORE_JS, payload)
+            elif kind == "viewport":
+                page.set_viewport_size(payload)
+            elif kind == "url":
+                page.goto(payload)
+        except Exception as exc:
+            errors.append(exc)
+    if len(errors) == 1:
+        raise errors[0]
+    if errors:
+        raise ExceptionGroup("layout restoration failed", errors)
 
 
 def verify_coverage(
