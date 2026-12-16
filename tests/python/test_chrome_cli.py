@@ -118,6 +118,51 @@ def test_chrome_cdp_slices_eval_console_layout(tmp_path: Path, monkeypatch: pyte
     lay = json.loads(capsys.readouterr().out)
     assert lay["horizontal_overflow"] is True and lay["nodes"] == 12 and lay["js_heap_used_bytes"] == 1024
 
+
+def test_chrome_cdp_slices_a11y_and_net(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    import contextlib
+    page = tmp_path / "page.html"
+    page.write_text("<button>Go</button>", encoding="utf-8")
+
+    class FakeCdp:
+        def __init__(self):
+            self.events = [
+                {"method": "Network.requestWillBeSent", "params": {"requestId": "1", "type": "Document", "request": {"url": "file:///p.html", "method": "GET"}}},
+                {"method": "Network.responseReceived", "params": {"requestId": "1", "response": {"status": 200, "mimeType": "text/html"}}},
+                {"method": "Network.requestWillBeSent", "params": {"requestId": "2", "type": "Image", "request": {"url": "file:///x.png", "method": "GET"}}},
+                {"method": "Network.loadingFailed", "params": {"requestId": "2", "errorText": "net::ERR_FILE_NOT_FOUND"}},
+            ]
+
+        def call(self, method: str, params: dict | None = None) -> dict:
+            if method == "Accessibility.getFullAXTree":
+                return {"nodes": [
+                    {"ignored": False, "role": {"value": "button"}, "name": {"value": "Go"}},
+                    {"ignored": True, "role": {"value": "button"}, "name": {"value": "Hidden"}},
+                    {"ignored": False, "role": {"value": "link"}, "name": {"value": "Home"}},
+                ]}
+            return {}
+
+        def wait_for_event(self, event_name: str, *, timeout_s: float) -> dict | None:
+            return {"method": event_name}
+
+        def drain_events(self, wait_s: float) -> None:
+            return None
+
+    @contextlib.contextmanager
+    def fake_open(**kwargs):
+        yield {"source": "system", "path": "/fake/chrome"}, FakeCdp()
+
+    monkeypatch.setattr(btk, "_open_cdp_page", fake_open)
+
+    assert btk.main(["chrome", "a11y", str(page), "--role", "button", "--json"]) == 0
+    a11y = json.loads(capsys.readouterr().out)
+    assert a11y["count"] == 1 and a11y["nodes"] == [{"role": "button", "name": "Go"}]
+
+    assert btk.main(["chrome", "net", str(page), "--fail-on-error", "--json"]) == 1
+    net = json.loads(capsys.readouterr().out)
+    assert net["request_count"] == 2 and net["error_count"] == 1 and net["errors"][0]["error"] == "net::ERR_FILE_NOT_FOUND"
+
+
 @pytest.mark.browser
 def test_chrome_cdp_slices_with_real_chromium(tmp_path: Path) -> None:
     """Exercise the stdlib WebSocket/CDP path, not the FakeCdp unit seam."""
@@ -144,4 +189,3 @@ def test_chrome_cdp_slices_with_real_chromium(tmp_path: Path) -> None:
     assert layout["content_size"]["width"] >= 900
     assert layout["nodes"] > 0
     assert layout["js_heap_used_bytes"] > 0
-
