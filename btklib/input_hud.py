@@ -523,6 +523,8 @@ def pointer_event(action: str, events: list[dict]) -> dict | None:
     position = event.get("position")
     client = event.get("client")
     if (source.get("input") == ("touch" if action == "tap" else "mouse")
+            and event.get("input") in (None, source["input"])
+            and all(isinstance(e.get("target"), str) and e["target"].strip() for e in (source, event))
             and isinstance(client, dict) and all(_is_finite_number(client.get(k)) for k in ("x", "y"))
             and type(event.get("buttons")) is int and event["buttons"] >= 0
             and isinstance(position, dict)
@@ -559,11 +561,11 @@ def state_from_gif_step(
     elif action == "pointer":
         pointer = step["pointer"]
         gesture = pointer.get("action") if isinstance(pointer, dict) else None
-        record = pointer_record or {}
+        record = pointer_record if isinstance(pointer_record, dict) else {}
         if gesture and ok is True:
             event = None
             if (record.get("status") == "observed" and record.get("action") == gesture
-                    and record.get("selector") == pointer["selector"]):
+                    and pointer.get("selector") and record.get("selector") == pointer["selector"]):
                 event = pointer_event(gesture, record.get("events", []))
             if event is None:
                 ok = None

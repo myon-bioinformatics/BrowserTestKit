@@ -976,16 +976,19 @@ def test_native_pointer_hover_and_navigation_are_distinguished(tmp_path, browser
     steps = [{"pointer": "#next"}, {"pointer": {"selector": "#next", "action": "hover"}},
              {"eval": "(() => {if (!document.querySelector(\'#next\').matches(\':hover\')) throw Error(\'hover did not react\');})()"},
              {"pointer": {"selector": "#next", "action": "click"}}]
+    states = _mounted_hud_states(monkeypatch)
     out = tmp_path / "navigation.gif"
     raw = [{"url": "/index.html", "steps": steps, "allow": ["document_changed"]}]
     assert eg.main([str(out), "--browser", browser_name, "--serve", str(tmp_path),
-                    "--width", "480", "--height", "480", "--plan", str(_plan(tmp_path, raw))]) == 1
+                    "--input-hud", "--width", "480", "--height", "480", "--plan", str(_plan(tmp_path, raw))]) == 1
     shot = json.loads(out.with_suffix(".json").read_text(encoding="utf-8"))["shots"][0]
     hover, navigation = shot["pointer_actions"]
     assert hover["status"] == "observed"
     assert hover["events"][-1]["event"] == "pointermove"
     assert hover["events"][-1]["cursor"] == "help"
     assert hover["marker"]["label"] == "hover: help"
+    assert [s["mouse"]["cursor"] for s in states] == ["unknown", "help", "unknown", "unknown"]
+    assert states[-1]["hit_test"]["status"] is None and states[-1]["toast"]["status"] == "fail"
     assert "marker" not in navigation and navigation["status"] == "document_changed"
     assert "pointer step 4: document_changed" in shot["errors"]
     assert not shot["allowed"]

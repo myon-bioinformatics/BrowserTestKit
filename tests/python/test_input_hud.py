@@ -218,10 +218,9 @@ def test_state_from_gif_step_and_evidence_gif_cli_flag():
     assert "--input-hud" in help_res.stdout
 
 
-
 def test_gif_pointer_needs_matching_event_and_preserves_computed_cursor():
     pointer = {"selector": "#save", "action": "click"}
-    down = {"event": "pointerdown", "input": "mouse", "buttons": 1}
+    down = {"event": "pointerdown", "input": "mouse", "target": "button", "buttons": 1}
     click = {"event": "click", "buttons": 0, "target": "button", "position": {"x": 0.1, "y": 0.8},
              "client": {"x": 32, "y": 384}, "cursor": 'url("private.png"), help'}
     record = {**pointer, "status": "observed", "events": [down, click]}
@@ -233,8 +232,11 @@ def test_gif_pointer_needs_matching_event_and_preserves_computed_cursor():
     assert state["mouse"]["cursor"] == "help" and state["mouse"]["buttons"] == []
     assert state["mouse"]["x"] == 32 and state["mouse"]["norm_y"] == 0.8
     assert "private.png" not in input_hud.render_hud_svg(state)
+    for source in (None, "mouse"):
+        assert project(events=[down, {**click, "input": source}])["hit_test"]["status"] == "hit"
     for change in ({"events": []}, {"events": [None]}, {"events": [down, {**click, "client": None}]},
-                   {"events": [click, down]}, {"events": [{**down, "input": "touch"}, click]},
+                   {"events": [down, {**click, "input": "touch"}]}, {"events": [down, {**click, "target": None}]},
+                   {"events": [{**down, "target": ""}, click]}, {"events": [click, down]}, {"events": [{**down, "input": "touch"}, click]},
                    {"events": [down, {**click, "position": {"x": 1, "y": 0}}]}, {"status": "viewport_changed"},
                    {"status": "document_changed"}, {"selector": "#other"}, {"action": "tap"}, {"ok": False}):
         state = project(**change)
