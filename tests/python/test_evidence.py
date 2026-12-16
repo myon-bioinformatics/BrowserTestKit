@@ -1076,6 +1076,8 @@ def test_native_pointer_departure_and_occlusion(tmp_path, browser_name, monkeypa
     assert [s["mouse"]["cursor"] for s in states] == ["help", "unknown", "crosshair", "unknown", "unknown"]
     assert [s["hit_test"]["status"] for s in states] == ["hit", None, "hit", None, None]
     assert states[-1]["toast"]["status"] == "fail" and not states[-1]["mouse"]["buttons"]
+    assert states[-1]["toast"]["label"] == "TimeoutError"
+    assert any(error.startswith("TimeoutError: ") for error in shot["allowed"])
     assert shot["status"] == "fail"
 
 

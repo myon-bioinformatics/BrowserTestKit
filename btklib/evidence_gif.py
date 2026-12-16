@@ -1080,7 +1080,8 @@ def record(out: Path, shots: list[dict], *, serve_dir: Path | None = None, width
                     with contextlib.suppress(Exception):
                         show.after(step, ok=False)                     # 🎬 a step that did not find its element: missing
                     with contextlib.suppress(Exception):
-                        mount_hud(step, group_num=len(done) + 1, note=errors[-1], ok=False)
+                        # Keep the browser diagnostic in the receipt, out of the small HUD badge.
+                        mount_hud(step, group_num=len(done) + 1, note=type(exc).__name__, ok=False)
                     with contextlib.suppress(Exception):
                         captures.full(page, w, "⛔", shot["hold"])
                 finally:
