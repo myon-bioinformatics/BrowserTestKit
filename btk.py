@@ -4908,7 +4908,8 @@ class _CdpLiteClient:
 @contextlib.contextmanager
 def _open_cdp_page(*, executable: Path | None = None, no_sandbox: bool = False, timeout_s: float = 30.0):
     resolved = _resolve_chromium(executable)
-    with tempfile.TemporaryDirectory(prefix="btk-cdp-") as profile_dir:
+    profile_dir = Path(tempfile.mkdtemp(prefix="btk-cdp-"))
+    try:
         cmd = [
             resolved["path"],
             *_chromium_base_flags(no_sandbox=no_sandbox),
@@ -4959,6 +4960,22 @@ def _open_cdp_page(*, executable: Path | None = None, no_sandbox: bool = False, 
                 except subprocess.TimeoutExpired:
                     proc.kill()
                     proc.wait(timeout=3.0)
+            if proc.stderr is not None:
+                proc.stderr.close()
+    finally:
+        # Chromium helpers can briefly keep profile files alive after the
+        # browser parent exits. Retry the stdlib-only cleanup rather than
+        # leaking the profile or masking a successful CDP operation.
+        for attempt in range(10):
+            try:
+                shutil.rmtree(profile_dir)
+                break
+            except FileNotFoundError:
+                break
+            except OSError:
+                if attempt == 9:
+                    raise
+                time.sleep(0.05 * (attempt + 1))
 
 
 def _cdp_navigate(client: _CdpLiteClient, url: str, *, budget_ms: int | None = None, timeout_s: float = 30.0) -> None:
