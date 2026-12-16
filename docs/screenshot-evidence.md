@@ -183,7 +183,9 @@ A mixed-engine bundle must be named honestly; it is not an individual engine pro
 Playwright-free path for static shots: Chromium/Chrome CLI (`--screenshot` /
 `--print-to-pdf`) → PNG frames → PySaiyanWeBoo `gif.js` Encoder under Node →
 `btk-mechanical-evidence/1` receipt. Interactive steps stay on
-`btklib/evidence_gif.py`.
+`btklib/evidence_gif.py`. Capture stops the writer only after a complete PNG
+(`btk.png_dimensions`) or PDF (`%PDF` + terminal `%%EOF`); magic alone is not
+enough. `--no-sandbox` is opt-in for containers that need it.
 
 | Mode | Flag | Role |
 | --- | --- | --- |

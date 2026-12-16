@@ -243,6 +243,7 @@ def record(
     last_hold_ms: int = 1600,
     force: bool = False,
     sha: str | None = None,
+    no_sandbox: bool = False,
 ) -> dict:
     """Capture shots with Chromium CLI, encode GIF, write receipt beside the GIF."""
     plan = check_plan(shots, hold_ms=hold_ms)
@@ -265,6 +266,7 @@ def record(
                 _absolute_url(paged_source_url, origin),
                 pdf_out,
                 executable=executable,
+                no_sandbox=no_sandbox,
             )
         for index, shot in enumerate(plan):
             width, height = shot["viewport"]
@@ -275,7 +277,8 @@ def record(
             )
             try:
                 meta = chromium_cli.screenshot(
-                    url, png_path, width=width, height=height, executable=executable
+                    url, png_path, width=width, height=height, executable=executable,
+                    no_sandbox=no_sandbox,
                 )
                 png = Path(meta["path"]).read_bytes()
                 delay = last_hold_ms if index + 1 == len(plan) else shot["hold_ms"]
@@ -381,6 +384,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--viewport", default="1280x800", help="default viewport for trail/paged shots")
     parser.add_argument("--stills", type=Path, help="directory for per-shot PNGs + capture receipt")
     parser.add_argument("--executable", help="Chromium binary (default: btk.find_browser / system)")
+    parser.add_argument(
+        "--no-sandbox",
+        action="store_true",
+        help="pass Chromium --no-sandbox (opt-in; needed in some containers)",
+    )
     parser.add_argument("--colors", type=int, default=255)
     parser.add_argument("--max-bytes", type=int, default=None)
     parser.add_argument("--hold", type=int, default=800, help="ms per frame")
@@ -472,6 +480,7 @@ def main(argv: list[str] | None = None) -> int:
             last_hold_ms=args.last_hold,
             force=args.force,
             sha=args.sha,
+            no_sandbox=args.no_sandbox,
         )
     except (ValueError, FileExistsError, FileNotFoundError) as exc:
         print(str(exc), file=sys.stderr)
