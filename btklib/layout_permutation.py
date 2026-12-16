@@ -100,6 +100,8 @@ _RESTORE_JS = r"""(token) => {
 _CLASS_APPLY_JS = r"""([selector, addClasses, removeClasses]) => {
   const el = selector ? document.querySelector(selector) : document.documentElement;
   if (!el) throw new Error('missing layout target: ' + selector);
+  // Validate every token using the native DOM API before mutating the target.
+  document.createElement('div').classList.add(...addClasses, ...removeClasses);
   const added = [], removed = [];
   for (const cls of addClasses) {
     if (!el.classList.contains(cls)) { el.classList.add(cls); added.push(cls); }
@@ -118,12 +120,17 @@ _CLASS_RESTORE_JS = r"""({ selector, added, removed }) => {
 }"""
 
 _STYLES_APPLY_JS = r"""(overrides) => {
-  const saved = [];
-  for (const [sel, props] of Object.entries(overrides)) {
+  // Resolve every target and property map before the first style write.
+  const targets = Object.entries(overrides).map(([sel, props]) => {
     const el = document.querySelector(sel);
     if (!el) throw new Error('missing style target: ' + sel);
+    if (!el.style) throw new Error('target has no inline style: ' + sel);
+    return [sel, el, Object.entries(props)];
+  });
+  const saved = [];
+  for (const [sel, el, entries] of targets) {
     const prev = {};
-    for (const [prop, val] of Object.entries(props)) {
+    for (const [prop, val] of entries) {
       prev[prop] = el.style[prop];
       el.style[prop] = val;
     }
