@@ -114,6 +114,14 @@ needs_encode = pytest.mark.skipif(
 )
 
 
+@pytest.mark.browser
+def test_mechanical_browser_lane_has_required_runtime():
+    """The CI browser lane must not silently skip the real mechanical path."""
+    assert _have_chrome(), "Chromium/Chrome is required by the mechanical browser lane"
+    assert _have_pswb(), "PySaiyanWeBoo is required by the mechanical browser lane"
+    assert _have_node(), "Node is required by the mechanical browser lane"
+
+
 def test_split_paged_html_on_btk_markers():
     html = "<p>one</p><!-- btk:page --><p>two</p><!-- btk:page --><p>three</p>"
     pages = mechanical.split_paged_html(html)
@@ -224,6 +232,7 @@ def test_default_flags_omit_no_sandbox():
 
 
 @needs_chrome
+@pytest.mark.browser
 def test_chromium_cli_screenshot_and_pdf(tmp_path):
     page = tmp_path / "t.html"
     page.write_text("<!doctype html><html><body style='margin:0;background:#fff'><h1 id='hi'>hello</h1></body></html>", encoding="utf-8")
@@ -241,6 +250,7 @@ def test_chromium_cli_screenshot_and_pdf(tmp_path):
 
 
 @needs_chrome
+@pytest.mark.browser
 def test_chromium_cli_no_sandbox_opt_in(tmp_path):
     page = tmp_path / "t.html"
     page.write_text("<!doctype html><html><body>s</body></html>", encoding="utf-8")
@@ -251,6 +261,7 @@ def test_chromium_cli_no_sandbox_opt_in(tmp_path):
 
 
 @needs_encode
+@pytest.mark.browser
 def test_mechanical_record_plan_stills_and_gif(tmp_path):
     site = tmp_path / "site"
     site.mkdir()
@@ -280,6 +291,7 @@ def test_mechanical_record_plan_stills_and_gif(tmp_path):
 
 
 @needs_encode
+@pytest.mark.browser
 def test_mechanical_paged_html_and_pdf(tmp_path):
     html = tmp_path / "pages.html"
     html.write_text(
@@ -305,6 +317,7 @@ def test_mechanical_paged_html_and_pdf(tmp_path):
 
 
 @needs_encode
+@pytest.mark.browser
 def test_mechanical_emoji_trail(tmp_path):
     # Serve the route_trail fixture; hash routes map to the same fixture file via query-less hash.
     site = tmp_path / "site"
