@@ -212,3 +212,23 @@ def test_state_from_gif_step_and_evidence_gif_cli_flag():
     assert help_res.returncode == 0
     assert "--input-hud" in help_res.stdout
 
+
+
+@pytest.mark.browser
+def test_observed_hud_follows_focus_and_clears_after_blur():
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as pw, pw.chromium.launch() as browser:
+        page = browser.new_page()
+        page.set_content('<button>Next</button><input value="private-value">')
+        state = input_hud.state_from_gif_step({"press": "Tab"})
+        for expected in ("button", "input", "none"):
+            if expected == "none":
+                page.locator("input").blur()
+            else:
+                page.keyboard.press("Tab")
+            input_hud.mount_observed_hud(page, state)
+            text = page.locator("[data-btk-hud-host]").text_content()
+            assert f"Focus: {expected} " in text
+            assert "private-value" not in text
+        assert state["focus"]["selector"] is None

@@ -789,6 +789,16 @@ def render_hud_html(state: dict[str, Any], *, standalone: bool = True) -> str:
     )
 
 
+def mount_observed_hud(page, state: dict[str, Any]) -> None:
+    """Show the active element after input without collecting field values or labels."""
+    focus = page.evaluate("""() => {
+        let el = document.activeElement;
+        while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement;
+        return !el || el === document.body || el === document.documentElement ? null : el.localName;
+    }""")
+    page.evaluate(hud_mount_js({**state, "focus": {"selector": focus}}))
+
+
 def hud_mount_js(state: dict[str, Any] | None = None) -> str:
     """Return a Playwright-safe JS snippet that mounts a pointer-events:none test HUD."""
     validated = validate_state(state or default_state())
