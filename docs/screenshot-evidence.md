@@ -235,8 +235,10 @@ page ──📸 PNG──▶ Python ──(identical? ♻️ skip)──▶ enco
   URLs. This makes contact visibly distinct without changing product styles or adding GIF frames.
   The receipt's `pointer_actions` contains the resolved `marker`, the trusted event type,
   pointer source, CSS client coordinates, normalized screenshot position, viewport and computed
-  cursor at the event; a click may use MouseEvent rather than PointerEvent, so its input type
-  comes from pointerdown. The marker denotes the historical input point, not a successful
+  cursor at the event. A mouse click can lack a pointer type, so its input source comes
+  from pointerdown. A tap uses the touch pointerup paired with pointerdown on the same
+  DOM node and pointer ID. A subsequent compatibility click is recorded separately and
+  may report a mouse on WebKit. The marker denotes the historical input point, not a successful
   postcondition. Assert the application's actual state separately. No event, document navigation
   (including same-document navigation reported by Playwright) or a changed viewport is explicitly
   incomplete, fails the shot and adds no misleading pointer to the later image. A planned action

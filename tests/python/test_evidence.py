@@ -946,8 +946,12 @@ def test_native_pointer_action_observes_real_button_reaction(tmp_path, browser_n
         assert contact["hit_test"]["actual"] == click["target"]
         assert contact["toast"]["status"] == reaction["toast"]["status"] == "ok"
         if action == "tap":
-            assert contact["touch"]["points"] == [{"id": 0, "norm_x": click["position"]["x"],
-                                                   "norm_y": click["position"]["y"]}]
+            assert [e["event"] for e in observed["events"]] == ["pointerdown", "pointerup", "click"]
+            up = observed["events"][1]
+            assert up["input"] == "touch" and up["pointer_id"] == down["pointer_id"]
+            assert up["same_target"] and up["target"] == "button" and up["cursor"] == "pointer"
+            assert contact["touch"]["points"] == [{"id": up["pointer_id"], "norm_x": up["position"]["x"],
+                                                   "norm_y": up["position"]["y"]}]
             assert contact["mouse"]["cursor"] == "unknown"
         else:
             assert contact["mouse"]["cursor"] == click["cursor"]

@@ -627,7 +627,9 @@ def point_at(page, pointer: dict) -> tuple[str, dict]:
 _POINTER_OBSERVER = """(el, action) => {
     const controller = new AbortController();
     const events = [];
-    const types = action === 'hover' ? ['pointermove'] : ['pointerdown', 'click'];
+    const types = action === 'hover' ? ['pointermove']
+        : action === 'tap' ? ['pointerdown', 'pointerup', 'click'] : ['pointerdown', 'click'];
+    let pressedTarget;
     const collect = e => {
         if (!e.isTrusted || !e.composedPath().includes(el)) return;
         const v = window.visualViewport;
@@ -635,8 +637,10 @@ _POINTER_OBSERVER = """(el, action) => {
         const w = v?.width ?? innerWidth, h = v?.height ?? innerHeight;
         const fx = (e.clientX - x) / w, fy = (e.clientY - y) / h;
         const target = e.composedPath()[0];
+        if (e.type === 'pointerdown') pressedTarget = target;
         if (events.length >= 16) events.shift();
         events.push({event: e.type, input: e.pointerType || null,
+            ...(action === 'tap' ? {pointer_id: e.pointerId, same_target: target === pressedTarget} : {}),
             client: {x: e.clientX, y: e.clientY}, buttons: e.buttons,
             cursor: target instanceof Element ? getComputedStyle(target).cursor : null,
             target: target instanceof Element ? target.tagName.toLowerCase() : null,

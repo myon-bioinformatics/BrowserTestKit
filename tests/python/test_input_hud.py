@@ -244,6 +244,20 @@ def test_gif_pointer_needs_matching_event_and_preserves_computed_cursor():
         assert state["mouse"]["cursor"] == "unknown" and not state["touch"]["active"]
 
 
+def test_tap_marks_matched_touch_release_independently_of_compatibility_click():
+    down = {"event": "pointerdown", "input": "touch", "target": "button", "pointer_id": 2, "buttons": 1}
+    up = {**down, "event": "pointerup", "same_target": True, "buttons": 0,
+          "position": {"x": 0.3, "y": 0.2}, "client": {"x": 96, "y": 128}}
+    click = {**up, "event": "click", "input": "mouse", "pointer_id": 1, "position": {"x": 0.4, "y": 0.5}}
+    assert input_hud.pointer_event("tap", [down, up, click]) is up
+    assert input_hud.pointer_event("tap", [down, up]) is up
+    assert input_hud.pointer_event("tap", [down, click]) is None
+    assert input_hud.pointer_event("tap", [up, down, click]) is None
+    for invalid in ({"input": "mouse"}, {"input": None}, {"pointer_id": 3}, {"pointer_id": None},
+                    {"same_target": False}, {"target": None}, {"buttons": 1}):
+        assert input_hud.pointer_event("tap", [down, {**up, **invalid}, click]) is None
+
+
 @pytest.mark.browser
 def test_observed_hud_follows_focus_and_clears_after_blur():
     from playwright.sync_api import sync_playwright

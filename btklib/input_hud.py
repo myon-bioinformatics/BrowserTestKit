@@ -508,23 +508,31 @@ def cursor_keyword(cursor: Any) -> str:
 
 
 def pointer_event(action: str, events: list[dict]) -> dict | None:
-    """Match a trusted move or click to its physical input source in event order."""
+    """Match a move, mouse click or touch release to the observed input in order."""
     if (action not in ("hover", "click", "tap") or not isinstance(events, list)
             or not all(isinstance(event, dict) for event in events)):
         return None
-    expected = "pointermove" if action == "hover" else "click"
+    expected = {"hover": "pointermove", "click": "click", "tap": "pointerup"}[action]
     i = next((i for i in reversed(range(len(events))) if events[i].get("event") == expected), None)
     if i is None:
         return None
     event = events[i]
-    # Older engines may expose a click as MouseEvent without pointerType.
     source = event if action == "hover" else next(
         (e for e in reversed(events[:i]) if e.get("event") == "pointerdown"), {})
+    # WebKit emits a separate compatibility mouse click after a real touch.
+    # Use the matched touch release, never that click, for the tap marker.
+    if action == "tap":
+        if (source.get("input") != "touch" or event.get("input") != "touch"
+                or type(source.get("pointer_id")) is not int or type(event.get("pointer_id")) is not int
+                or source["pointer_id"] != event["pointer_id"] or event.get("same_target") is not True
+                or source.get("target") != event.get("target") or event.get("buttons") != 0):
+            return None
+    # Older engines may expose a click as MouseEvent without pointerType.
+    elif source.get("input") != "mouse" or event.get("input") not in (None, "mouse"):
+        return None
     position = event.get("position")
     client = event.get("client")
-    if (source.get("input") == ("touch" if action == "tap" else "mouse")
-            and event.get("input") in (None, source["input"])
-            and all(isinstance(e.get("target"), str) and e["target"].strip() for e in (source, event))
+    if (all(isinstance(e.get("target"), str) and e["target"].strip() for e in (source, event))
             and isinstance(client, dict) and all(_is_finite_number(client.get(k)) for k in ("x", "y"))
             and type(event.get("buttons")) is int and event["buttons"] >= 0
             and isinstance(position, dict)
@@ -573,7 +581,7 @@ def state_from_gif_step(
                 x, y = event["position"]["x"], event["position"]["y"]
                 if gesture == "tap":
                     state["touch"].update(active=True, gesture=gesture,
-                                          points=[{"id": 0, "norm_x": x, "norm_y": y}])
+                                          points=[{"id": event["pointer_id"], "norm_x": x, "norm_y": y}])
                 else:
                     client = event["client"]
                     state["mouse"].update(x=client["x"], y=client["y"], norm_x=x, norm_y=y,
