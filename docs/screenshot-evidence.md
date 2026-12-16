@@ -178,6 +178,30 @@ and requires each to fail the same validator. It never modifies the actual evide
 Use the same expect/captures/SHA/run/attempt and receipt pattern as the real lane.
 A mixed-engine bundle must be named honestly; it is not an individual engine project.
 
+## Mechanical Chromium CLI evidence (`btklib/mechanical_evidence.py`)
+
+Playwright-free path for static shots: Chromium/Chrome CLI (`--screenshot` /
+`--print-to-pdf`) → PNG frames → PySaiyanWeBoo `gif.js` Encoder under Node →
+`btk-mechanical-evidence/1` receipt. Interactive steps stay on
+`btklib/evidence_gif.py`.
+
+| Mode | Flag | Role |
+| --- | --- | --- |
+| A URLs / IDs | `--shot` / `--plan` | label\|url\|viewport stills |
+| B blocks / pages | `--paged-html` (+ optional `--pdf`) | split on `<!-- btk:page -->` / `<hr data-btk-page>`; PDF is Chromium print |
+| C emoji trail | `--trail` + `--registry` | `btklib.route_trail` stops, then CLI shots |
+
+```bash
+python -m btklib.mechanical_evidence out/demo.gif --serve fixtures \
+  --shot '🏠|/index.html|800x600' --force
+python -m btklib.mechanical_evidence out/pages.gif --paged-html pages.html --pdf out/pages.pdf --force
+python -m btklib.mechanical_evidence out/trail.gif --serve fixtures \
+  --trail '🏠 → 🗺' --registry fixtures/route_trail_registry.json --force
+```
+
+Judgment: GIF header + receipt digests; with `--stills` and `--sha`, stills also
+seal via `btk.py write-capture-evidence` for `check-capture-evidence`.
+
 ## README GIF evidence (`btklib/evidence_gif.py`)
 
 A README wants one picture a reviewer can watch, not a bundle to download. `btklib/evidence_gif.py`
