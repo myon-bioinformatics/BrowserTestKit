@@ -232,3 +232,20 @@ def test_observed_hud_follows_focus_and_clears_after_blur():
             assert f"Focus: {expected} " in text
             assert "private-value" not in text
         assert state["focus"]["selector"] is None
+
+
+@pytest.mark.parametrize("label", [
+    "日本語🧪 & < >",
+    '</script><span id=hud-inert-marker>marker</span>',
+    '</ScRiPt><span id=hud-inert-marker>marker</span>',
+    "<!--<script>literal",
+    r"\u003c literal",
+])
+def test_standalone_hud_json_remains_inert_and_round_trips(label):
+    state = input_hud.validate_state({"toast": {"status": "ok", "label": label}})
+    doc = input_hud.render_hud_html(state)
+    payload = doc.split('<script type="application/json" id="btk-hud-state">', 1)[1].split("</script>", 1)[0]
+    assert "<" not in payload
+    assert json.loads(payload) == state
+    assert doc.count("</script>") == 1
+    assert "<span id=hud-inert-marker>" not in doc

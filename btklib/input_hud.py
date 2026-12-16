@@ -773,7 +773,8 @@ def render_hud_html(state: dict[str, Any], *, standalone: bool = True) -> str:
     svg = render_hud_svg(validated)
     if not standalone:
         return f'<div class="btk-input-hud" data-btk-hud-root="1">{svg}</div>'
-    payload = json.dumps(validated, ensure_ascii=False)
+    # A script data block is still parsed as HTML; keep JSON text inert.
+    payload = json.dumps(validated, ensure_ascii=False).replace("<", "\\u003c")
     return (
         "<!DOCTYPE html>\n"
         '<html lang="ja">\n<head>\n<meta charset="utf-8">\n'
