@@ -60,12 +60,28 @@ _REORDER_JS = r"""([selectors, mode, orderSpec]) => {
       reorder(permuted, original);
     } };
   } else if (mode === 'css_order') {
-    const prev = els.map((el) => el.style.order);
+    const prev = els.map((el) => ({
+      value: el.style.getPropertyValue('order'),
+      priority: el.style.getPropertyPriority('order'),
+      hadStyle: el.hasAttribute('style'),
+    }));
     orderSpec.forEach((btnIdx, pos) => {
-      els[btnIdx].style.order = String(pos);
+      els[btnIdx].style.setProperty('order', String(pos), 'important');
     });
     window.__btkLpSaved = window.__btkLpSaved || {};
-    window.__btkLpSaved[token] = { els, prevOrders: prev };
+    window.__btkLpSaved[token] = { restore: () => {
+      if (orderSpec.some((btnIdx, pos) => {
+        const el = els[btnIdx];
+        return !el.isConnected || el.style.getPropertyValue('order') !== String(pos) ||
+          el.style.getPropertyPriority('order') !== 'important';
+      })) throw new Error('CSS order changed before restoration');
+      els.forEach((el, i) => {
+        const { value, priority, hadStyle } = prev[i];
+        if (value) el.style.setProperty('order', value, priority);
+        else el.style.removeProperty('order');
+        if (!hadStyle && el.style.length === 0) el.removeAttribute('style');
+      });
+    } };
   }
   return token;
 }"""
@@ -75,9 +91,6 @@ _RESTORE_JS = r"""(token) => {
   if (!store) return false;
   try {
     if (store.restore) store.restore();
-    if (store.prevOrders) {
-      store.els.forEach((el, i) => { el.style.order = store.prevOrders[i]; });
-    }
   } finally {
     delete window.__btkLpSaved[token];
   }

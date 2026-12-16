@@ -9,6 +9,13 @@ description = "Standalone btk and the btklib specialist package"
 requires-python = ">=3.12"
 
 # 🎞️ `uvx --from git+https://github.com/myon-bioinformatics/BrowserTestKit evidence-gif out.gif --guide` (Playwright and PySaiyanWeBoo: fetched when missing, links assembled)
+
+# Source-checkout entry points for OLNM; does not install or package this repository.
+[project.entry-points."olnm.checkout"]
+btk = "btk:main"
+evidence-gif = "btklib.evidence_gif:main"
+mechanical-evidence = "btklib.mechanical_evidence:main"
+
 [project.scripts]
 btk = "btk:main"
 evidence-gif = "btklib.evidence_gif:main"
