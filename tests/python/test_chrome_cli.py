@@ -161,3 +161,58 @@ def test_chrome_cdp_slices_a11y_and_net(tmp_path: Path, monkeypatch: pytest.Monk
     assert btk.main(["chrome", "net", str(page), "--fail-on-error", "--json"]) == 1
     net = json.loads(capsys.readouterr().out)
     assert net["request_count"] == 2 and net["error_count"] == 1 and net["errors"][0]["error"] == "net::ERR_FILE_NOT_FOUND"
+
+
+def test_chrome_security_storage_and_ext(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    import contextlib
+    page = tmp_path / "page.html"
+    page.write_text("<p>s</p>", encoding="utf-8")
+
+    class FakeCdp:
+        def __init__(self):
+            self.events = [
+                {"method": "Security.securityStateChanged", "params": {"securityState": "secure"}},
+                {"method": "Network.responseReceived", "params": {"response": {"securityDetails": {
+                    "protocol": "TLS 1.3", "cipher": "AES_128_GCM", "subjectName": "example.com", "issuer": "CA"}}}},
+            ]
+
+        def call(self, method: str, params: dict | None = None) -> dict:
+            if method == "Network.getCookies":
+                return {"cookies": [{"name": "sid", "domain": "example.com", "path": "/", "httpOnly": True, "secure": True, "sameSite": "Lax", "value": "secret"}]}
+            if method == "Runtime.evaluate":
+                return {"result": {"value": {"localStorage": ["k1"], "sessionStorage": ["k2"]}}}
+            return {}
+
+        def wait_for_event(self, event_name: str, *, timeout_s: float) -> dict | None:
+            return {"method": event_name}
+
+        def drain_events(self, wait_s: float) -> None:
+            return None
+
+    @contextlib.contextmanager
+    def fake_open(**kwargs):
+        yield {"source": "system", "path": "/fake/chrome"}, FakeCdp()
+
+    monkeypatch.setattr(btk, "_open_cdp_page", fake_open)
+
+    assert btk.main(["chrome", "security", str(page), "--json"]) == 0
+    sec = json.loads(capsys.readouterr().out)
+    assert sec["security_state"] == "secure" and sec["certificate"]["protocol"] == "TLS 1.3"
+
+    assert btk.main(["chrome", "storage", str(page), "--json"]) == 0
+    raw_stg = capsys.readouterr().out
+    assert "secret" not in raw_stg
+    stg = json.loads(raw_stg)
+    assert stg["cookie_count"] == 1 and stg["local_storage_keys"] == ["k1"] and stg["session_storage_keys"] == ["k2"]
+
+    ext_dir = tmp_path / "ext"
+    ext_dir.mkdir()
+    (ext_dir / "manifest.json").write_text(json.dumps({"manifest_version": 3, "name": "Ext", "version": "1.0", "background": {"service_worker": "missing.js"}}), encoding="utf-8")
+    assert btk.main(["chrome", "ext", str(ext_dir), "--json"]) == 1
+    ext_fail = json.loads(capsys.readouterr().out)
+    assert ext_fail["valid"] is False and ext_fail["missing_files"] == ["missing.js"]
+
+    (ext_dir / "missing.js").write_text("// ok", encoding="utf-8")
+    assert btk.main(["chrome", "ext", str(ext_dir), "--json"]) == 0
+    ext_ok = json.loads(capsys.readouterr().out)
+    assert ext_ok["valid"] is True and ext_ok["missing_files"] == []

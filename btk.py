@@ -5161,6 +5161,146 @@ def chrome_net(
                 "requests": records, "errors": errors}
 
 
+def chrome_security(
+    target: str,
+    *,
+    budget_ms: int | None = None,
+    timeout_s: float = 30.0,
+    executable: Path | None = None,
+    no_sandbox: bool = False,
+) -> dict:
+    """Inspect TLS certificate details and browser SecurityState via CDP without Playwright."""
+    url = _chromium_target(target)
+    with _open_cdp_page(executable=executable, no_sandbox=no_sandbox, timeout_s=timeout_s) as (resolved, client):
+        client.call("Security.enable")
+        client.call("Network.enable")
+        _cdp_navigate(client, url, budget_ms=budget_ms, timeout_s=timeout_s)
+        sec_state = "unknown"
+        cert: dict | None = None
+        for ev in client.events:
+            method = ev.get("method")
+            params = ev.get("params", {})
+            if method == "Security.securityStateChanged":
+                sec_state = params.get("securityState", sec_state)
+            elif method == "Network.responseReceived" and cert is None:
+                sd = params.get("response", {}).get("securityDetails")
+                if isinstance(sd, dict) and sd:
+                    cert = {
+                        "protocol": sd.get("protocol", ""),
+                        "cipher": sd.get("cipher", ""),
+                        "subject": sd.get("subjectName", ""),
+                        "issuer": sd.get("issuer", ""),
+                        "san_list": sd.get("sanList", []),
+                        "valid_from": sd.get("validFrom"),
+                        "valid_to": sd.get("validTo"),
+                    }
+        return {**resolved, "target": url, "security_state": sec_state, "certificate": cert}
+
+
+def chrome_storage(
+    target: str,
+    *,
+    budget_ms: int | None = None,
+    timeout_s: float = 30.0,
+    executable: Path | None = None,
+    no_sandbox: bool = False,
+) -> dict:
+    """Inspect cookie metadata (values redacted) and localStorage/sessionStorage keys via CDP."""
+    url = _chromium_target(target)
+    with _open_cdp_page(executable=executable, no_sandbox=no_sandbox, timeout_s=timeout_s) as (resolved, client):
+        client.call("Network.enable")
+        client.call("Runtime.enable")
+        _cdp_navigate(client, url, budget_ms=budget_ms, timeout_s=timeout_s)
+        raw_cookies = client.call("Network.getCookies", {"urls": [url]}).get("cookies", [])
+        cookies = [
+            {
+                "name": c.get("name", ""),
+                "domain": c.get("domain", ""),
+                "path": c.get("path", ""),
+                "http_only": bool(c.get("httpOnly")),
+                "secure": bool(c.get("secure")),
+                "same_site": c.get("sameSite", ""),
+                "value_bytes": len(str(c.get("value", "")).encode("utf-8")),
+            }
+            for c in raw_cookies
+        ]
+        js = (
+            "(() => {"
+            "const safe = (fn) => { try { return fn(); } catch (e) { return { error: String(e) }; } };"
+            "return {"
+            "  localStorage: safe(() => Object.keys(window.localStorage)),"
+            "  sessionStorage: safe(() => Object.keys(window.sessionStorage))"
+            "}; })()"
+        )
+        eval_res = client.call("Runtime.evaluate", {"expression": js, "returnByValue": True})
+        storage_val = eval_res.get("result", {}).get("value") or {}
+        return {
+            **resolved,
+            "target": url,
+            "cookie_count": len(cookies),
+            "cookies": cookies,
+            "local_storage_keys": storage_val.get("localStorage", []),
+            "session_storage_keys": storage_val.get("sessionStorage", []),
+        }
+
+
+def chrome_ext(path: Path) -> dict:
+    """Validate a Chrome extension (add-on) directory or ``manifest.json`` and check referenced files."""
+    target = Path(path)
+    manifest_path = target / "manifest.json" if target.is_dir() else target
+    if not manifest_path.is_file():
+        raise FileNotFoundError(f"extension manifest not found: {manifest_path}")
+    root = manifest_path.parent
+    data = json.loads(manifest_path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError("manifest.json root must be a JSON object")
+
+    refs: list[str] = []
+    icons = data.get("icons")
+    if isinstance(icons, dict):
+        refs.extend(str(v) for v in icons.values())
+    for key in ("action", "browser_action", "page_action"):
+        act = data.get(key)
+        if isinstance(act, dict):
+            if "default_popup" in act:
+                refs.append(str(act["default_popup"]))
+            di = act.get("default_icon")
+            if isinstance(di, str):
+                refs.append(di)
+            elif isinstance(di, dict):
+                refs.extend(str(v) for v in di.values())
+    bg = data.get("background")
+    if isinstance(bg, dict):
+        if "service_worker" in bg:
+            refs.append(str(bg["service_worker"]))
+        if "page" in bg:
+            refs.append(str(bg["page"]))
+        if isinstance(bg.get("scripts"), list):
+            refs.extend(str(s) for s in bg["scripts"])
+    for cs in data.get("content_scripts") or []:
+        if isinstance(cs, dict):
+            refs.extend(str(s) for s in cs.get("js") or [])
+            refs.extend(str(s) for s in cs.get("css") or [])
+    if isinstance(data.get("options_page"), str):
+        refs.append(data["options_page"])
+    if isinstance(data.get("options_ui"), dict) and isinstance(data["options_ui"].get("page"), str):
+        refs.append(data["options_ui"]["page"])
+
+    unique_refs = list(dict.fromkeys(r for r in refs if r))
+    missing = [r for r in unique_refs if not (root / r).is_file()]
+    return {
+        "manifest": str(manifest_path.resolve()),
+        "name": data.get("name", ""),
+        "version": data.get("version", ""),
+        "manifest_version": data.get("manifest_version"),
+        "permissions": data.get("permissions", []),
+        "host_permissions": data.get("host_permissions", []),
+        "referenced_files": unique_refs,
+        "missing_files": missing,
+        "valid": data.get("manifest_version") in (2, 3) and bool(data.get("name")) and bool(data.get("version")) and not missing,
+    }
+
+
 def chrome_cli(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="btk.py chrome", description="Headless Chromium single-purpose slices (no Playwright)")
     sub = parser.add_subparsers(dest="action", required=True)
@@ -5230,6 +5370,26 @@ def chrome_cli(argv: list[str]) -> int:
     p_net.add_argument("--fail-on-error", action="store_true")
     p_net.add_argument("--json", action="store_true")
 
+    p_sec = sub.add_parser("security", help="inspect TLS certificate details and SecurityState via CDP without Playwright")
+    p_sec.add_argument("target", help="URL or local HTML file path")
+    p_sec.add_argument("--budget-ms", type=int)
+    p_sec.add_argument("--timeout-s", type=float, default=30.0)
+    p_sec.add_argument("--executable", type=Path)
+    p_sec.add_argument("--no-sandbox", action="store_true")
+    p_sec.add_argument("--json", action="store_true")
+
+    p_stg = sub.add_parser("storage", help="inspect cookie metadata (values redacted) and storage keys via CDP")
+    p_stg.add_argument("target", help="URL or local HTML file path")
+    p_stg.add_argument("--budget-ms", type=int)
+    p_stg.add_argument("--timeout-s", type=float, default=30.0)
+    p_stg.add_argument("--executable", type=Path)
+    p_stg.add_argument("--no-sandbox", action="store_true")
+    p_stg.add_argument("--json", action="store_true")
+
+    p_ext = sub.add_parser("ext", help="validate a Chrome extension manifest.json and referenced files")
+    p_ext.add_argument("path", type=Path, help="extension directory or manifest.json path")
+    p_ext.add_argument("--json", action="store_true")
+
     args = parser.parse_args(argv)
     try:
         if args.action == "which":
@@ -5289,6 +5449,31 @@ def chrome_cli(argv: list[str]) -> int:
                     st = "FAILED" if r["failed"] else r["status"]
                     print(f"{st} {r['method']} {r['url']}")
             return 1 if (args.fail_on_error and info["error_count"] > 0) else 0
+        if args.action == "security":
+            info = chrome_security(args.target, budget_ms=args.budget_ms,
+                                   timeout_s=args.timeout_s, executable=args.executable, no_sandbox=args.no_sandbox)
+            if args.json:
+                print(json.dumps(info, ensure_ascii=False, indent=2))
+            else:
+                cert = info["certificate"]
+                extra = f" {cert['protocol']} {cert['issuer']}" if cert else ""
+                print(f"{info['security_state']}{extra}")
+            return 0
+        if args.action == "storage":
+            info = chrome_storage(args.target, budget_ms=args.budget_ms,
+                                  timeout_s=args.timeout_s, executable=args.executable, no_sandbox=args.no_sandbox)
+            if args.json:
+                print(json.dumps(info, ensure_ascii=False, indent=2))
+            else:
+                print(f"cookies={info['cookie_count']} localStorage={info['local_storage_keys']} sessionStorage={info['session_storage_keys']}")
+            return 0
+        if args.action == "ext":
+            info = chrome_ext(args.path)
+            if args.json:
+                print(json.dumps(info, ensure_ascii=False, indent=2))
+            else:
+                print(f"{info['name']} v{info['version']} (mv{info['manifest_version']}) valid={info['valid']} missing={len(info['missing_files'])}")
+            return 0 if info["valid"] else 1
         if args.action == "shot":
             info = chrome_screenshot(args.target, out=args.out, width=args.width, height=args.height,
                                      budget_ms=args.budget_ms, timeout_s=args.timeout_s,
