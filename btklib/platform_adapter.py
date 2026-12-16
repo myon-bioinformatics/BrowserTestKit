@@ -12,21 +12,23 @@ from btklib.interaction import press_point
 
 
 @contextmanager
-def temporary_style(locator, properties):
-    """Apply CSS faults to one DOM node; never restore onto a replacement."""
+def temporary_style(locator, properties, *, priority=""):
+    """Apply CSS faults to one DOM node; priority is empty or ``important``."""
+    if priority not in ("", "important"):
+        raise ValueError("priority must be empty or important")
     target = locator.element_handle()
     try:
-        original, applied = target.evaluate("""(e, props) => {
+        original, applied = target.evaluate("""(e, [props, priority]) => {
             const original = e.getAttribute('style');
             try {
-                for (const [k,v] of Object.entries(props)) e.style.setProperty(k,v);
+                for (const [k,v] of Object.entries(props)) e.style.setProperty(k,v,priority);
             } catch (error) {
                 if (original === null) e.removeAttribute('style');
                 else e.setAttribute('style', original);
                 throw error;
             }
             return [original, e.getAttribute('style')];
-        }""", properties)
+        }""", [properties, priority])
         try:
             yield
         finally:
