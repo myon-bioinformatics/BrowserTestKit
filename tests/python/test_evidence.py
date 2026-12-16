@@ -2605,6 +2605,15 @@ def test_missing_pillow_min_fails_closed(tmp_path: Path, monkeypatch: pytest.Mon
         image_diff.load(str(left))
 
 
+def test_locked_image_backend_rejects_a_different_source(tmp_path, monkeypatch):
+    image_backend.load_backend()
+    other = tmp_path / "pillow_min.py"
+    other.write_text("raise AssertionError('must not execute the other source')")
+    monkeypatch.setattr(image_backend, "_backend_path", lambda: other)
+    with pytest.raises(ValueError, match="already bound to another source"):
+        image_backend.load_backend()
+
+
 def test_missing_pillow_min_cli_exit_two() -> None:
     left = FIXTURES / "square_4.png"
     code = textwrap.dedent(

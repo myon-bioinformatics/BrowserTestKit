@@ -25,6 +25,10 @@ Stdlib only. Exit codes: 0 = all agree; 1 = some implementation deviates; 2 = in
 from __future__ import annotations
 
 import argparse, collections, json, re, sys, xml.etree.ElementTree as ET, zipfile
+from pathlib import Path
+
+if __name__ == "__main__" and not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 _LINK = re.compile(r"!?\[([^\]]*)\]\([^)]*\)")
 _TAG = re.compile(r"<[^>]+>")
@@ -34,8 +38,7 @@ _REQUIRED = {
     "xlsx": ("sheets", "cells", "formulas", "merges"),
 }
 _NS = {"m": "http://schemas.openxmlformats.org/spreadsheetml/2006/main",
-       "r": "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
-       "p": "http://schemas.openxmlformats.org/package/2006/relationships"}
+       "r": "http://schemas.openxmlformats.org/officeDocument/2006/relationships"}
 
 
 def plain(text: str) -> str:
@@ -134,24 +137,12 @@ def compare(documents: list[dict]) -> list[dict]:
     return rows
 
 
-def _xml_structure():
-    """btklib/xml_structure.py: Ironmate's module, locked in vendor.lock.json (also when this file runs as a script)."""
-    import importlib.util
-    from pathlib import Path
-    module = sys.modules.get("btk_xml_structure")
-    if module is None:
-        spec = importlib.util.spec_from_file_location("btk_xml_structure", Path(__file__).with_name("xml_structure.py"))
-        module = importlib.util.module_from_spec(spec)
-        sys.modules["btk_xml_structure"] = module
-        spec.loader.exec_module(module)
-    return module
-
-
 def xlsx_facts(path: str) -> dict:
     """OOXML facts (sheets, cells with cached values, formulas, merges) through Ironmate's reader."""
+    from btklib import xml_structure as ooxml
+
     facts = {"schema": "mirror-facts/1", "kind": "xlsx", "reader": "python-stdlib-ooxml",
              "sheets": [], "cells": [], "formulas": [], "merges": []}
-    ooxml = _xml_structure()   # 🏷 Ironmate's OOXML part reader, bounded XML parse and OPC relationships
     with zipfile.ZipFile(path) as book:
         def xml(name):
             return ooxml.parse_xml_element(ooxml.read_ooxml_part(book, name))
@@ -159,14 +150,14 @@ def xlsx_facts(path: str) -> dict:
         if "xl/sharedStrings.xml" in book.namelist():
             strings = ["".join(t.text or "" for t in si.iter("{%s}t" % _NS["m"]))
                        for si in xml("xl/sharedStrings.xml").findall("m:si", _NS)]
-        found = ooxml.openxml_relationships(ooxml.read_ooxml_part(book, "xl/_rels/workbook.xml.rels"),
-                                            "xl/_rels/workbook.xml.rels")
-        if found["issues"]:
-            raise ValueError(f"workbook relationships: {found['issues']}")
-        rels = {r["id"]: r["member"] for r in found["relationships"]}
-        for sheet in xml("xl/workbook.xml").find("m:sheets", _NS):
+        sheets = xml("xl/workbook.xml").findall("m:sheets/m:sheet", _NS)
+        if not sheets:
+            raise ValueError("workbook contains no sheets")
+        targets = ooxml.ordered_relationship_members(
+            book, "xl/_rels/workbook.xml.rels", _NS["r"] + "/worksheet",
+            [sheet.get("{%s}id" % _NS["r"]) for sheet in sheets])
+        for sheet, target in zip(sheets, targets, strict=True):
             name = sheet.get("name")
-            target = rels[sheet.get("{%s}id" % _NS["r"])]
             facts["sheets"].append(name)
             root = xml(target)
             for merge in root.iter("{%s}mergeCell" % _NS["m"]):

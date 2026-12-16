@@ -42,7 +42,7 @@ def test_split_when_every_reader_differs():
     assert all(r["consensus"] == [] for r in rows)
 
 
-def write_xlsx(path):
+def write_xlsx(path, *, relationship="worksheet"):
     m = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"'
     r = 'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"'
     with zipfile.ZipFile(path, "w") as z:
@@ -50,7 +50,8 @@ def write_xlsx(path):
         z.writestr("_rels/.rels", '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"/>')
         z.writestr("xl/workbook.xml", f'<workbook {m} {r}><sheets><sheet name="売上" sheetId="1" r:id="rId1"/></sheets></workbook>')
         z.writestr("xl/_rels/workbook.xml.rels", '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
-                   '<Relationship Id="rId1" Target="worksheets/sheet1.xml" Type="x"/></Relationships>')
+                   f'<Relationship Id="rId1" Target="worksheets/sheet1.xml" '
+                   f'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/{relationship}"/></Relationships>')
         z.writestr("xl/sharedStrings.xml", f'<sst {m}><si><t>商品</t></si><si><r><t>合</t></r><r><t>計</t></r></si></sst>')
         z.writestr("xl/worksheets/sheet1.xml", f'<worksheet {m}><sheetData><row r="1">'
                    '<c r="A1" t="s"><v>0</v></c><c r="B1"><v>1000</v></c><c r="C1" t="b"><v>1</v></c>'
@@ -67,6 +68,15 @@ def test_stdlib_xlsx_reader(tmp_path):
     assert facts["formulas"] == [["売上", "D1", "SUM(B1:B1)"]]
     assert facts["cells"] == [["売上", "A1", "商品"], ["売上", "B1", 1000.0], ["売上", "C1", True],
                               ["売上", "D1", 1000.0], ["売上", "E1", "in"], ["売上", "F1", "合計"]]
+
+
+def test_wrong_relationship_type_is_not_evidence_of_a_worksheet(tmp_path):
+    book = tmp_path / "wrong.xlsx"
+    write_xlsx(book, relationship="styles")
+    with pytest.raises(ValueError, match="Office relationship"):
+        mc.xlsx_facts(str(book))
+    result = cli_args.run_cli(SCRIPT, "facts", "xlsx", book, python_options=("-I", "-S"), cwd=tmp_path)
+    assert result.returncode == 2 and not result.stdout and "Traceback" not in result.stderr
 
 
 def test_cli(tmp_path):

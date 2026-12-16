@@ -24,25 +24,19 @@ differently", not a pixel-exact regression gate. Standard library only.
 """
 from __future__ import annotations
 
-import argparse
-import fnmatch
-import hashlib
-import html
-import json
-import math
-import re
-import sys
+import argparse, fnmatch, hashlib, html, json, re, sys
 from pathlib import Path
-
-SCHEMA = 'btk-browser-matrix/1'
-MAX_INPUT_BYTES = 32 * 1024 * 1024
-_NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,80}')
-GAP, BACKGROUND, EMPTY = 8, (255, 255, 255, 255), (224, 224, 224, 255)
 
 # Direct script invocations are also supported by the existing CLI.
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from btklib import rgba
 from btklib.image_backend import load_backend
+
+SCHEMA = 'btk-browser-matrix/1'
+MAX_INPUT_BYTES = 32 * 1024 * 1024
+_NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,80}')
+GAP, EMPTY = 8, (224, 224, 224, 255)
 
 
 def decode_png(data: bytes, *, max_pixels: int = 4096 * 4096) -> tuple[int, int, list[bytes]]:
@@ -52,30 +46,6 @@ def decode_png(data: bytes, *, max_pixels: int = 4096 * 4096) -> tuple[int, int,
     if type(max_pixels) is not int or max_pixels < 1:
         raise ValueError("max_pixels must be a positive integer")
     return load_backend().decode_png_rgba(data, max_pixels=max_pixels)
-
-
-def metrics(reference, candidate, background=(255, 255, 255)):
-    """RGB MAE/RMSE after compositing on the stated background; alpha separate."""
-    if reference[0] != candidate[0] or reference[1] != candidate[1]:
-        raise ValueError('images must have identical dimensions')
-    if reference[0] < 1 or reference[1] < 1:
-        raise ValueError('images must be nonempty')
-    if len(background) != 3 or any(type(c) is not int or not 0 <= c <= 255 for c in background):
-        raise ValueError('background needs three integer bytes')
-    a, b = reference[2], candidate[2]
-    absolute = squared = alpha_error = exact = 0
-    for i in range(0, len(a), 4):
-        exact += a[i:i + 4] == b[i:i + 4]
-        alpha_error += abs(a[i + 3] - b[i + 3])
-        for c in range(3):
-            av = (a[i + c] * a[i + 3] + background[c] * (255 - a[i + 3]) + 127) // 255
-            bv = (b[i + c] * b[i + 3] + background[c] * (255 - b[i + 3]) + 127) // 255
-            d = av - bv
-            absolute += abs(d)
-            squared += d * d
-    count = reference[0] * reference[1]
-    return {'rgb_mae': absolute / (count * 3), 'rgb_rmse': math.sqrt(squared / (count * 3)),
-            'alpha_mae': alpha_error / count, 'exact_rgba_pixels': exact, 'pixels': count}
 
 
 def browser_matrix_html(report: dict) -> str:
@@ -153,29 +123,6 @@ def find_shots(root, shot='width-384', *, pages=('*',), environments=('*',),
     return found
 
 
-def tile(width, height, rows, tile_w, tile_h):
-    """Area-sample to ``tile_w`` wide (aspect kept), then crop/pad to ``tile_h`` (white)."""
-    scaled_h = max(1, round(height * tile_w / width))
-    out = bytearray(bytes(BACKGROUND) * (tile_w * tile_h))
-    for ty in range(min(tile_h, scaled_h)):
-        y0, y1 = ty * height // scaled_h, max(ty * height // scaled_h + 1, (ty + 1) * height // scaled_h)
-        ys = range(y0, y1, max(1, (y1 - y0) // 4))  # at most ~4 rows per tile pixel
-        for tx in range(tile_w):
-            x0, x1 = tx * width // tile_w, max(tx * width // tile_w + 1, (tx + 1) * width // tile_w)
-            xs = range(x0, x1, max(1, (x1 - x0) // 4))
-            total, n = [0, 0, 0, 0], 0
-            for y in ys:
-                row = rows[y]
-                for x in xs:
-                    i = x * 4
-                    for c in range(4):
-                        total[c] += row[i + c]
-                    n += 1
-            o = (ty * tile_w + tx) * 4
-            out[o:o + 4] = bytes((v + n // 2) // n for v in total)
-    return tile_w, tile_h, bytes(out)
-
-
 def encode_png(width, height, rgba):
     """Encode the matrix's RGBA tuple using the canonical PNG codec."""
     backend = load_backend()
@@ -211,7 +158,7 @@ def build(shots, *, tile_w=160, tile_h=320, reference=None, expected_pages=(), e
         if len(data) > MAX_INPUT_BYTES:
             raise ValueError(f'{path}: larger than 32MiB')
         width, height, rows = decode_png(data, max_pixels=4096 * 4096)
-        tiles[page, env] = tile(width, height, rows, tile_w, tile_h)
+        tiles[page, env] = rgba.tile(width, height, rows, tile_w, tile_h)
         cells.append({'page': page, 'env': env, 'source': str(path), 'sha256': hashlib.sha256(data).hexdigest(),
                       'width': width, 'height': height,
                       'fit': {'scaled_height': max(1, round(height * tile_w / width)),
@@ -221,18 +168,18 @@ def build(shots, *, tile_w=160, tile_h=320, reference=None, expected_pages=(), e
         base = tiles.get((cell['page'], reference))
         cell['difference'] = None if base is None else {
             k: round(v, 3) if isinstance(v, float) else v
-            for k, v in metrics(base, tiles[cell['page'], cell['env']]).items()}
+            for k, v in rgba.metrics(base, tiles[cell['page'], cell['env']]).items()}
     sheet_w = len(envs) * tile_w + (len(envs) + 1) * gap
     sheet_h = len(pages) * tile_h + (len(pages) + 1) * gap
-    sheet = bytearray(bytes(BACKGROUND) * (sheet_w * sheet_h))
+    sheet = bytearray(bytes(rgba.BACKGROUND) * (sheet_w * sheet_h))
     empty = _blank(tile_w, tile_h, EMPTY)
     for r, page in enumerate(pages):
         for c, env in enumerate(envs):
-            _, _, rgba = tiles.get((page, env), empty)
+            _, _, pixels = tiles.get((page, env), empty)
             left, top = gap + c * (tile_w + gap), gap + r * (tile_h + gap)
             for y in range(tile_h):
                 o = ((top + y) * sheet_w + left) * 4
-                sheet[o:o + tile_w * 4] = rgba[y * tile_w * 4:(y + 1) * tile_w * 4]
+                sheet[o:o + tile_w * 4] = pixels[y * tile_w * 4:(y + 1) * tile_w * 4]
     report = {'schema': SCHEMA, 'pages': pages, 'envs': envs, 'reference': reference,
               'tile': {'width': tile_w, 'height': tile_h, 'gap': gap, 'fit': 'width, then crop or pad white'},
               'difference_definition': 'RGB MAE/RMSE (0-255) between tiles of the same page against the '

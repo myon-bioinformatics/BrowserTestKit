@@ -105,9 +105,8 @@ def test_refuses_arbitrary_shell_and_missing_assertion(tmp_path):
 
 
 def test_real_node_runs_through_the_locked_cli_args(tmp_path):
-    from btklib import evidence_gif
     try:
-        evidence_gif.cli_args.resolve_node()
+        capture.cli_args.resolve_node()
     except FileNotFoundError:
         pytest.skip("Node 26+ not available")
     (tmp_path / "real.mjs").write_text('console.log("REAL JS")\n')
@@ -129,3 +128,17 @@ def test_timeout_rejects_stuck_program(tmp_path):
     plan, _ = prepare(tmp_path, script='import time\ntime.sleep(4)\n')
     with pytest.raises(__import__("subprocess").TimeoutExpired):
         capture.execute(tmp_path, capture.load_plan(plan)[0], timeout=1)
+
+
+def test_combined_output_byte_limit_stops_the_running_child(tmp_path):
+    script = ("import sys, time\n"
+              "sys.stdout.buffer.write('あ'.encode('utf-8'))\n"
+              "sys.stdout.flush()\n"
+              f"sys.stderr.buffer.write(b'x' * {capture.LIMIT - 3})\n")
+    plan, _ = prepare(tmp_path, script=script, fragment="あ")
+    step = capture.load_plan(plan)[0]
+    result = capture.execute(tmp_path, step, timeout=5)
+    assert result["passed"] and result["stderr"] == "x" * (capture.LIMIT - 3)
+    prepare(tmp_path, script=script + "sys.stderr.buffer.write(b'!')\nsys.stderr.flush()\ntime.sleep(10)\n")
+    with pytest.raises(ValueError, match="128 KiB"):
+        capture.execute(tmp_path, step, timeout=5)

@@ -1,19 +1,17 @@
 """Tests for btklib/browser_matrix.py transferred from Ironmate and built-in app_comparison/app_digest integration."""
 from __future__ import annotations
 
-import json
-import subprocess
-import sys
+import json, subprocess, sys
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
-from btklib import app_comparison
-from btklib import app_digest
-from btklib import browser_matrix as bm
+from btklib import app_comparison, app_digest, browser_matrix as bm, rgba
+from btklib.vendor_sources import cli_args
 
 
 def _solid_png(width: int, height: int, rgba: tuple[int, int, int, int]) -> bytes:
@@ -45,8 +43,6 @@ def test_image_consumers_use_one_locked_backend(tmp_path, monkeypatch):
 
 
 def test_matrix_png_codec_delegates_without_changing_pixels_or_wire_format(monkeypatch):
-    from unittest.mock import patch
-
     backend = bm.load_backend()
     rgba = bytes([255, 0, 127, 0, 0, 128, 255, 64, 1, 2, 3, 255, 7, 8, 9, 128])
     expected = backend.encode_png(backend.Image.frombytes("RGBA", (2, 2), rgba),
@@ -90,15 +86,51 @@ def test_encode_decode_png_and_metrics_roundtrip():
     w, h, rows = bm.decode_png(raw)
     assert (w, h) == (4, 4)
     assert b''.join(rows) == red[2]
-    same = bm.metrics(red, red)
+    same = rgba.metrics(red, red)
     assert same['rgb_mae'] == 0.0 and same['rgb_rmse'] == 0.0 and same['exact_rgba_pixels'] == 16
-    diff = bm.metrics(red, blue)
+    diff = rgba.metrics(red, blue)
     assert diff['rgb_mae'] == pytest.approx(170.0)
     assert diff['exact_rgba_pixels'] == 0
     with pytest.raises(ValueError, match='PNG'):
         bm.decode_png(b'not a png')
     with pytest.raises(ValueError, match='limit'):
         bm.decode_png(raw, max_pixels=4)
+
+
+def test_rgba_works_as_a_single_file_without_backend(tmp_path):
+    source = tmp_path / 'rgba.py'
+    source.write_bytes(Path(rgba.__file__).read_bytes())
+    code = """
+import runpy, sys
+api = runpy.run_path(sys.argv[1])
+pixel = api['tile'](1, 1, bytes((255, 0, 0, 128)), 1, 1)
+diff = api['metrics'](pixel, (1, 1, bytes((0, 0, 0, 255))), (0, 0, 0))
+assert diff['rgb_mae'] == 128 / 3 and diff['alpha_mae'] == 127
+assert 'btklib' not in sys.modules
+"""
+    result = cli_args.run_cli('-c', code, source, python_options=('-I', '-S'), cwd=tmp_path, timeout=10)
+    assert result.returncode == 0, result.stderr
+
+
+def test_rgba_flat_and_row_tiles_keep_alpha_rounding_crop_and_padding():
+    red, blue = bytes((255, 0, 0, 0)), bytes((0, 0, 255, 255))
+    rows = [red + blue, blue + red]
+    packed = b''.join(rows)
+    for data in (rows, packed, bytearray(packed)):
+        assert rgba.tile(2, 2, data, 1, 2) == (1, 2, bytes((128, 0, 128, 128)) + b'\xff' * 4)
+        assert rgba.tile(2, 2, data, 2, 1) == (2, 1, rows[0])
+        assert rgba.tile(2, 2, data, 2, 2) == (2, 2, packed)
+    for data in (packed[:-1], packed + red, rows[:-1], [rows[0], red]):
+        with pytest.raises(ValueError, match='RGBA'):
+            rgba.tile(2, 2, data, 2, 1)
+    with pytest.raises(ValueError, match='dimensions'):
+        rgba.tile(2, 2, packed, 0, 1)
+    with pytest.raises(ValueError, match='RGBA'):
+        rgba.metrics((2, 2, packed), (2, 2, packed[:-1]))
+    with pytest.raises(ValueError, match='dimensions'):
+        rgba.metrics((2, 2, packed), (1, 4, packed))
+    with pytest.raises(ValueError, match='background'):
+        rgba.metrics((2, 2, packed), (2, 2, packed), (0, 0, 256))
 
 
 def test_find_shots_filters_excludes_and_rejects_duplicates(tmp_path):
@@ -123,13 +155,16 @@ def test_build_and_write_creates_sheet_tiles_report_and_html(tmp_path):
     _write_shot(root, 'home', 'Linux-chromium-desktop', _solid_png(32, 64, (255, 0, 0, 255)))
     _write_shot(root, 'home', 'macOS-webkit-desktop', _solid_png(32, 32, (0, 0, 255, 255)))
     shots = bm.find_shots(root)
-    report, sheet, tiles = bm.build(
-        shots,
-        tile_w=16,
-        tile_h=32,
-        expected_pages=('home', 'missing-page'),
-        expected_envs=('Linux-chromium-desktop', 'macOS-webkit-desktop'),
-    )
+    with patch.object(rgba, 'tile', wraps=rgba.tile) as tile, patch.object(rgba, 'metrics', wraps=rgba.metrics) as metrics:
+        report, sheet, tiles = bm.build(
+            shots,
+            tile_w=16,
+            tile_h=32,
+            expected_pages=('home', 'missing-page'),
+            expected_envs=('Linux-chromium-desktop', 'macOS-webkit-desktop'),
+        )
+        assert tile.call_count == metrics.call_count == 2
+    assert report['cells'][1]['difference']['rgb_mae'] == 170.0
     assert report['schema'] == 'btk-browser-matrix/1'
     assert report['reference'] == 'Linux-chromium-desktop'
     assert len(report['cells']) == 2

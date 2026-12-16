@@ -7,15 +7,12 @@ The resulting page is a recording, not an interactive OS shell or Pyodide sessio
 """
 from __future__ import annotations
 
-import argparse
-import hashlib
-import json
+import argparse, hashlib, json, shlex, subprocess, sys, tempfile, time
 from pathlib import Path
-import shlex
-import subprocess
-import sys
-import tempfile
-import time
+
+if __name__ == "__main__" and not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from btklib.vendor_sources import cli_args
 
 
 SCHEMA = "btk-guide-cli-demo/1"
@@ -65,7 +62,7 @@ def execute(root: Path, step: dict, *, timeout: int) -> dict:
         raise ValueError("missing CLI entry script")
     started = time.monotonic()
     if python:
-        command = [sys.executable, *argv[1:flags]]
+        command = cli_args.Command((sys.executable, *argv[1:flags]))
         if argv[flags] == "-m":
             if len(argv) <= flags + 1 or flags != 2:
                 raise ValueError("Python module demos require -S -m btklib.<module>")
@@ -74,27 +71,23 @@ def execute(root: Path, step: dict, *, timeout: int) -> dict:
                 raise ValueError("expected a direct btklib module")
             source(root, "btklib/__init__.py", (".py",))
             target = source(root, f"btklib/{name}.py", (".py",))
-            command.extend(["-E", *argv[flags:]])
+            command = command.positional("-E", *argv[flags:])
         else:
             target = source(root, argv[flags], (".py",))
-            command.extend([str(target), *argv[flags + 1:]])
+            command = command.positional(target, *argv[flags + 1:])
     else:
         target = source(root, argv[flags], (".js", ".mjs", ".cjs"))
-        from btklib import evidence_gif
-        # Node 26+ discovery/validation belongs to the locked cli_args; run in the caller checkout
-        # so relative file access matches Python CLI runs.
-        command = list(evidence_gif.cli_args.node_command(str(target), *argv[flags + 1:]).argv)
-    result = subprocess.run(command, cwd=root, input=b"", stdout=subprocess.PIPE,
-                            stderr=subprocess.PIPE, timeout=timeout, check=False, shell=False)
-    stdout, stderr = result.stdout, result.stderr
-    if len(stdout) + len(stderr) > LIMIT:
+        command = cli_args.node_command(target, *argv[flags + 1:])
+    result = cli_args.run_command(command, cwd=root, stdin=b"", timeout=timeout, max_output_bytes=LIMIT)
+    if result.timed_out:
+        raise subprocess.TimeoutExpired(result.argv, timeout, output=result.stdout, stderr=result.stderr)
+    if result.output_limited:
         raise ValueError("CLI output exceeds 128 KiB; use a smaller demonstration")
-    decoded = stdout.decode("utf-8", errors="replace")
     return {"label": step["label"], "argv": argv, "exit_code": result.returncode,
-            "stdout": decoded, "stderr": stderr.decode("utf-8", errors="replace"),
+            "stdout": result.stdout, "stderr": result.stderr,
             "seconds": round(time.monotonic() - started, 3),
             "entry_sha256": hashlib.sha256(target.read_bytes()).hexdigest(),
-            "passed": result.returncode == 0 and step["expect_stdout_contains"] in decoded}
+            "passed": result.returncode == 0 and step["expect_stdout_contains"] in result.stdout}
 
 
 def render(records: list[dict], site: Path) -> list[dict]:
