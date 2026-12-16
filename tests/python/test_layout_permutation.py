@@ -447,6 +447,48 @@ def test_class_restoration_uses_original_node_and_rejects_stale_state():
 
 
 @pytest.mark.browser
+def test_style_restoration_uses_original_nodes_and_exact_attributes():
+    from playwright.sync_api import Error, sync_playwright
+
+    cases = (
+        ('<div id="a" style="color: green !important"></div>',
+         {'[style="color: green !important"]': {"color": "red"}}),
+        ('<div id="a"></div>', {"#a": {"color": "red"}}),
+        ('<div id="a" class="alias" style="color: green !important"></div>',
+         {"#a": {"color": "red"}, ".alias": {"color": "blue"}}),
+        ('<div id="a" style="margin: 2px !important; color: green"></div>',
+         {"#a": {"marginLeft": "8px", "margin": "3px"}}),
+    )
+    with sync_playwright() as pw, pw.chromium.launch() as browser:
+        page = browser.new_page()
+        for width in (320, 1280):
+            page.set_viewport_size({"width": width, "height": 640})
+            for theme in ("light", "dark"):
+                page.emulate_media(color_scheme=theme)
+                for html, overrides in cases:
+                    page.set_content(html)
+                    before = page.locator("body").inner_html()
+                    undo = lp.apply_variant(page, {"css_styles": overrides}, [])
+                    assert page.locator("body").inner_html() != before
+                    lp.restore_variant(page, undo)
+                    assert page.locator("body").inner_html() == before
+
+                for change in ("e => e.remove()", "e => e.replaceWith(e.cloneNode(true))",
+                               "e => e.style.color = 'purple'"):
+                    page.set_content('<div id="a"></div><div id="b"></div>')
+                    undo = lp.apply_variant(page, {
+                        "css_styles": {"#a": {"color": "red"}, "#b": {"color": "blue"}},
+                    }, [])
+                    page.locator("#b").evaluate(change)
+                    changed = page.locator("body").inner_html()
+                    with pytest.raises(Error, match="layout style changed before restoration"):
+                        lp.restore_variant(page, undo)
+                    assert page.locator("body").inner_html() == changed
+                    with pytest.raises(RuntimeError, match="restoration token missing"):
+                        lp.restore_variant(page, undo)
+
+
+@pytest.mark.browser
 def test_layout_preflight_rejects_invalid_later_targets_without_writes():
     from playwright.sync_api import Error, sync_playwright
 
