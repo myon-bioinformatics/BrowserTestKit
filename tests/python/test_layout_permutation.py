@@ -409,6 +409,40 @@ def test_combined_layout_failure_restores_completed_steps():
         assert page.viewport_size == {"width": 800, "height": 600}
 
 
+@pytest.mark.browser
+def test_layout_preflight_rejects_invalid_later_targets_without_writes():
+    from playwright.sync_api import Error, sync_playwright
+
+    html = '<div id="a" class="original" style="color:green"></div><div id="b" style="color:black"></div>'
+    invalid = (
+        {"css_styles": {"#a": {"color": "red"}, "#missing": {"color": "blue"}}},
+        {"css_styles": {"#a": {"color": "red"}, "[": {"color": "blue"}}},
+        {"css_styles": {"#a": {"color": "red"}, "#b": None}},
+        {"class_target": "#a", "add_class": ["changed", "bad token"]},
+    )
+    with sync_playwright() as pw, pw.chromium.launch() as browser:
+        page = browser.new_page(viewport={"width": 800, "height": 600})
+        for variant in invalid:
+            page.set_content(html)
+            before = page.locator("body").inner_html()
+            with pytest.raises(Error):
+                lp.apply_variant(page, {"viewport": "320x640", **variant}, [])
+            assert page.locator("body").inner_html() == before
+            assert page.viewport_size == {"width": 800, "height": 600}
+
+        undo = lp.apply_variant(page, {
+            "class_target": "#a", "add_class": ["changed"], "remove_class": ["original"],
+            "css_styles": {"#a": {"color": "red"}, "#b": {"color": "blue"}},
+        }, [])
+        assert page.locator("#a").get_attribute("class") == "changed"
+        assert page.locator("#a").evaluate("el => el.style.color") == "red"
+        assert page.locator("#b").evaluate("el => el.style.color") == "blue"
+        lp.restore_variant(page, undo)
+        assert page.locator("#a").get_attribute("class") == "original"
+        assert page.locator("#a").evaluate("el => el.style.color") == "green"
+        assert page.locator("#b").evaluate("el => el.style.color") == "black"
+
+
 def test_combined_layout_preserves_application_and_rollback_errors():
     page = _FakePage()
     with patch.object(page, "set_viewport_size", side_effect=[None, RuntimeError("restore failed")]):
