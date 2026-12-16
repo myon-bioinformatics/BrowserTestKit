@@ -212,3 +212,19 @@ def test_state_from_gif_step_and_evidence_gif_cli_flag():
     assert help_res.returncode == 0
     assert "--input-hud" in help_res.stdout
 
+
+@pytest.mark.parametrize("label", [
+    "日本語🧪 & < >",
+    '</script><span id=hud-inert-marker>marker</span>',
+    '</ScRiPt><span id=hud-inert-marker>marker</span>',
+    "<!--<script>literal",
+    r"\u003c literal",
+])
+def test_standalone_hud_json_remains_inert_and_round_trips(label):
+    state = input_hud.validate_state({"toast": {"status": "ok", "label": label}})
+    doc = input_hud.render_hud_html(state)
+    payload = doc.split('<script type="application/json" id="btk-hud-state">', 1)[1].split("</script>", 1)[0]
+    assert "<" not in payload
+    assert json.loads(payload) == state
+    assert doc.count("</script>") == 1
+    assert "<span id=hud-inert-marker>" not in doc
