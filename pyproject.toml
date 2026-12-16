@@ -11,6 +11,7 @@ requires-python = ">=3.12"
 # 🎞️ `uvx --from git+https://github.com/myon-bioinformatics/BrowserTestKit evidence-gif out.gif --guide` (Playwright and PySaiyanWeBoo: fetched when missing, links assembled)
 [project.scripts]
 evidence-gif = "btklib.evidence_gif:main"
+mechanical-evidence = "btklib.mechanical_evidence:main"
 
 # Test-only. The default dev group is the browserless lane; browser adds Playwright.
 # browser-test retains collection dependencies but omits the pages group.

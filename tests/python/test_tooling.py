@@ -827,6 +827,7 @@ LIBRARY_MODULES = {"btklib.rgba", "btklib.browser_parity", "btklib.image_backend
                    "btklib.lang_leak",
                    "btklib.temporal_wave",
                    "btklib.vendor_sources",
+                   "btklib.chromium_cli",  # library used by mechanical_evidence CLI
                    "btklib.xml_structure"}  # 🏷 Ironmate's module (vendor.lock.json); its CLI is ironmate.py xml
 
 
