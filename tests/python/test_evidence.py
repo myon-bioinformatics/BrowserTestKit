@@ -1842,8 +1842,18 @@ def test_overlay_steps_in_a_recording_and_clean_stills(tmp_path, monkeypatch):
     out, bare = tmp_path / "with.gif", tmp_path / "without.gif"
     shots = [{"label": "📱", "url": "/index.html", "viewport": "390x844"}, {"label": "🖥️", "url": "/index.html", "viewport": "1440x900"}]
     clock = {"label": "⏱", "url": "/index.html", "viewport": "390x844"}             # the clock starts when the page has loaded
-    assert eg.main([str(out), "--serve", str(tmp_path), "--stills", str(tmp_path / "a"), "--plan",
-                    str(_plan(tmp_path, [{**s, "steps": steps} for s in shots] + [{**clock, "steps": [{"overlay": {}}]}]))]) == 1
+    with monkeypatch.context() as hud:
+        states = _mounted_hud_states(hud)
+        capture_step = eg.capture_step
+
+        def capture(page, step, *args):
+            assert states[-1]["step"]["action"] == "zoom"
+            assert states[-1]["toast"]["status"] == "pending"
+            return capture_step(page, step, *args)
+
+        hud.setattr(eg, "capture_step", capture)
+        assert eg.main([str(out), "--input-hud", "--serve", str(tmp_path), "--stills", str(tmp_path / "a"), "--plan",
+                        str(_plan(tmp_path, [{**s, "steps": steps} for s in shots] + [{**clock, "steps": [{"overlay": {}}]}]))]) == 1
     assert eg.main([str(bare), "--serve", str(tmp_path), "--stills", str(tmp_path / "b"), "--plan",
                     str(_plan(tmp_path, [{**s, "steps": plain} for s in shots] + [{**clock, "steps": []}]))]) == 1
     receipt, without = (json.loads(p.with_suffix(".json").read_text(encoding="utf-8")) for p in (out, bare))

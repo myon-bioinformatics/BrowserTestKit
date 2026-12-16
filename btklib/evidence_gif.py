@@ -1005,7 +1005,7 @@ def record(out: Path, shots: list[dict], *, serve_dir: Path | None = None, width
                     width, height = btk.png_dimensions(png)
                     written.append({"file": name, "shot": shot, "what": what, "bytes": len(png), "sha256": hashlib.sha256(png).hexdigest(),
                                     "width": width, "height": height})
-                def mount_hud(step_dict: dict, *, group_num: int, note: str = "", ok: bool = True,
+                def mount_hud(step_dict: dict, *, group_num: int, note: str = "", ok: bool | None = True,
                               pointer_record: dict | None = None, layout_check: dict | None = None) -> None:
                     if not show_input_hud:
                         return
@@ -1035,10 +1035,11 @@ def record(out: Path, shots: list[dict], *, serve_dir: Path | None = None, width
                         if "layout" not in step:                       # layout_evidence preserves its measurement if cleanup fails
                             clear_frame(page)                          # a 🔲 mark shows on its own frame only (unless keep)
                         if "record" in step or "zoom" in step:
+                            # The capture happens inside capture_step. Clear prior contact before the first image.
+                            mount_hud(step, group_num=group, ok=None)
                             done.append(capture_step(page, step, captures, w, shot["hold"], budget, group + 1000 * index))
                             show.after(step)
                             show.place(page)
-                            mount_hud(step, group_num=group, note=done[-1])
                         elif "layout" in step:
                             options = platform_adapter.layout_options(step["layout"])
                             check, note = layout_evidence(page, **options)
