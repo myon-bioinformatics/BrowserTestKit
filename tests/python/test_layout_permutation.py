@@ -383,5 +383,41 @@ def test_css_order_restores_priority_and_preserves_unrelated_styles():
             assert page.evaluate(snapshot) == changed
 
 
+@pytest.mark.browser
+def test_combined_layout_failure_restores_completed_steps():
+    from playwright.sync_api import Error, sync_playwright
+
+    with sync_playwright() as pw, pw.chromium.launch() as browser:
+        page = browser.new_page(viewport={"width": 800, "height": 600})
+        page.set_content('<html class="original"><body>hello</body></html>')
+        with pytest.raises(Error, match="missing style target"):
+            lp.apply_variant(page, {
+                "viewport": "320x640",
+                "add_class": ["mutated"],
+                "remove_class": ["original"],
+                "css_styles": {"#missing": {"color": "red"}},
+            }, [])
+        assert page.viewport_size == {"width": 800, "height": 600}
+        assert page.locator("html").get_attribute("class") == "original"
+
+        page.set_viewport_size({"width": 320, "height": 640})
+        with pytest.raises(RuntimeError, match="layout restoration token missing"):
+            lp.restore_variant(page, [
+                ("viewport", {"width": 800, "height": 600}),
+                ("reorder", "missing-token"),
+            ])
+        assert page.viewport_size == {"width": 800, "height": 600}
+
+
+def test_combined_layout_preserves_application_and_rollback_errors():
+    page = _FakePage()
+    with patch.object(page, "set_viewport_size", side_effect=[None, RuntimeError("restore failed")]):
+        with pytest.raises(ExceptionGroup) as caught:
+            lp.apply_variant(page, {"viewport": "320x640", "dom_order": "invalid"},
+                             [{"locator": "id:save"}])
+    assert [type(exc) for exc in caught.value.exceptions] == [ValueError, RuntimeError]
+    assert str(caught.value.exceptions[1]) == "restore failed"
+
+
 if __name__ == "__main__":
     unittest.main()
