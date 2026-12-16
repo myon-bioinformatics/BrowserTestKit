@@ -244,3 +244,162 @@ def test_chrome_cdp_slices_with_real_chromium(tmp_path: Path) -> None:
     assert layout["content_size"]["width"] >= 900
     assert layout["nodes"] > 0
     assert layout["js_heap_used_bytes"] > 0
+
+
+def test_chrome_inspect_shared_order_and_cleanup(tmp_path, monkeypatch, capsys):
+    import contextlib
+    page = tmp_path / "shared.html"
+    page.write_text("<button>Go</button>", encoding="utf-8")
+    opened, closed, calls = [], [], []
+
+    class FakeCdp:
+        def __init__(self):
+            self.events = []
+
+        def call(self, method, params=None):
+            calls.append(method)
+            if method == "Page.navigate":
+                self.events.extend([
+                    {"method": "Runtime.consoleAPICalled", "params": {
+                        "type": "log", "args": [{"value": "initial"}]}},
+                    {"method": "Network.requestWillBeSent", "params": {
+                        "requestId": "1", "request": {"url": page.as_uri()}}},
+                    {"method": "Network.responseReceived", "params": {
+                        "requestId": "1", "response": {"status": 200}}},
+                ])
+            if method == "Page.getLayoutMetrics":
+                self.events.append({"method": "Runtime.consoleAPICalled", "params": {
+                    "type": "log", "args": [{"value": "late"}]}})
+                return {"cssContentSize": {"width": 900}, "cssLayoutViewport": {"clientWidth": 390}}
+            if method == "Performance.getMetrics":
+                return {"metrics": [{"name": "Nodes", "value": 8}, {"name": "JSHeapUsedSize", "value": 1024}]}
+            if method == "Accessibility.getFullAXTree":
+                return {"nodes": [{"role": {"value": "button"}, "name": {"value": "Go"}}]}
+            if method == "Runtime.evaluate":
+                if params["expression"] == "throw":
+                    return {"exceptionDetails": {"text": "expected"}}
+                return {"result": {"value": "Go"}}
+            return {}
+
+        def wait_for_event(self, name, *, timeout_s):
+            return {"method": name}
+
+        def drain_events(self, wait_s):
+            calls.append("drain")
+
+    @contextlib.contextmanager
+    def fake_open(**kwargs):
+        opened.append(FakeCdp())
+        try:
+            yield {"source": "fake", "path": "/fake"}, opened[-1]
+        finally:
+            closed.append(opened[-1])
+
+    monkeypatch.setattr(btk, "_open_cdp_page", fake_open)
+    checks = ("eval", "a11y", "layout", "net", "console")
+    opts = {"viewport": (390, 844), "budget_ms": 200}
+    result = btk.chrome_inspect(str(page), checks=checks, expression="Go", **opts)
+    assert len(opened) == len(closed) == 1
+    assert list(result) == ["console", "net", "layout", "a11y", "eval"]
+    assert calls.count("Page.navigate") == calls.count("drain") == calls.count("Runtime.enable") == 1
+    nav = calls.index("Page.navigate")
+    assert all(calls.index(domain) < nav for domain in (
+        "Runtime.enable", "Log.enable", "Network.enable", "Performance.enable",
+        "Accessibility.enable", "Emulation.setDeviceMetricsOverride"))
+    assert calls[-3:] == ["Performance.getMetrics", "Accessibility.getFullAXTree", "Runtime.evaluate"]
+    assert result["console"]["messages"] == [{"level": "log", "text": "initial"}]
+    assert result["net"]["request_count"] == 1
+    assert result["layout"]["horizontal_overflow"]
+    assert result["a11y"]["nodes"] == [{"role": "button", "name": "Go"}]
+    assert result["eval"]["value"] == "Go"
+    for name in checks:
+        independent = btk.chrome_inspect(str(page), checks=(name,),
+                                         expression="Go" if name == "eval" else None, **opts)
+        assert independent[name] == result[name]
+    assert len(opened) == len(closed) == 6
+    assert len({id(c) for c in opened}) == 6
+    with pytest.raises(RuntimeError, match="JS exception"):
+        btk.chrome_inspect(str(page), checks=checks, expression="throw", **opts)
+    assert len(opened) == len(closed) == 7
+    for invalid in ((), ("bogus",), ("net", "net"), ("eval",)):
+        with pytest.raises(ValueError):
+            btk.chrome_inspect(str(page), checks=invalid)
+    assert len(opened) == 7
+    assert btk.main(["chrome", "inspect", str(page), "--checks", "net", "eval",
+                     "--expression", "Go"]) == 0
+    assert json.loads(capsys.readouterr().out)["eval"]["value"] == "Go"
+
+
+def test_cdp_handshake_failure_closes_socket(monkeypatch):
+    class BrokenSocket:
+        closed = False
+
+        def settimeout(self, timeout):
+            pass
+
+        def sendall(self, data):
+            pass
+
+        def recv(self, size):
+            return b""
+
+        def close(self):
+            self.closed = True
+
+    sock = BrokenSocket()
+    monkeypatch.setattr(btk.socket, "create_connection", lambda *a, **k: sock)
+    with pytest.raises(RuntimeError, match="handshake"):
+        btk._CdpLiteClient("ws://127.0.0.1:9222/page")
+    assert sock.closed
+
+
+@pytest.mark.browser
+def test_chrome_inspect_real_equivalence_and_isolation(tmp_path, monkeypatch):
+    import contextlib
+    page = tmp_path / "shared.html"
+    page.write_text("""<!doctype html><meta charset="utf-8">
+<style>html,body{margin:0}button{width:900px}</style>
+<button id="go">Go</button><img src="missing.png" alt="">
+<script>console.log("ready");console.error("expected")</script>""", encoding="utf-8")
+    actual_open = btk._open_cdp_page
+    opened, closed = [], []
+
+    @contextlib.contextmanager
+    def counted_open(**kwargs):
+        with actual_open(**kwargs) as (resolved, client):
+            opened.append(1)
+            yield resolved, client
+        closed.append(1)
+
+    monkeypatch.setattr(btk, "_open_cdp_page", counted_open)
+    checks = ("console", "net", "layout", "a11y", "eval")
+    opts = {"viewport": (390, 844), "budget_ms": 250, "role": "button"}
+    expr = "document.querySelector('#go').textContent"
+    baseline = {}
+    for name in checks:
+        baseline.update(btk.chrome_inspect(str(page), checks=(name,),
+                        expression=expr if name == "eval" else None, **opts))
+    assert len(opened) == len(closed) == 5
+    candidate = btk.chrome_inspect(str(page), checks=checks, expression=expr, **opts)
+    assert len(opened) == len(closed) == 6
+    for name in ("console", "net", "a11y", "eval"):
+        assert baseline[name] == candidate[name], name
+    for field in ("viewport", "content_size", "horizontal_overflow"):
+        assert baseline["layout"][field] == candidate["layout"][field]
+    for result in (baseline, candidate):
+        assert result["layout"]["nodes"] > 0
+        assert result["layout"]["js_heap_used_bytes"] > 0
+        assert result["layout"]["horizontal_overflow"]
+        assert result["net"]["error_count"] >= 1
+        assert any(m["text"] == "ready" for m in result["console"]["messages"])
+        assert result["a11y"]["nodes"] == [{"role": "button", "name": "Go"}]
+    mutation = btk.chrome_inspect(str(page), checks=checks,
+        expression="document.querySelector('#go').textContent='changed'; console.log('after'); 'changed'", **opts)
+    assert mutation["eval"]["value"] == "changed"
+    assert mutation["a11y"]["nodes"] == candidate["a11y"]["nodes"]
+    assert mutation["console"] == candidate["console"]
+    assert btk.chrome_inspect(str(page), checks=("eval",), expression=expr, **opts)["eval"]["value"] == "Go"
+    with pytest.raises(RuntimeError, match="JS exception"):
+        btk.chrome_inspect(str(page), checks=checks,
+                           expression="(() => {throw new Error('failure')})()", **opts)
+    assert btk.chrome_inspect(str(page), checks=("eval",), expression=expr, **opts)["eval"]["value"] == "Go"
