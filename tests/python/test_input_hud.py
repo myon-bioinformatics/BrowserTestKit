@@ -183,28 +183,29 @@ def test_cli_runs_under_python_s(tmp_path):
 
 
 def test_state_from_gif_step_and_evidence_gif_cli_flag():
-    press_state = input_hud.state_from_gif_step({"press": "ControlOrMeta+s"}, index=1, total=3, note="press Ctrl+S")
-    assert press_state["keys"] == ["Ctrl", "S"]
-    assert press_state["toast"] == {"status": "ok", "label": "press Ctrl+S", "detail": ""}
+    project = input_hud.state_from_gif_step
+    press = {"press": "ControlOrMeta+s"}
+    assert project(press)["toast"]["status"] == "pending"
+    assert project(press, ok=False)["keys"] == []
+    assert project(press, ok=True)["keys"] == ["Ctrl", "S"]
 
-    fill_state = input_hud.state_from_gif_step({"fill": ["#title", "保存テスト"]}, index=2, total=3)
-    assert fill_state["focus"]["selector"] == "#title"
-    assert fill_state["ime"]["mode"] == "zenkaku"
-    assert fill_state["ime"]["text"] == "保存テスト"
+    for step in ({"fill": ["#title", "秘密の入力"]}, {"click": "#btn"}, {"select": ["#title", "x"]},
+                 {"scroll": 400}, {"pointer": {"selector": "#btn", "preset": "finger"}}):
+        state = project(step, ok=True)
+        assert state["focus"]["selector"] is None and state["ime"]["mode"] == "unknown"
+        assert "秘密の入力" not in json.dumps(state, ensure_ascii=False)
+        assert state["mouse"]["buttons"] == [] and state["mouse"]["wheel_dy"] == 0
+        assert state["mouse"]["cursor"] == "unknown" and state["hit_test"]["status"] is None
+        assert state["scenario"]["locale"] is None and state["scenario"]["reduced_motion"] is None
+        svg = input_hud.render_hud_svg(state)
+        assert "1280x800" not in svg and "ONLINE" not in svg and 'r="5" fill="#ff5252"' not in svg
 
-    ptr_state = input_hud.state_from_gif_step(
-        {"pointer": {"selector": "#btn", "action": "tap"}},
-        index=3,
-        total=3,
-        viewport="390x844",
-        pointer_asset={"x": 0.25, "y": 0.75},
-        layout_check={"status": "fail"},
-        ok=False,
-    )
-    assert ptr_state["touch"]["active"] is True
-    assert ptr_state["touch"]["points"] == [{"id": 0, "norm_x": 0.25, "norm_y": 0.75}]
-    assert ptr_state["hit_test"]["status"] == "occluded"
-    assert ptr_state["toast"]["status"] == "fail"
+    layout = {"layout": ["#a"]}
+    check = {"ok": True, "complete": True, "frames": 2, "targets": ["#a"]}
+    assert project(layout, layout_check=check)["hit_test"]["status"] == "hit"
+    for delta in ({"ok": False, "failed": ["shift:#a"]}, {"targets": []}, {"complete": False}):
+        assert project(layout, layout_check={**check, **delta})["hit_test"]["status"] is None
+    assert project({"layout": {"flutter_semantics": True}}, layout_check=check)["hit_test"]["status"] is None
 
     help_res = subprocess.run(
         [sys.executable, "-m", "btklib.evidence_gif", "--help"],
@@ -218,12 +219,35 @@ def test_state_from_gif_step_and_evidence_gif_cli_flag():
 
 
 
+def test_gif_pointer_needs_matching_event_and_preserves_computed_cursor():
+    pointer = {"selector": "#save", "action": "click"}
+    down = {"event": "pointerdown", "input": "mouse", "buttons": 1}
+    click = {"event": "click", "buttons": 0, "target": "button", "position": {"x": 0.1, "y": 0.8},
+             "client": {"x": 32, "y": 384}, "cursor": 'url("private.png"), help'}
+    record = {**pointer, "status": "observed", "events": [down, click]}
+
+    def project(ok=True, **delta):
+        return input_hud.state_from_gif_step({"pointer": pointer}, ok=ok, pointer_record={**record, **delta})
+
+    state = project()
+    assert state["mouse"]["cursor"] == "help" and state["mouse"]["buttons"] == []
+    assert state["mouse"]["x"] == 32 and state["mouse"]["norm_y"] == 0.8
+    assert "private.png" not in input_hud.render_hud_svg(state)
+    for change in ({"events": []}, {"events": [None]}, {"events": [down, {**click, "client": None}]},
+                   {"events": [click, down]}, {"events": [{**down, "input": "touch"}, click]},
+                   {"events": [down, {**click, "position": {"x": 1, "y": 0}}]}, {"status": "viewport_changed"},
+                   {"status": "document_changed"}, {"selector": "#other"}, {"action": "tap"}, {"ok": False}):
+        state = project(**change)
+        assert state["toast"]["status"] != "ok" and state["hit_test"]["status"] is None
+        assert state["mouse"]["cursor"] == "unknown" and not state["touch"]["active"]
+
+
 @pytest.mark.browser
 def test_observed_hud_follows_focus_and_clears_after_blur():
     from playwright.sync_api import sync_playwright
 
     with sync_playwright() as pw, pw.chromium.launch() as browser:
-        page = browser.new_page()
+        page = browser.new_page(viewport={"width": 320, "height": 640}, color_scheme="dark", reduced_motion="reduce")
         page.set_content('<button>Next</button><input value="private-value">')
         state = input_hud.state_from_gif_step({"press": "Tab"})
         for expected in ("button", "input", "none"):
@@ -234,6 +258,7 @@ def test_observed_hud_follows_focus_and_clears_after_blur():
             input_hud.mount_observed_hud(page, state)
             text = page.locator("[data-btk-hud-host]").text_content()
             assert f"Focus: {expected} " in text
+            assert "320x640 · dark · reduced" in text and "ONLINE" not in text
             assert "private-value" not in text
         assert state["focus"]["selector"] is None
 

@@ -245,6 +245,12 @@ page ──📸 PNG──▶ Python ──(identical? ♻️ skip)──▶ enco
   A plan that intentionally navigates can instead use the ordinary click step; it has no observed
   pointer marker. Product styles remain intact; any hover/pressed/disabled variants introduced
   specifically for a regression belong to local test fixtures.
+- ⌨️ `--input-hud` displays the recorded input for each step. The cursor, click and tap
+  indicators use the same trusted event as the GIF marker. A preset alone is only a graphic.
+  A completed keyboard press highlights the executed keys. Fill values stay out of the HUD.
+  The live page supplies focus type, viewport and media preferences. Unobserved metadata
+  stays unknown. Layout failures show occlusion only when the checkpoint saw a blocked target.
+  Assert button reactions separately from input delivery.
 - 📸 `--stills DIR` also writes the page as loaded and every 🔲 frame as a PNG (no caption, for a deck or a doc), named
   `<--stills-prefix>01-top-1280x800-02-save<--stills-suffix>.png`: shot number and label, viewport, the still's number
   in the shot and what is marked. The receipt lists each file with its sha256.

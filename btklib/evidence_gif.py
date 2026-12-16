@@ -657,12 +657,7 @@ def observed_pointer_asset(pointer: dict, event: dict) -> dict:
     """
     asset = {k: v for k, v in pointer.items() if k not in ("selector", "action")}
     if asset["preset"] == "auto":
-        cursor = event.get("cursor")
-        keyword = cursor.rsplit(",", 1)[-1].strip() if isinstance(cursor, str) else ""
-        # Computed CSS cursor keywords are short ASCII words/hyphenated
-        # identifiers. Do not echo custom image data in the GIF.
-        if not re.fullmatch(r"[a-z][a-z-]{0,19}", keyword):
-            keyword = "unknown"
+        keyword = input_hud.cursor_keyword(event.get("cursor"))
         asset = {"preset": "callout", "label": f"{pointer['action']}: {keyword}"}
     return {**asset, **event["position"]}
 
@@ -694,24 +689,17 @@ def observe_pointer(page, pointer: dict) -> tuple[str, dict | None, dict]:
             record["status"] = "document_changed"
         else:
             record["events"] = observer.evaluate("o => o.finish()")
-            expected = "pointermove" if action == "hover" else "click"
-            event = next((e for e in reversed(record["events"]) if e["event"] == expected), None)
-            if event and event["position"] is not None:
-                # Mouse/touch input is measured at pointerdown/move; older
-                # engines may expose a click as MouseEvent without pointerType.
-                input_type = "touch" if action == "tap" else "mouse"
-                source = event if action == "hover" else next(
-                    (e for e in reversed(record["events"]) if e["event"] == "pointerdown"), None)
+            event = input_hud.pointer_event(action, record["events"])
+            if event:
                 current = page.evaluate("""() => { const v = visualViewport;
                     return {x: v?.offsetLeft ?? 0, y: v?.offsetTop ?? 0,
                         width: v?.width ?? innerWidth, height: v?.height ?? innerHeight}; }""")
-                if source and source["input"] == input_type and event["viewport"] == current:
+                if event["viewport"] == current:
                     record["status"] = "observed"
                     asset = observed_pointer_asset(pointer, event)
                     record["marker"] = asset
                     return f"{POINTER_ICONS[asset['preset']]} {action} {selector}", asset, record
-                if event["viewport"] != current:
-                    record["status"] = "viewport_changed"
+                record["status"] = "viewport_changed"
         return f"{action} {selector} ({record['status']})", None, record
     finally:
         page.remove_listener("framenavigated", navigated)
@@ -1018,12 +1006,12 @@ def record(out: Path, shots: list[dict], *, serve_dir: Path | None = None, width
                     written.append({"file": name, "shot": shot, "what": what, "bytes": len(png), "sha256": hashlib.sha256(png).hexdigest(),
                                     "width": width, "height": height})
                 def mount_hud(step_dict: dict, *, group_num: int, note: str = "", ok: bool = True,
-                              pointer_asset: dict | None = None, layout_check: dict | None = None) -> None:
+                              pointer_record: dict | None = None, layout_check: dict | None = None) -> None:
                     if not show_input_hud:
                         return
                     hud_state = input_hud.state_from_gif_step(
-                        step_dict, index=group_num, total=len(shot["steps"]), viewport=f"{w}x{h}",
-                        note=note, ok=ok, pointer_asset=pointer_asset, layout_check=layout_check,
+                        step_dict, index=group_num, total=len(shot["steps"]),
+                        note=note, ok=ok, pointer_record=pointer_record, layout_check=layout_check,
                     )
                     input_hud.mount_observed_hud(page, hud_state)
 
@@ -1058,7 +1046,7 @@ def record(out: Path, shots: list[dict], *, serve_dir: Path | None = None, width
                             done.append(note)
                             show.after(step)
                             show.place(page)
-                            mount_hud(step, group_num=group, note=note, ok=check.get("status") == "pass", layout_check=check)
+                            mount_hud(step, group_num=group, note=note, ok=check["ok"], layout_check=check)
                             png = captures.full(page, w, note, shot["hold"], layout=True)
                             clean_still("layout", png)
                         elif "overlay" in step:
@@ -1068,6 +1056,7 @@ def record(out: Path, shots: list[dict], *, serve_dir: Path | None = None, width
                             captures.full(page, w, done[-1], shot["hold"])
                         else:
                             extra = {}
+                            observed = None
                             if "pointer" in step and "action" in step["pointer"]:
                                 note, asset, observed = observe_pointer(page, step["pointer"])
                                 pointer_actions.append({"step": group, **observed})
@@ -1081,7 +1070,7 @@ def record(out: Path, shots: list[dict], *, serve_dir: Path | None = None, width
                             step_ok = not ("pointer" in step and "action" in step["pointer"] and "pointer" not in extra)
                             show.after(step, ok=step_ok)
                             show.place(page)                           # 🧭 off this step's 🔲 labels
-                            mount_hud(step, group_num=group, note=note, ok=step_ok, pointer_asset=extra.get("pointer"))
+                            mount_hud(step, group_num=group, note=note, ok=step_ok, pointer_record=observed)
                             png = captures.full(page, w, note, shot["hold"], **extra)
                             if stills is not None and "frame" in step:  # 📸 only capture a clean still when requested
                                 clean_still(frame_what(step["frame"]), png)
