@@ -13,15 +13,31 @@ from btklib.interaction import press_point
 
 @contextmanager
 def temporary_style(locator, properties):
-    """Apply CSS faults to a stable target and restore the exact inline attribute."""
-    original = locator.get_attribute("style")
+    """Apply CSS faults to one DOM node; never restore onto a replacement."""
+    target = locator.element_handle()
     try:
-        locator.evaluate("(e, props) => { for (const [k,v] of Object.entries(props)) e.style.setProperty(k,v); }",
-                         properties)
-        yield
+        original, applied = target.evaluate("""(e, props) => {
+            const original = e.getAttribute('style');
+            try {
+                for (const [k,v] of Object.entries(props)) e.style.setProperty(k,v);
+            } catch (error) {
+                if (original === null) e.removeAttribute('style');
+                else e.setAttribute('style', original);
+                throw error;
+            }
+            return [original, e.getAttribute('style')];
+        }""", properties)
+        try:
+            yield
+        finally:
+            target.evaluate("""(e, [original, applied]) => {
+                if (!e.isConnected || e.getAttribute('style') !== applied)
+                    throw new Error('stale temporary_style target');
+                if (original === null) e.removeAttribute('style');
+                else e.setAttribute('style', original);
+            }""", [original, applied])
     finally:
-        locator.evaluate("(e, s) => s === null ? e.removeAttribute('style') : e.setAttribute('style', s)",
-                         original)
+        target.dispose()
 
 
 def _positive_box(box) -> bool:
