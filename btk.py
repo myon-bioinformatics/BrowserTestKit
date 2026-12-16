@@ -4989,7 +4989,9 @@ def _open_cdp_page(*, executable: Path | None = None, no_sandbox: bool = False, 
 
 def _cdp_navigate(client: _CdpLiteClient, url: str, *, budget_ms: int | None = None, timeout_s: float = 30.0) -> None:
     client.call("Page.enable")
-    client.call("Page.navigate", {"url": url})
+    navigation = client.call("Page.navigate", {"url": url})
+    if navigation.get("errorText") or navigation.get("isDownload"):
+        raise RuntimeError(f"CDP navigation failed: {navigation.get('errorText') or 'download'}")
     client.wait_for_event("Page.loadEventFired", timeout_s=min(timeout_s, 15.0))
     if budget_ms is not None and budget_ms > 0:
         client.drain_events(budget_ms / 1000.0)

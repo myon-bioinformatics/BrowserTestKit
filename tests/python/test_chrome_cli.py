@@ -362,14 +362,28 @@ def test_chrome_inspect_real_equivalence_and_isolation(tmp_path, monkeypatch):
 <button id="go">Go</button><img src="missing.png" alt="">
 <script>console.log("ready");console.error("expected")</script>""", encoding="utf-8")
     actual_open = btk._open_cdp_page
-    opened, closed = [], []
+    real_popen = btk.subprocess.Popen
+    opened, closed, processes, profiles = [], [], [], []
+
+    def counted_popen(cmd, *args, **kwargs):
+        process = real_popen(cmd, *args, **kwargs)
+        profile = next((str(arg).split("=", 1)[1] for arg in cmd
+                        if str(arg).startswith("--user-data-dir=")), None)
+        if profile is not None:
+            processes.append(process)
+            profiles.append(Path(profile))
+        return process
+
+    monkeypatch.setattr(btk.subprocess, "Popen", counted_popen)
 
     @contextlib.contextmanager
     def counted_open(**kwargs):
-        with actual_open(**kwargs) as (resolved, client):
-            opened.append(1)
-            yield resolved, client
-        closed.append(1)
+        try:
+            with actual_open(**kwargs) as (resolved, client):
+                opened.append(1)
+                yield resolved, client
+        finally:
+            closed.append(1)
 
     monkeypatch.setattr(btk, "_open_cdp_page", counted_open)
     checks = ("console", "net", "layout", "a11y", "eval")
@@ -403,3 +417,35 @@ def test_chrome_inspect_real_equivalence_and_isolation(tmp_path, monkeypatch):
         btk.chrome_inspect(str(page), checks=checks,
                            expression="(() => {throw new Error('failure')})()", **opts)
     assert btk.chrome_inspect(str(page), checks=("eval",), expression=expr, **opts)["eval"]["value"] == "Go"
+
+    assert len(opened) == len(closed) == len(processes) == 10
+    assert all(proc.poll() is not None and proc.stderr.closed for proc in processes)
+    assert all(not profile.exists() for profile in profiles)
+
+
+def test_chrome_inspect_navigation_error_releases_page(monkeypatch):
+    import contextlib
+    closed = []
+
+    class Rejected:
+        events = []
+
+        def call(self, method, params=None):
+            if method == "Page.navigate":
+                return {"errorText": "net::ERR_BLOCKED_BY_ADMINISTRATOR"}
+            if method == "Runtime.evaluate":
+                pytest.fail("evaluated an error page")
+            return {}
+
+    @contextlib.contextmanager
+    def fake_open(**kwargs):
+        try:
+            yield {}, Rejected()
+        finally:
+            closed.append(True)
+
+    monkeypatch.setattr(btk, "_open_cdp_page", fake_open)
+    with pytest.raises(RuntimeError, match="CDP navigation failed"):
+        btk.chrome_inspect("https://example.invalid", checks=("eval", "console"),
+                           expression="document.title")
+    assert closed == [True]
