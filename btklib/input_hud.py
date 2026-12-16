@@ -438,84 +438,70 @@ def validate_state(raw: dict[str, Any]) -> dict[str, Any]:
     return state
 
 
-def state_from_observe_step(step_entry: dict[str, Any], *, index: int = 1, total: int = 1) -> dict[str, Any]:
-    """Convert one step record from ``btk.py observe --step`` into a HUD state."""
+def state_from_observe_step(step_entry: dict[str, Any], *, index: int = 1, total: int = 1,
+                            after: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Project a native publish_step record, not an action plan or inferred UI state."""
     if not isinstance(step_entry, dict):
         raise ValueError("observe step entry must be a dict")
-    action_raw = str(step_entry.get("step") or step_entry.get("action") or "observe")
-    after = step_entry.get("after") if isinstance(step_entry.get("after"), dict) else step_entry
-    action_result = step_entry.get("result") if isinstance(step_entry.get("result"), dict) else {}
-
+    action = step_entry.get("action")
+    if not isinstance(action, str) or not action:
+        raise ValueError("observe step action must be a non-empty string")
     state = default_state()
-    state["step"]["index"] = index
-    state["step"]["total"] = total
-    state["step"]["action"] = action_raw
-
-    vp = after.get("viewport")
-    if isinstance(vp, dict) and vp.get("width") and vp.get("height"):
-        state["nav"]["viewport"] = f"{vp['width']}x{vp['height']}"
-    url = after.get("url")
+    state["step"].update(index=index, total=total, action=action)
+    # Observe snapshots do not contain cursor coordinates or computed cursor CSS.
+    state["mouse"]["cursor"] = "unknown"
+    state["nav"]["viewport"] = "unknown"
+    url = step_entry.get("url_after")
     if isinstance(url, str):
         state["nav"]["url"] = url
-
-    # Map action vocabulary into keyboard / mouse / touch indicators
-    kind, _, rest = action_raw.partition(":")
-    if kind == "press" and rest:
-        state["keys"] = [normalize_key(rest)]
-    elif kind == "shortcut" and rest:
-        state["shortcut"] = rest
-        state["keys"] = parse_shortcut(rest)
-    elif kind in ("click", "dblclick"):
-        state["mouse"]["buttons"] = ["left"]
-        state["mouse"]["cursor"] = "pointer"
-    elif kind == "rightclick":
-        state["mouse"]["buttons"] = ["right"]
-    elif kind == "hover":
-        state["mouse"]["cursor"] = "pointer"
-    elif kind == "drag":
-        state["mouse"]["buttons"] = ["left"]
-        state["mouse"]["dragging"] = True
-        state["mouse"]["drag_from"] = [0.3, 0.4]
-        state["mouse"]["norm_x"] = 0.7
-        state["mouse"]["norm_y"] = 0.6
-    elif kind == "scroll":
-        state["mouse"]["wheel_dy"] = 120.0
-    elif kind in ("tap", "long-press", "swipe", "touch-scroll"):
-        state["touch"]["active"] = True
-        state["touch"]["gesture"] = kind
-        state["touch"]["points"] = [{"id": 0, "norm_x": 0.5, "norm_y": 0.5}]
-
-    dialogs = after.get("dialogs") or action_result.get("dialogs")
-    if isinstance(dialogs, list) and dialogs:
-        last_dialog = dialogs[-1]
-        if isinstance(last_dialog, dict):
-            state["step"]["dialog"] = str(last_dialog.get("type") or last_dialog.get("message") or "dialog")
-        else:
-            state["step"]["dialog"] = str(last_dialog)
-
-    if "quiet" in action_result and isinstance(action_result["quiet"], bool):
-        state["step"]["settle_quiet"] = action_result["quiet"]
-
-    ok = action_result.get("ok", True)
-    if action_result.get("status") == "unsupported":
-        state["toast"] = {"status": "warn", "label": f"{action_raw} (unsupported)", "detail": ""}
-    elif not ok:
-        state["toast"] = {"status": "fail", "label": action_raw, "detail": str(action_result.get("error") or "")}
-    elif state["step"]["settle_quiet"] is False:
-        state["toast"] = {"status": "warn", "label": f"{action_raw} (settle timeout)", "detail": ""}
+    if isinstance(after, dict) and after.get("schema") == "btk-page-observe/1":
+        environment = after.get("environment") or {}
+        vp = environment.get("viewport")
+        if isinstance(vp, dict) and vp.get("width") and vp.get("height"):
+            state["nav"]["viewport"] = f"{vp['width']}x{vp['height']}"
+        dialogs = (after.get("sections") or {}).get("dialogs", {})
+        items = dialogs.get("items") if isinstance(dialogs, dict) else None
+        if isinstance(items, list) and items and isinstance(items[-1], dict):
+            state["step"]["dialog"] = items[-1].get("type")
+    status = step_entry.get("status")
+    quiet = step_entry.get("quiet")
+    if isinstance(quiet, bool):
+        state["step"]["settle_quiet"] = quiet
+    if status == "done":
+        # These are executed key actions, not measured held-key state.
+        key = step_entry.get("key")
+        if action in ("press", "shortcut") and isinstance(key, str) and key:
+            if action == "shortcut" or "+" in key:
+                state["shortcut"] = key
+                state["keys"] = parse_shortcut(key)
+            else:
+                state["keys"] = [normalize_key(key)]
+        toast_status = "warn" if quiet is False else "ok"
+        label = f"{action} (settle timeout)" if quiet is False else action
+    elif status == "unsupported":
+        toast_status, label = "warn", f"{action} (unsupported)"
+    elif status == "error":
+        toast_status, label = "fail", action
     else:
-        state["toast"] = {"status": "ok", "label": action_raw, "detail": ""}
-
+        toast_status, label = "pending", f"{action} (unobserved)"
+    reason = step_entry.get("reason") or step_entry.get("unsupported_reason")
+    state["toast"] = {"status": toast_status, "label": label,
+                      "detail": reason if isinstance(reason, str) else ""}
     return validate_state(state)
 
 
 def states_from_observe_run(run_doc: dict[str, Any]) -> list[dict[str, Any]]:
-    """Convert a ``btk-page-observe-run/1`` document into a list of HUD states."""
-    if not isinstance(run_doc, dict) or not isinstance(run_doc.get("steps"), list):
-        raise ValueError("observe run document must contain a 'steps' list")
+    """Convert native step records and their already-captured snapshots, in order."""
+    if (not isinstance(run_doc, dict) or run_doc.get("schema") != "btk-page-observe-run/1"
+            or not isinstance(run_doc.get("steps"), list)):
+        raise ValueError("expected a btk-page-observe-run/1 document with steps")
     steps = run_doc["steps"]
-    total = len(steps)
-    return [state_from_observe_step(step, index=i + 1, total=total) for i, step in enumerate(steps)]
+    observations = run_doc.get("observations", [])
+    if not isinstance(observations, list):
+        raise ValueError("observe run observations must be a list")
+    return [state_from_observe_step(step, index=i, total=len(steps),
+                                    after=observations[i] if i < len(observations) else None)
+            for i, step in enumerate(steps, 1)]
 
 
 def state_from_gif_step(
@@ -733,7 +719,8 @@ def render_hud_svg(state: dict[str, Any], *, width: int = 780, height: int = 270
         parts.append(f'<text x="{mx:.1f}" y="{my + 16:.1f}" text-anchor="middle" fill="#1c1f24" font-size="14" font-weight="700">{w_arrow}</text>')
 
     # Cursor coordinate dot
-    parts.append(f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="5" fill="#ff5252" stroke="#ffffff" stroke-width="1.5"/>')
+    if mouse["cursor"] != "unknown":
+        parts.append(f'<circle cx="{cx:.1f}" cy="{cy:.1f}" r="5" fill="#ff5252" stroke="#ffffff" stroke-width="1.5"/>')
 
     # Touch points if active
     if touch["active"]:
