@@ -198,6 +198,41 @@ class LayoutPermutationTests(unittest.TestCase):
         failed = lp.verify_coverage(spec, bad_outcome, onto=onto_mod, ontautology=ontautology_mod)
         self.assertEqual(failed["status"], "fail")
         self.assertFalse(failed["facts"]["all_outcomes_matched"])
+        self.assertEqual(sum(e["relation"] == "observedIn" for e in partial["ontology_graph"]["edges"]), 3)
+
+        # The declared plan is independent of the observed list.
+        for invalid in (
+            [*full_obs, full_obs[0]],
+            [*full_obs, {**full_obs[0], "variant": "unknown"}],
+            [{**full_obs[0], "hit_ok": "false"}, *full_obs[1:]],
+            [{**full_obs[0], "outcomes": [{"kind": "visible", "ok": True}]}, *full_obs[1:]],
+            [{**full_obs[0], "outcomes": [{"kind": "text_contains", "ok": "false"}]}, *full_obs[1:]],
+        ):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                lp.verify_coverage(spec, invalid)
+        two_checks = {**spec, "buttons": [
+            {**spec["buttons"][0], "expect": [*spec["buttons"][0]["expect"],
+                                               {"kind": "visible", "locator": "id:status"}]},
+            spec["buttons"][1],
+        ]}
+        with self.assertRaises(ValueError):
+            lp.verify_coverage(two_checks, full_obs)
+
+        # Replaying retained records must not change coverage or observe again.
+        self.assertTrue(lp._check_report(ok_res)[0])
+        self.assertFalse(lp._check_report(partial)[0])
+        self.assertFalse(lp._check_report(failed)[0])
+        for invalid in (
+            {**ok_res, "records": []},
+            {**ok_res, "records": ok_res["records"][:-1]},
+            {**ok_res, "records": [*ok_res["records"], ok_res["records"][0]]},
+            {**ok_res, "summary": {**ok_res["summary"], "passed": True}},
+            {**ok_res, "plan": None},
+            {"schema": lp.SCHEMA, "status": "pass", "records": [],
+             "summary": {"total_required": 0, "passed": 0, "failed": 0, "untested": 0}},
+        ):
+            with self.subTest(report=invalid), self.assertRaises(ValueError):
+                lp._check_report(invalid)
 
     def test_run_layout_matrix_detects_broken_rearranged_outcome_and_restores(self):
         spec = {
