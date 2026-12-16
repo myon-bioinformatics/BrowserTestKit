@@ -1,0 +1,264 @@
+"""Tests for ontology-linked button layout permutation, press, and outcome verification."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from btklib import layout_permutation as lp
+
+
+class _FakeLocator:
+    def __init__(self, page, selector):
+        self.page = page
+        self.selector = selector
+        self.first = self
+
+    def scroll_into_view_if_needed(self, timeout=10000):
+        return None
+
+    def wait_for(self, state="visible", timeout=10000):
+        return None
+
+    def bounding_box(self):
+        return self.page.boxes.get(self.selector, {"x": 10.0, "y": 10.0, "width": 80.0, "height": 32.0})
+
+    def evaluate(self, script, arg):
+        return self.page.hit_map.get(self.selector, {"tag": "button", "self": True})
+
+    def is_visible(self):
+        return True
+
+    def inner_text(self):
+        return self.page.texts.get(self.selector, "")
+
+    def get_attribute(self, name):
+        return None
+
+    def count(self):
+        return 1
+
+    def click(self):
+        self.page.clicked.append(self.selector)
+
+
+class _FakeMouse:
+    def __init__(self, page):
+        self.page = page
+
+    def click(self, x, y):
+        self.page.clicks.append((x, y))
+        for sel, box in self.page.boxes.items():
+            if box["x"] <= x <= box["x"] + box["width"] and box["y"] <= y <= box["y"] + box["height"]:
+                if self.page.hit_map.get(sel, {}).get("self", True):
+                    self.page.on_press(sel)
+                    break
+
+
+class _FakePage:
+    def __init__(self):
+        self.viewport_size = {"width": 800, "height": 600}
+        self.url = "http://localhost:8000/"
+        self.boxes = {
+            "#save": {"x": 20.0, "y": 20.0, "width": 80.0, "height": 36.0},
+            "#cancel": {"x": 120.0, "y": 20.0, "width": 80.0, "height": 36.0},
+        }
+        self.hit_map = {
+            "#save": {"tag": "button", "self": True},
+            "#cancel": {"tag": "button", "self": True},
+        }
+        self.texts = {"#status": "idle"}
+        self.classes = set()
+        self.clicks = []
+        self.clicked = []
+        self.mouse = _FakeMouse(self)
+        self.touchscreen = None
+        self.undo_calls = []
+
+    def locator(self, selector):
+        return _FakeLocator(self, selector)
+
+    def on(self, event, fn):
+        return None
+
+    def off(self, event, fn):
+        return None
+
+    def remove_listener(self, event, fn):
+        return None
+
+    def set_viewport_size(self, vp):
+        self.viewport_size = dict(vp)
+
+    def on_press(self, sel):
+        if "broken-layout" in self.classes and sel == "#save":
+            return  # Simulates handler failing in a rearranged layout!
+        if sel == "#save":
+            self.texts["#status"] = "saved"
+        elif sel == "#cancel":
+            self.texts["#status"] = "cancelled"
+
+    def evaluate(self, script, arg=None):
+        if "navigator.maxTouchPoints" in script:
+            return False
+        if "entries.sort" in script:
+            return {"local": {"keys": 0, "fingerprint": "fnv1a32:00000000"}, "session": None}
+        if "window.__btkLpSaved" in script and isinstance(arg, list):
+            return "tok-1"
+        if "delete window.__btkLpSaved" in script:
+            self.undo_calls.append(arg)
+            return True
+        if "classList.add" in script and isinstance(arg, list):
+            for c in arg[1]:
+                self.classes.add(c)
+            for c in arg[2]:
+                self.classes.discard(c)
+            return {"selector": ":root", "added": list(arg[1]), "removed": list(arg[2])}
+        if "classList.remove" in script and isinstance(arg, dict):
+            for c in arg.get("added", ()):
+                self.classes.discard(c)
+            for c in arg.get("removed", ()):
+                self.classes.add(c)
+            return None
+        return None
+
+
+class LayoutPermutationTests(unittest.TestCase):
+    def test_permutation_resolution_and_spec_validation(self):
+        self.assertEqual(lp.resolve_permutation(3, "identity"), [0, 1, 2])
+        self.assertEqual(lp.resolve_permutation(3, "reverse"), [2, 1, 0])
+        self.assertEqual(lp.resolve_permutation(3, "rotate_left"), [1, 2, 0])
+        self.assertEqual(lp.resolve_permutation(3, "rotate_right"), [2, 0, 1])
+        self.assertEqual(lp.resolve_permutation(3, ["swap", 0, 2]), [2, 1, 0])
+        self.assertEqual(lp.resolve_permutation(3, [1, 0, 2]), [1, 0, 2])
+
+        for bad in ("unknown", [0, 0, 1], [0, 1], ["swap", 0, 3], True):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                lp.resolve_permutation(3, bad)
+
+        with self.assertRaises(ValueError):
+            lp.validate_spec({"buttons": [], "variants": [{"id": "a"}]})
+        with self.assertRaises(ValueError):
+            lp.validate_spec({
+                "buttons": [
+                    {"concept": "dup", "locator": "id:a", "expect": [{"kind": "visible", "locator": "id:a"}]},
+                    {"concept": "dup", "locator": "id:b", "expect": [{"kind": "visible", "locator": "id:b"}]},
+                ],
+                "variants": [{"id": "v1"}],
+            })
+
+    def test_verify_coverage_and_ontology_integration(self):
+        spec = {
+            "buttons": [
+                {"concept": "action:save", "locator": "id:save",
+                 "expect": [{"kind": "text_contains", "locator": "id:status", "text": "saved"}]},
+                {"concept": "action:cancel", "locator": "id:cancel",
+                 "expect": [{"kind": "text_contains", "locator": "id:status", "text": "cancelled"}]},
+            ],
+            "variants": [{"id": "default"}, {"id": "reversed"}],
+        }
+        full_obs = [
+            {"concept": "action:save", "variant": "default", "hit_ok": True, "side_effects_ok": True,
+             "outcomes": [{"kind": "text_contains", "ok": True}]},
+            {"concept": "action:cancel", "variant": "default", "hit_ok": True, "side_effects_ok": True,
+             "outcomes": [{"kind": "text_contains", "ok": True}]},
+            {"concept": "action:save", "variant": "reversed", "hit_ok": True, "side_effects_ok": True,
+             "outcomes": [{"kind": "text_contains", "ok": True}]},
+            {"concept": "action:cancel", "variant": "reversed", "hit_ok": True, "side_effects_ok": True,
+             "outcomes": [{"kind": "text_contains", "ok": True}]},
+        ]
+
+        # Test standalone AND with real ONTO / OnTautoLogy if present as siblings.
+        root = Path(__file__).resolve().parents[3]
+        onto_mod = ontautology_mod = None
+        if (root / "ONTO" / "onto.py").is_file() and (root / "OnTautoLogy" / "ontautology.py").is_file():
+            sys.path.insert(0, str(root / "ONTO"))
+            sys.path.insert(0, str(root / "OnTautoLogy"))
+            import onto as onto_mod  # type: ignore
+            import ontautology as ontautology_mod  # type: ignore
+
+        ok_res = lp.verify_coverage(spec, full_obs, onto=onto_mod, ontautology=ontautology_mod)
+        self.assertEqual(ok_res["status"], "pass")
+        self.assertEqual(ok_res["untested"], [])
+        self.assertEqual(ok_res["summary"], {"total_required": 4, "tested": 4, "passed": 4, "failed": 0, "untested": 0})
+
+        # Missing case (untested) must fail even if the tested ones passed.
+        partial = lp.verify_coverage(spec, full_obs[:3], onto=onto_mod, ontautology=ontautology_mod)
+        self.assertEqual(partial["status"], "fail")
+        self.assertEqual(partial["untested"], [{"concept": "action:cancel", "variant": "reversed"}])
+        self.assertFalse(partial["facts"]["all_concepts_exercised"])
+
+        # Clicked, but outcome failed -> must fail!
+        bad_outcome = [*full_obs[:3], {**full_obs[3], "outcomes": [{"kind": "text_contains", "ok": False}]}]
+        failed = lp.verify_coverage(spec, bad_outcome, onto=onto_mod, ontautology=ontautology_mod)
+        self.assertEqual(failed["status"], "fail")
+        self.assertFalse(failed["facts"]["all_outcomes_matched"])
+
+    def test_run_layout_matrix_detects_broken_rearranged_outcome_and_restores(self):
+        spec = {
+            "buttons": [
+                {"concept": "action:save", "locator": "css:#save",
+                 "expect": [{"kind": "text_equals", "locator": "css:#status", "text": "saved"}]},
+                {"concept": "action:cancel", "locator": "css:#cancel",
+                 "expect": [{"kind": "text_equals", "locator": "css:#status", "text": "cancelled"}]},
+            ],
+            "variants": [
+                {"id": "default", "dom_order": "identity"},
+                {"id": "reversed", "dom_order": "reverse", "viewport": "390x844"},
+                {"id": "broken_class", "add_class": ["broken-layout"]},
+            ],
+        }
+        page = _FakePage()
+        report = lp.run_layout_matrix(
+            page,
+            spec,
+            reset_fn=lambda p, v, b: p.texts.__setitem__("#status", "idle"),
+        )
+
+        self.assertEqual(report["status"], "fail")
+        self.assertEqual(report["summary"]["total_required"], 6)
+        self.assertEqual(report["summary"]["passed"], 5)
+        self.assertEqual(report["summary"]["failed"], 1)
+        self.assertEqual(page.classes, set())
+        self.assertEqual(page.viewport_size, {"width": 800, "height": 600})
+        self.assertEqual(page.undo_calls, ["tok-1", "tok-1"])
+
+        # Passing matrix without the broken-layout variant.
+        clean_spec = {**spec, "variants": spec["variants"][:2]}
+        clean_report = lp.run_layout_matrix(
+            page,
+            clean_spec,
+            reset_fn=lambda p, v, b: p.texts.__setitem__("#status", "idle"),
+        )
+        self.assertEqual(clean_report["status"], "pass")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ok_path = Path(tmp) / "ok.json"
+            fail_path = Path(tmp) / "fail.json"
+            ok_path.write_text(json.dumps(clean_report), encoding="utf-8")
+            fail_path.write_text(json.dumps(report), encoding="utf-8")
+
+            r_ok = subprocess.run(
+                [sys.executable, "-S", "-m", "btklib.layout_permutation", "check", str(ok_path)],
+                cwd=Path(__file__).resolve().parents[2],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(r_ok.returncode, 0, r_ok.stderr)
+
+            r_fail = subprocess.run(
+                [sys.executable, "-S", "-m", "btklib.layout_permutation", "check", str(fail_path)],
+                cwd=Path(__file__).resolve().parents[2],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(r_fail.returncode, 1, r_fail.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()
