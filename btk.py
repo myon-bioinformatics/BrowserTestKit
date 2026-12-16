@@ -15,7 +15,7 @@ kit is vendored: no btklib package is needed for these commands.
 """
 from __future__ import annotations
 
-import argparse, base64, binascii, contextlib, contextvars, hashlib, io, json, math, os, platform, re, shutil, struct, subprocess, sys, tarfile, tempfile, time, urllib.parse, urllib.request
+import argparse, base64, binascii, contextlib, contextvars, hashlib, io, json, math, os, platform, re, shutil, socket, struct, subprocess, sys, tarfile, tempfile, time, urllib.parse, urllib.request
 from html.parser import HTMLParser
 from pathlib import Path
 
@@ -4755,6 +4755,327 @@ def chrome_pdf(
     return {**resolved, "target": url, "out": str(out_path), "bytes": out_path.stat().st_size}
 
 
+class _CdpLiteClient:
+    """Minimal RFC 6455 loopback WebSocket client for single-page CDP commands (stdlib only)."""
+
+    def __init__(self, ws_url: str, *, timeout_s: float = 30.0) -> None:
+        parsed = urllib.parse.urlparse(ws_url)
+        host = parsed.hostname or "127.0.0.1"
+        port = parsed.port or 80
+        path = parsed.path or "/"
+        if parsed.query:
+            path = f"{path}?{parsed.query}"
+        self._sock = socket.create_connection((host, port), timeout=timeout_s)
+        self._sock.settimeout(timeout_s)
+        self._buf = bytearray()
+        self._next_id = 0
+        self.events: list[dict] = []
+
+        key = base64.b64encode(os.urandom(16)).decode("ascii")
+        req = (
+            f"GET {path} HTTP/1.1\r\n"
+            f"Host: {host}:{port}\r\n"
+            "Upgrade: websocket\r\n"
+            "Connection: Upgrade\r\n"
+            f"Sec-WebSocket-Key: {key}\r\n"
+            "Sec-WebSocket-Version: 13\r\n\r\n"
+        ).encode("ascii")
+        self._sock.sendall(req)
+        while b"\r\n\r\n" not in self._buf:
+            chunk = self._sock.recv(4096)
+            if not chunk:
+                raise RuntimeError("CDP WebSocket handshake closed unexpectedly")
+            self._buf.extend(chunk)
+        header_end = self._buf.index(b"\r\n\r\n") + 4
+        header = bytes(self._buf[:header_end]).decode("latin-1")
+        del self._buf[:header_end]
+        if "101" not in header.splitlines()[0]:
+            raise RuntimeError(f"CDP WebSocket handshake failed: {header.splitlines()[0]}")
+
+    def close(self) -> None:
+        with contextlib.suppress(OSError):
+            self._send_frame(0x8, b"")
+        with contextlib.suppress(OSError):
+            self._sock.close()
+
+    def _read_exact(self, n: int) -> bytes:
+        while len(self._buf) < n:
+            chunk = self._sock.recv(max(4096, n - len(self._buf)))
+            if not chunk:
+                raise RuntimeError("CDP WebSocket connection closed")
+            self._buf.extend(chunk)
+        out = bytes(self._buf[:n])
+        del self._buf[:n]
+        return out
+
+    def _send_frame(self, opcode: int, payload: bytes) -> None:
+        length = len(payload)
+        mask = os.urandom(4)
+        header = bytearray([0x80 | opcode])
+        if length < 126:
+            header.append(0x80 | length)
+        elif length < 65536:
+            header.append(0x80 | 126)
+            header.extend(struct.pack("!H", length))
+        else:
+            header.append(0x80 | 127)
+            header.extend(struct.pack("!Q", length))
+        header.extend(mask)
+        masked = bytes(b ^ mask[i & 3] for i, b in enumerate(payload))
+        self._sock.sendall(bytes(header) + masked)
+
+    def _recv_message(self) -> str:
+        chunks: list[bytes] = []
+        while True:
+            b1, b2 = self._read_exact(2)
+            fin = bool(b1 & 0x80)
+            opcode = b1 & 0x0F
+            length = b2 & 0x7F
+            if length == 126:
+                (length,) = struct.unpack("!H", self._read_exact(2))
+            elif length == 127:
+                (length,) = struct.unpack("!Q", self._read_exact(8))
+            mask = self._read_exact(4) if (b2 & 0x80) else None
+            data = self._read_exact(length)
+            if mask is not None:
+                data = bytes(b ^ mask[i & 3] for i, b in enumerate(data))
+            if opcode == 0x8:
+                raise RuntimeError("CDP WebSocket closed by Chromium")
+            if opcode == 0x9:
+                self._send_frame(0xA, data)
+                continue
+            if opcode == 0xA:
+                continue
+            chunks.append(data)
+            if fin:
+                return b"".join(chunks).decode("utf-8", errors="replace")
+
+    def call(self, method: str, params: dict | None = None) -> dict:
+        self._next_id += 1
+        msg_id = self._next_id
+        self._send_frame(0x1, json.dumps({"id": msg_id, "method": method, "params": params or {}}).encode("utf-8"))
+        while True:
+            msg = json.loads(self._recv_message())
+            if msg.get("id") == msg_id:
+                if "error" in msg:
+                    raise RuntimeError(f"CDP {method}: {msg['error']}")
+                return msg.get("result", {})
+            if "method" in msg:
+                self.events.append(msg)
+
+    def drain_events(self, wait_s: float) -> None:
+        deadline = time.monotonic() + wait_s
+        prev_timeout = self._sock.gettimeout()
+        try:
+            while True:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0.0:
+                    break
+                self._sock.settimeout(remaining)
+                try:
+                    msg = json.loads(self._recv_message())
+                except TimeoutError:
+                    break
+                if "method" in msg:
+                    self.events.append(msg)
+        finally:
+            self._sock.settimeout(prev_timeout)
+
+    def wait_for_event(self, event_name: str, *, timeout_s: float) -> dict | None:
+        for ev in self.events:
+            if ev.get("method") == event_name:
+                return ev
+        deadline = time.monotonic() + timeout_s
+        prev_timeout = self._sock.gettimeout()
+        try:
+            while True:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0.0:
+                    return None
+                self._sock.settimeout(remaining)
+                try:
+                    msg = json.loads(self._recv_message())
+                except TimeoutError:
+                    return None
+                if "method" in msg:
+                    self.events.append(msg)
+                    if msg.get("method") == event_name:
+                        return msg
+        finally:
+            self._sock.settimeout(prev_timeout)
+
+
+@contextlib.contextmanager
+def _open_cdp_page(*, executable: Path | None = None, no_sandbox: bool = False, timeout_s: float = 30.0):
+    resolved = _resolve_chromium(executable)
+    with tempfile.TemporaryDirectory(prefix="btk-cdp-") as profile_dir:
+        cmd = [
+            resolved["path"],
+            *_chromium_base_flags(no_sandbox=no_sandbox),
+            "--remote-debugging-port=0",
+            f"--user-data-dir={profile_dir}",
+            "about:blank",
+        ]
+        proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, errors="replace")
+        client = None
+        try:
+            port_file = Path(profile_dir) / "DevToolsActivePort"
+            deadline = time.monotonic() + min(timeout_s, 15.0)
+            port = None
+            while time.monotonic() < deadline:
+                if proc.poll() is not None:
+                    err = proc.stderr.read() if proc.stderr else ""
+                    raise RuntimeError(err.strip() or f"chromium exited early ({proc.returncode})")
+                if port_file.is_file():
+                    lines = port_file.read_text(encoding="utf-8", errors="replace").splitlines()
+                    if lines and lines[0].strip().isdigit():
+                        port = int(lines[0].strip())
+                        break
+                time.sleep(0.05)
+            if port is None:
+                raise RuntimeError("timed out waiting for Chromium DevToolsActivePort")
+            ws_url = None
+            while time.monotonic() < deadline and ws_url is None:
+                with contextlib.suppress(OSError):
+                    with urllib.request.urlopen(f"http://127.0.0.1:{port}/json/list", timeout=2.0) as resp:
+                        targets = json.loads(resp.read().decode("utf-8"))
+                        for item in targets:
+                            if item.get("type") == "page" and item.get("webSocketDebuggerUrl"):
+                                ws_url = item["webSocketDebuggerUrl"]
+                                break
+                if ws_url is None:
+                    time.sleep(0.05)
+            if ws_url is None:
+                raise RuntimeError("no page target found on Chromium DevTools endpoint")
+            client = _CdpLiteClient(ws_url, timeout_s=timeout_s)
+            yield resolved, client
+        finally:
+            if client is not None:
+                client.close()
+            if proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=3.0)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait(timeout=3.0)
+
+
+def _cdp_navigate(client: _CdpLiteClient, url: str, *, budget_ms: int | None = None, timeout_s: float = 30.0) -> None:
+    client.call("Page.enable")
+    client.call("Page.navigate", {"url": url})
+    client.wait_for_event("Page.loadEventFired", timeout_s=min(timeout_s, 15.0))
+    if budget_ms is not None and budget_ms > 0:
+        client.drain_events(budget_ms / 1000.0)
+
+
+def chrome_eval(
+    target: str,
+    expression: str,
+    *,
+    budget_ms: int | None = None,
+    timeout_s: float = 30.0,
+    executable: Path | None = None,
+    no_sandbox: bool = False,
+) -> dict:
+    """Navigate to ``target`` and evaluate one JS expression via CDP ``Runtime.evaluate``."""
+    url = _chromium_target(target)
+    with _open_cdp_page(executable=executable, no_sandbox=no_sandbox, timeout_s=timeout_s) as (resolved, client):
+        client.call("Runtime.enable")
+        _cdp_navigate(client, url, budget_ms=budget_ms, timeout_s=timeout_s)
+        res = client.call("Runtime.evaluate", {
+            "expression": expression,
+            "returnByValue": True,
+            "awaitPromise": True,
+        })
+        if "exceptionDetails" in res:
+            desc = res["exceptionDetails"].get("exception", {}).get("description") or res["exceptionDetails"].get("text")
+            raise RuntimeError(f"JS exception: {desc}")
+        return {**resolved, "target": url, "expression": expression, "value": res.get("result", {}).get("value")}
+
+
+def chrome_console(
+    target: str,
+    *,
+    budget_ms: int = 200,
+    timeout_s: float = 30.0,
+    executable: Path | None = None,
+    no_sandbox: bool = False,
+) -> dict:
+    """Collect ``console.*`` calls, browser log entries, and uncaught JS exceptions via CDP."""
+    url = _chromium_target(target)
+    with _open_cdp_page(executable=executable, no_sandbox=no_sandbox, timeout_s=timeout_s) as (resolved, client):
+        client.call("Runtime.enable")
+        client.call("Log.enable")
+        _cdp_navigate(client, url, budget_ms=budget_ms, timeout_s=timeout_s)
+        messages: list[dict] = []
+        errors: list[dict] = []
+        for ev in client.events:
+            method = ev.get("method")
+            params = ev.get("params", {})
+            if method == "Runtime.consoleAPICalled":
+                args = [a.get("value", a.get("description", "")) for a in params.get("args", [])]
+                entry = {"level": params.get("type", "log"), "text": " ".join(str(x) for x in args)}
+                messages.append(entry)
+                if entry["level"] == "error":
+                    errors.append(entry)
+            elif method == "Runtime.exceptionThrown":
+                details = params.get("exceptionDetails", {})
+                desc = details.get("exception", {}).get("description") or details.get("text", "uncaught exception")
+                entry = {"level": "exception", "text": str(desc)}
+                messages.append(entry)
+                errors.append(entry)
+            elif method == "Log.entryAdded":
+                log_entry = params.get("entry", {})
+                entry = {"level": log_entry.get("level", "info"), "text": log_entry.get("text", ""),
+                         "source": log_entry.get("source", "")}
+                messages.append(entry)
+                if entry["level"] == "error":
+                    errors.append(entry)
+        return {**resolved, "target": url, "messages": messages, "errors": errors, "error_count": len(errors)}
+
+
+def chrome_layout(
+    target: str,
+    *,
+    width: int = 1280,
+    height: int = 720,
+    budget_ms: int | None = None,
+    timeout_s: float = 30.0,
+    executable: Path | None = None,
+    no_sandbox: bool = False,
+) -> dict:
+    """Inspect viewport, content size, horizontal overflow, and Performance metrics via CDP."""
+    if width < 1 or height < 1:
+        raise ValueError("width and height must be positive")
+    url = _chromium_target(target)
+    with _open_cdp_page(executable=executable, no_sandbox=no_sandbox, timeout_s=timeout_s) as (resolved, client):
+        client.call("Emulation.setDeviceMetricsOverride", {
+            "width": int(width),
+            "height": int(height),
+            "deviceScaleFactor": 1,
+            "mobile": False,
+        })
+        client.call("Performance.enable")
+        _cdp_navigate(client, url, budget_ms=budget_ms, timeout_s=timeout_s)
+        layout = client.call("Page.getLayoutMetrics")
+        perf = {m["name"]: m["value"] for m in client.call("Performance.getMetrics").get("metrics", [])}
+        content = layout.get("cssContentSize") or layout.get("contentSize", {})
+        viewport = layout.get("cssLayoutViewport") or layout.get("layoutViewport", {})
+        content_w = float(content.get("width", 0.0))
+        content_h = float(content.get("height", 0.0))
+        client_w = float(viewport.get("clientWidth", width))
+        return {
+            **resolved,
+            "target": url,
+            "viewport": {"width": int(width), "height": int(height)},
+            "content_size": {"width": content_w, "height": content_h},
+            "horizontal_overflow": content_w > client_w,
+            "nodes": int(perf.get("Nodes", 0)),
+            "js_heap_used_bytes": int(perf.get("JSHeapUsedSize", 0)),
+        }
+
+
 def chrome_cli(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="btk.py chrome", description="Headless Chromium single-purpose slices (no Playwright)")
     sub = parser.add_subparsers(dest="action", required=True)
@@ -4777,6 +5098,34 @@ def chrome_cli(argv: list[str]) -> int:
         if name != "dom":
             p.add_argument("--json", action="store_true")
 
+    p_eval = sub.add_parser("eval", help="evaluate one JS expression in Chromium via CDP without Playwright")
+    p_eval.add_argument("target", help="URL or local HTML file path")
+    p_eval.add_argument("expression", help="JavaScript expression to evaluate")
+    p_eval.add_argument("--budget-ms", type=int)
+    p_eval.add_argument("--timeout-s", type=float, default=30.0)
+    p_eval.add_argument("--executable", type=Path)
+    p_eval.add_argument("--no-sandbox", action="store_true")
+    p_eval.add_argument("--json", action="store_true")
+
+    p_con = sub.add_parser("console", help="collect console logs and uncaught JS exceptions via CDP without Playwright")
+    p_con.add_argument("target", help="URL or local HTML file path")
+    p_con.add_argument("--budget-ms", type=int, default=200)
+    p_con.add_argument("--timeout-s", type=float, default=30.0)
+    p_con.add_argument("--executable", type=Path)
+    p_con.add_argument("--no-sandbox", action="store_true")
+    p_con.add_argument("--fail-on-error", action="store_true")
+    p_con.add_argument("--json", action="store_true")
+
+    p_lay = sub.add_parser("layout", help="inspect layout size, overflow, and metrics via CDP without Playwright")
+    p_lay.add_argument("target", help="URL or local HTML file path")
+    p_lay.add_argument("--width", type=int, default=1280)
+    p_lay.add_argument("--height", type=int, default=720)
+    p_lay.add_argument("--budget-ms", type=int)
+    p_lay.add_argument("--timeout-s", type=float, default=30.0)
+    p_lay.add_argument("--executable", type=Path)
+    p_lay.add_argument("--no-sandbox", action="store_true")
+    p_lay.add_argument("--json", action="store_true")
+
     args = parser.parse_args(argv)
     try:
         if args.action == "which":
@@ -4793,6 +5142,29 @@ def chrome_cli(argv: list[str]) -> int:
                 sys.stdout.write(info["html"])
             else:
                 print(f"{args.out} ({info['bytes']} B)")
+            return 0
+        if args.action == "eval":
+            info = chrome_eval(args.target, args.expression, budget_ms=args.budget_ms,
+                               timeout_s=args.timeout_s, executable=args.executable, no_sandbox=args.no_sandbox)
+            print(json.dumps(info if args.json else info["value"], ensure_ascii=False, indent=2 if args.json else None))
+            return 0
+        if args.action == "console":
+            info = chrome_console(args.target, budget_ms=args.budget_ms,
+                                  timeout_s=args.timeout_s, executable=args.executable, no_sandbox=args.no_sandbox)
+            if args.json:
+                print(json.dumps(info, ensure_ascii=False, indent=2))
+            else:
+                for msg in info["messages"]:
+                    print(f"[{msg['level']}] {msg['text']}")
+            return 1 if (args.fail_on_error and info["error_count"] > 0) else 0
+        if args.action == "layout":
+            info = chrome_layout(args.target, width=args.width, height=args.height, budget_ms=args.budget_ms,
+                                 timeout_s=args.timeout_s, executable=args.executable, no_sandbox=args.no_sandbox)
+            if args.json:
+                print(json.dumps(info, ensure_ascii=False, indent=2))
+            else:
+                cs = info["content_size"]
+                print(f"{cs['width']}x{cs['height']} overflow={info['horizontal_overflow']} nodes={info['nodes']}")
             return 0
         if args.action == "shot":
             info = chrome_screenshot(args.target, out=args.out, width=args.width, height=args.height,

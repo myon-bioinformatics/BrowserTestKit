@@ -72,3 +72,48 @@ def test_chrome_cli_missing_executable_and_invalid_dimensions(tmp_path: Path, mo
     fake.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
     assert btk.main(["chrome", "shot", str(page), "--out", str(tmp_path / "x.png"), "--width", "0", "--executable", str(fake)]) == 1
     assert "positive" in capsys.readouterr().err
+
+
+def test_chrome_cdp_slices_eval_console_layout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    import contextlib
+    page = tmp_path / "page.html"
+    page.write_text("<p>hi</p>", encoding="utf-8")
+
+    class FakeCdp:
+        def __init__(self):
+            self.events = [
+                {"method": "Runtime.consoleAPICalled", "params": {"type": "log", "args": [{"value": "ok"}]}},
+                {"method": "Runtime.exceptionThrown", "params": {"exceptionDetails": {"text": "Uncaught ReferenceError"}}},
+            ]
+
+        def call(self, method: str, params: dict | None = None) -> dict:
+            if method == "Runtime.evaluate":
+                return {"result": {"value": 43}}
+            if method == "Page.getLayoutMetrics":
+                return {"cssContentSize": {"width": 500.0, "height": 900.0}, "cssLayoutViewport": {"clientWidth": 390.0}}
+            if method == "Performance.getMetrics":
+                return {"metrics": [{"name": "Nodes", "value": 12}, {"name": "JSHeapUsedSize", "value": 1024}]}
+            return {}
+
+        def wait_for_event(self, event_name: str, *, timeout_s: float) -> dict | None:
+            return {"method": event_name}
+
+        def drain_events(self, wait_s: float) -> None:
+            return None
+
+    @contextlib.contextmanager
+    def fake_open(**kwargs):
+        yield {"source": "system", "path": "/fake/chrome"}, FakeCdp()
+
+    monkeypatch.setattr(btk, "_open_cdp_page", fake_open)
+
+    assert btk.main(["chrome", "eval", str(page), "42 + 1"]) == 0
+    assert json.loads(capsys.readouterr().out) == 43
+
+    assert btk.main(["chrome", "console", str(page), "--fail-on-error", "--json"]) == 1
+    con = json.loads(capsys.readouterr().out)
+    assert con["error_count"] == 1 and len(con["messages"]) == 2
+
+    assert btk.main(["chrome", "layout", str(page), "--width", "390", "--height", "844", "--json"]) == 0
+    lay = json.loads(capsys.readouterr().out)
+    assert lay["horizontal_overflow"] is True and lay["nodes"] == 12 and lay["js_heap_used_bytes"] == 1024
