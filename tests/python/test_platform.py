@@ -1317,6 +1317,28 @@ def test_temporary_style_tracks_node_identity_and_rejects_stale_target():
                             target.evaluate("e => e.id='renamed'")
                         assert page.locator("#renamed").get_attribute("style") == initial
 
+                    for initial in (None, "", "width:150px !important; color:red"):
+                        page.set_content('<style>div{height:40px!important;width:100px!important}</style>'
+                                         '<div id="original">A</div>')
+                        target = page.locator("#original")
+                        if initial is not None:
+                            target.evaluate("(e,s) => e.setAttribute('style',s)", initial)
+                        with pa.temporary_style(target, {"height": "0px", "width": "0px"}):
+                            assert target.evaluate("e => getComputedStyle(e).height") == "40px"
+                        assert target.get_attribute("style") == initial
+                        with pa.temporary_style(target, {"height": "0px", "width": "0px"},
+                                                priority="important"):
+                            assert target.evaluate("""e => [getComputedStyle(e).height,
+                                getComputedStyle(e).width, e.style.getPropertyPriority('height')]""") == [
+                                "0px", "0px", "important"]
+                            target.evaluate("e => e.id='renamed'")
+                        renamed = page.locator("#renamed")
+                        assert renamed.get_attribute("style") == initial
+                        with pytest.raises(ValueError, match="priority must be empty or important"):
+                            with pa.temporary_style(renamed, {"height": "0px"}, priority="invalid"):
+                                pytest.fail("invalid priority entered mutation body")
+                        assert renamed.get_attribute("style") == initial
+
                     for mutation in (
                         """e => e.outerHTML = '<button id="original" style="color:blue">B</button>'""",
                         "e => e.style.color='blue'",
