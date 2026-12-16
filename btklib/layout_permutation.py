@@ -102,22 +102,22 @@ _CLASS_APPLY_JS = r"""([selector, addClasses, removeClasses]) => {
   if (!el) throw new Error('missing layout target: ' + selector);
   // Validate every token using the native DOM API before mutating the target.
   document.createElement('div').classList.add(...addClasses, ...removeClasses);
-  const added = [], removed = [];
-  for (const cls of addClasses) {
-    if (!el.classList.contains(cls)) { el.classList.add(cls); added.push(cls); }
-  }
-  for (const cls of removeClasses) {
-    if (el.classList.contains(cls)) { el.classList.remove(cls); removed.push(cls); }
-  }
-  return { selector: selector || ':root', added, removed };
+  const original = el.getAttribute('class');
+  for (const cls of addClasses) el.classList.add(cls);
+  for (const cls of removeClasses) el.classList.remove(cls);
+  const expected = el.getAttribute('class');
+  const token = 'btk-lp-' + Math.random().toString(36).slice(2);
+  window.__btkLpSaved = window.__btkLpSaved || {};
+  window.__btkLpSaved[token] = { restore: () => {
+    if (!el.isConnected || el.getAttribute('class') !== expected) {
+      throw new Error('layout class changed before restoration');
+    }
+    if (original === null) el.removeAttribute('class');
+    else el.setAttribute('class', original);
+  } };
+  return token;
 }"""
 
-_CLASS_RESTORE_JS = r"""({ selector, added, removed }) => {
-  const el = selector === ':root' ? document.documentElement : document.querySelector(selector);
-  if (!el) return;
-  for (const cls of added) el.classList.remove(cls);
-  for (const cls of removed) el.classList.add(cls);
-}"""
 
 _STYLES_APPLY_JS = r"""(overrides) => {
   // Resolve every target and property map before the first style write.
@@ -374,7 +374,7 @@ def apply_variant(page, variant: dict[str, Any], buttons: list[dict[str, Any]]) 
             add_cls = list(variant.get("add_class") or ())
             rem_cls = list(variant.get("remove_class") or ())
             saved_cls = page.evaluate(_CLASS_APPLY_JS, [variant.get("class_target"), add_cls, rem_cls])
-            undo.append(("class", saved_cls))
+            undo.append(("reorder", saved_cls))
 
         if "css_styles" in variant:
             saved_styles = page.evaluate(_STYLES_APPLY_JS, variant["css_styles"])
@@ -415,8 +415,6 @@ def restore_variant(page, undo: list[tuple[str, Any]]) -> None:
                     raise RuntimeError("layout restoration token missing")
             elif kind == "styles":
                 page.evaluate(_STYLES_RESTORE_JS, payload)
-            elif kind == "class":
-                page.evaluate(_CLASS_RESTORE_JS, payload)
             elif kind == "viewport":
                 page.set_viewport_size(payload)
             elif kind == "url":
