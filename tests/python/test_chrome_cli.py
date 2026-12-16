@@ -117,3 +117,31 @@ def test_chrome_cdp_slices_eval_console_layout(tmp_path: Path, monkeypatch: pyte
     assert btk.main(["chrome", "layout", str(page), "--width", "390", "--height", "844", "--json"]) == 0
     lay = json.loads(capsys.readouterr().out)
     assert lay["horizontal_overflow"] is True and lay["nodes"] == 12 and lay["js_heap_used_bytes"] == 1024
+
+@pytest.mark.browser
+def test_chrome_cdp_slices_with_real_chromium(tmp_path: Path) -> None:
+    """Exercise the stdlib WebSocket/CDP path, not the FakeCdp unit seam."""
+    page = tmp_path / "cdp.html"
+    page.write_text(
+        """<!doctype html>
+<meta charset="utf-8">
+<style>html, body { margin: 0 } #wide { width: 900px; height: 40px }</style>
+<div id="wide">ready</div>
+<script>console.log("ready-log"); console.error("expected-error")</script>
+""",
+        encoding="utf-8",
+    )
+
+    evaluated = btk.chrome_eval(str(page), "document.querySelector('#wide').textContent")
+    assert evaluated["value"] == "ready"
+
+    console = btk.chrome_console(str(page), budget_ms=300)
+    assert any(msg["text"] == "ready-log" for msg in console["messages"])
+    assert any("expected-error" in msg["text"] for msg in console["errors"])
+
+    layout = btk.chrome_layout(str(page), width=390, height=844)
+    assert layout["horizontal_overflow"] is True
+    assert layout["content_size"]["width"] >= 900
+    assert layout["nodes"] > 0
+    assert layout["js_heap_used_bytes"] > 0
+
