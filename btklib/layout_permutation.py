@@ -410,9 +410,23 @@ def verify_coverage(
         for var in spec["variants"]
         for btn in spec["buttons"]
     ]
+    expected_kinds = {btn["concept"]: [item["kind"] for item in btn["expect"]] for btn in spec["buttons"]}
+    required = set(required_pairs)
     obs_by_pair: dict[tuple[str, str], dict[str, Any]] = {}
     for obs in observations:
-        pair = (obs["concept"], obs["variant"])
+        if not isinstance(obs, dict):
+            raise ValueError("observation must be an object")
+        pair = (_nonempty_str(obs.get("concept"), "observation concept"),
+                _nonempty_str(obs.get("variant"), "observation variant"))
+        if pair not in required or pair in obs_by_pair:
+            raise ValueError(f"unexpected or duplicate observation: {pair!r}")
+        if any(type(obs.get(key)) is not bool for key in ("hit_ok", "side_effects_ok")):
+            raise ValueError(f"invalid observation flags: {pair!r}")
+        outcomes = obs.get("outcomes")
+        if (not isinstance(outcomes, list)
+                or any(not isinstance(item, dict) or type(item.get("ok")) is not bool for item in outcomes)
+                or [item.get("kind") for item in outcomes] != expected_kinds[pair[0]]):
+            raise ValueError(f"outcomes do not match the declared checks: {pair!r}")
         obs_by_pair[pair] = obs
 
     records: list[dict[str, Any]] = []
@@ -433,9 +447,9 @@ def verify_coverage(
             })
             failed_count += 1
             continue
-        hit_ok = bool(obs.get("hit_ok", False))
-        quiet_ok = bool(obs.get("side_effects_ok", False))
-        outcomes_ok = all(bool(item.get("ok")) for item in obs.get("outcomes", ())) and bool(obs.get("outcomes"))
+        hit_ok = obs["hit_ok"]
+        quiet_ok = obs["side_effects_ok"]
+        outcomes_ok = all(item["ok"] for item in obs["outcomes"])
         pair_passed = hit_ok and quiet_ok and outcomes_ok
         if pair_passed:
             passed_count += 1
@@ -480,7 +494,7 @@ def verify_coverage(
     else:
         overall_passed = all(v is True for v in facts.values())
 
-    graph = build_ontology_graph(spec, records)
+    graph = build_ontology_graph(spec, [record for record in records if record["tested"]])
     if onto is not None:
         g = onto.Graph()
         for node in graph["nodes"]:
@@ -492,6 +506,12 @@ def verify_coverage(
 
     return {
         "schema": SCHEMA,
+        # Retain the declared check identities separately from observed outcomes.
+        # This checks internal completeness, not authenticity or source identity.
+        "plan": {"buttons": [{"concept": btn["concept"], "locator": btn["locator"],
+                              "expect": [{"kind": item["kind"]} for item in btn["expect"]]}
+                             for btn in spec["buttons"]],
+                 "variants": [{"id": var["id"]} for var in spec["variants"]]},
         "status": "pass" if overall_passed else "fail",
         "summary": {
             "total_required": len(required_pairs),
@@ -563,13 +583,15 @@ def _check_report(report: Any) -> tuple[bool, str]:
     records = report.get("records")
     if status not in ("pass", "fail") or not isinstance(summary, dict) or not isinstance(records, list):
         raise ValueError("invalid report summary or records")
-    ok = (
-        status == "pass"
-        and summary.get("untested") == 0
-        and summary.get("failed") == 0
-        and summary.get("passed") == summary.get("total_required")
-        and all(bool(r.get("passed")) for r in records)
-    )
+    if any(not isinstance(row, dict) or type(row.get("tested")) is not bool for row in records):
+        raise ValueError("invalid report records")
+    # Do not accept a detached success flag, a vacuous report, or a shortened
+    # outcome list. Reuse the live evidence contract without another browser call.
+    replay = verify_coverage(report.get("plan"), [row for row in records if row["tested"]])
+    for key in ("plan", "status", "summary", "records", "untested", "facts", "ontology_graph"):
+        if json.dumps(report.get(key), sort_keys=True) != json.dumps(replay[key], sort_keys=True):
+            raise ValueError(f"report disagrees with declared coverage: {key}")
+    ok = replay["status"] == "pass"
     msg = (
         f"{status}: {summary.get('passed')}/{summary.get('total_required')} passed, "
         f"{summary.get('untested')} untested, {summary.get('failed')} failed"
