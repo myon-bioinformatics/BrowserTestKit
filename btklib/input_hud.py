@@ -519,13 +519,18 @@ def pointer_event(action: str, events: list[dict]) -> dict | None:
     event = events[i]
     source = event if action == "hover" else next(
         (e for e in reversed(events[:i]) if e.get("event") == "pointerdown"), {})
+    # The recorder invokes default left-click/tap, not arbitrary button chords.
+    # A trusted event alone cannot prove a contradictory or missing button state.
+    if action != "hover" and (type(source.get("buttons")) is not int or source["buttons"] != 1
+                              or type(event.get("buttons")) is not int or event["buttons"] != 0):
+        return None
     # WebKit emits a separate compatibility mouse click after a real touch.
     # Use the matched touch release, never that click, for the tap marker.
     if action == "tap":
         if (source.get("input") != "touch" or event.get("input") != "touch"
                 or type(source.get("pointer_id")) is not int or type(event.get("pointer_id")) is not int
                 or source["pointer_id"] != event["pointer_id"] or event.get("same_target") is not True
-                or source.get("target") != event.get("target") or event.get("buttons") != 0):
+                or source.get("target") != event.get("target")):
             return None
     # Older engines may expose a click as MouseEvent without pointerType.
     elif source.get("input") != "mouse" or event.get("input") not in (None, "mouse"):

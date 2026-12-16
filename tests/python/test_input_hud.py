@@ -258,6 +258,29 @@ def test_tap_marks_matched_touch_release_independently_of_compatibility_click():
         assert input_hud.pointer_event("tap", [down, {**up, **invalid}, click]) is None
 
 
+@pytest.mark.parametrize("gesture,source,completion", [("click", "mouse", "click"), ("tap", "touch", "pointerup")])
+def test_gif_pointer_rejects_contradictory_button_evidence(gesture, source, completion):
+    pointer = {"selector": "#save", "action": gesture}
+    down = {"event": "pointerdown", "input": source, "target": "button", "pointer_id": 2, "buttons": 1}
+    end = {**down, "event": completion, "buttons": 0, "same_target": True,
+           "position": {"x": 0.1, "y": 0.2}, "client": {"x": 32, "y": 64}}
+
+    def project(events):
+        record = {**pointer, "status": "observed", "events": events}
+        return input_hud.state_from_gif_step({"pointer": pointer}, ok=True, pointer_record=record)
+
+    assert input_hud.pointer_event(gesture, [down, end]) is end
+    assert project([down, end])["hit_test"]["status"] == "hit"
+    for events in ([{**down, "buttons": value}, end] for value in (None, 0, 2, True)):
+        assert input_hud.pointer_event(gesture, events) is None
+        assert project(events)["hit_test"]["status"] is None
+        assert project(events)["toast"]["status"] == "pending"
+    for events in ([down, {**end, "buttons": value}] for value in (None, 1, 2, False)):
+        assert input_hud.pointer_event(gesture, events) is None
+        assert project(events)["hit_test"]["status"] is None
+        assert project(events)["toast"]["status"] == "pending"
+
+
 @pytest.mark.browser
 def test_observed_hud_follows_focus_and_clears_after_blur():
     from playwright.sync_api import sync_playwright
