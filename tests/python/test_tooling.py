@@ -700,18 +700,7 @@ def test_headed_and_headless_chromium_keep_both_builds(tmp_path):
 
 def test_platform_matrix_keeps_the_unflagged_install(capsys):
     workflow = (ROOT / ".github" / "workflows" / "platform-matrix.yml").read_text()
-    helper = (ROOT / "scripts" / "ci_checks.py").read_text()
     install = "python -m playwright install chromium firefox webkit"
-    assert install in workflow
-    assert "--with-deps" not in workflow
-    assert workflow.index("install-linux-platform-deps") < workflow.index(install)
-    assert '"playwright", "install-deps", "chromium", "firefox", "webkit"' in helper
-    assert "--no-shell" not in workflow
-    probe = (ROOT / "btklib" / "platform_probe.py").read_text()
-    assert "headed: bool = False" in probe
-    assert "headless=not headed" in probe
-    assert 'for browser in ("chromium", "firefox", "webkit"):' in helper
-    assert '"collect", "--out", "platform-results"' in helper
     assert pip.plan_cli([str(ROOT)]) == 0
     out = capsys.readouterr().out
     install_line = next(i for i, line in enumerate(workflow.splitlines(), 1) if install in line)

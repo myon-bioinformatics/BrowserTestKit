@@ -47,6 +47,9 @@ jobs:
         env:
           BTK_COLLECT_GROUP: ${{ runner.os == 'Linux' && 'browser' || 'browser-test' }}
         run: uv sync --locked --only-group "$BTK_COLLECT_GROUP"
+      - name: Limit apt to the hosted Ubuntu image's Ubuntu sources
+        if: runner.os == 'Linux'
+        run: sudo install -m 0644 ci/ubuntu-only.conf /etc/apt/apt.conf.d/99-btk-ubuntu
       - name: System libraries (apt on Linux, bounded; installed before the browsers)
         if: runner.os == 'Linux'
         timeout-minutes: 20 # Match the published WebKit lane's bounded apt allowance.
