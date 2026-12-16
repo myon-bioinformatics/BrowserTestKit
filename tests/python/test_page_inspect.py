@@ -766,6 +766,19 @@ def test_steps_record_observations_and_redact_values(tmp_path):
         assert step["page_js_called"] is False
     assert "touched" not in raw
 
+    # Reuse the real observe run; no second navigation or input execution.
+    from btklib.input_hud import states_from_observe_run
+    hud = states_from_observe_run(payload)
+    assert len(hud) == len(steps)
+    assert hud[by_action["shortcut"][0] - 1]["keys"] == ["Ctrl", "K"]
+    assert hud[by_action["resize"][0] - 1]["nav"]["viewport"] == "500x400"
+    assert hud[by_action["hover"][0] - 1]["mouse"]["cursor"] == "unknown"
+    for action in ("tap", "long-press", "swipe", "touch-scroll"):
+        state = hud[by_action[action][0] - 1]
+        assert state["toast"]["status"] == "warn"
+        assert not state["touch"]["active"]
+        assert state["touch"]["points"] == []
+
 
 @pytest.mark.browser
 def test_touch_requires_a_touch_context_and_phones_are_emulation(tmp_path):
