@@ -107,7 +107,7 @@ import time
 
 CAPTION = 32
 PACKAGE = Path(__file__).resolve().parent
-from btklib import element_overlay as overlay, platform_adapter
+from btklib import element_overlay as overlay, input_hud, platform_adapter
 from btklib.vendor_sources import cli_args
 import btk
 
@@ -932,7 +932,7 @@ def record(out: Path, shots: list[dict], *, serve_dir: Path | None = None, width
            sha: str | None = None, plan: list | None = None, maps: list[tuple[str, Path]] | None = None,
            browser_name: str = "chromium", colors: int = 255, max_bytes: int | None = None, max_frames: int = 300,
            last_hold: int = 2000, stills: Path | None = None, stills_prefix: str = "", stills_suffix: str = "",
-           executable: str = "auto", still_paths: dict | None = None) -> dict:
+           executable: str = "auto", still_paths: dict | None = None, show_input_hud: bool = False) -> dict:
     """Run every shot in ``browser_name``, write ``out`` (GIF) and ``out.with_suffix('.json')`` (receipt); returns the receipt.
 
     📸 ``stills``: also write the page as loaded, every 🔲 frame and each layout checkpoint as a PNG there (``still_paths`` from
@@ -1017,6 +1017,24 @@ def record(out: Path, shots: list[dict], *, serve_dir: Path | None = None, width
                     width, height = btk.png_dimensions(png)
                     written.append({"file": name, "shot": shot, "what": what, "bytes": len(png), "sha256": hashlib.sha256(png).hexdigest(),
                                     "width": width, "height": height})
+                def mount_hud(step_dict: dict, *, group_num: int, note: str = "", ok: bool = True,
+                              pointer_asset: dict | None = None, layout_check: dict | None = None) -> None:
+                    if not show_input_hud:
+                        return
+                    hud_state = input_hud.state_from_gif_step(
+                        step_dict, index=group_num, total=len(shot["steps"]), viewport=f"{w}x{h}",
+                        note=note, ok=ok, pointer_asset=pointer_asset, layout_check=layout_check,
+                    )
+                    page.evaluate(input_hud.hud_mount_js(hud_state))
+
+                def clean_still(what: str, png: bytes) -> None:
+                    if stills is None:
+                        return
+                    if show_input_hud:
+                        page.evaluate(input_hud.hud_unmount_js())
+                    clean_png = show.clean(page) if show.shown else (page.screenshot() if show_input_hud else png)
+                    keep_still(clean_png, what)
+
                 try:
                     response = page.goto(resolve(shot["url"], origin), wait_until="load")
                     if response is not None and response.status >= 400:
@@ -1032,6 +1050,7 @@ def record(out: Path, shots: list[dict], *, serve_dir: Path | None = None, width
                             done.append(capture_step(page, step, captures, w, shot["hold"], budget, group + 1000 * index))
                             show.after(step)
                             show.place(page)
+                            mount_hud(step, group_num=group, note=done[-1])
                         elif "layout" in step:
                             options = platform_adapter.layout_options(step["layout"])
                             check, note = layout_evidence(page, **options)
@@ -1039,12 +1058,13 @@ def record(out: Path, shots: list[dict], *, serve_dir: Path | None = None, width
                             done.append(note)
                             show.after(step)
                             show.place(page)
+                            mount_hud(step, group_num=group, note=note, ok=check.get("status") == "pass", layout_check=check)
                             png = captures.full(page, w, note, shot["hold"], layout=True)
-                            if stills is not None:
-                                keep_still(show.clean(page) if show.shown else png, "layout")
+                            clean_still("layout", png)
                         elif "overlay" in step:
                             done.append(show.apply(step["overlay"]))
                             show.place(page)
+                            mount_hud(step, group_num=group, note=done[-1])
                             captures.full(page, w, done[-1], shot["hold"])
                         else:
                             extra = {}
@@ -1058,15 +1078,19 @@ def record(out: Path, shots: list[dict], *, serve_dir: Path | None = None, width
                             else:
                                 note = run_step(page, step)
                             done.append(note)
-                            show.after(step, ok=not ("pointer" in step and "action" in step["pointer"] and "pointer" not in extra))
+                            step_ok = not ("pointer" in step and "action" in step["pointer"] and "pointer" not in extra)
+                            show.after(step, ok=step_ok)
                             show.place(page)                           # 🧭 off this step's 🔲 labels
+                            mount_hud(step, group_num=group, note=note, ok=step_ok, pointer_asset=extra.get("pointer"))
                             png = captures.full(page, w, note, shot["hold"], **extra)
                             if stills is not None and "frame" in step:  # 📸 only capture a clean still when requested
-                                keep_still(show.clean(page) if show.shown else png, frame_what(step["frame"]))
+                                clean_still(frame_what(step["frame"]), png)
                 except Exception as exc:  # noqa: BLE001 - the failure is the evidence; keep recording the other shots
                     errors.append(f"{type(exc).__name__}: {exc}".splitlines()[0][:300])
                     with contextlib.suppress(Exception):
                         show.after(step, ok=False)                     # 🎬 a step that did not find its element: missing
+                    with contextlib.suppress(Exception):
+                        mount_hud(step, group_num=len(done) + 1, note=errors[-1], ok=False)
                     with contextlib.suppress(Exception):
                         captures.full(page, w, "⛔", shot["hold"])
                 finally:
@@ -1211,6 +1235,7 @@ def main(argv: list[str] | None = None) -> int:
                         help="🧭 auto (default): Playwright's browser, or one already on disk when its revision is missing; "
                              "bundled: Playwright's only; PATH: that browser")
     parser.add_argument("--last-hold", type=int, default=2000, help="ms the last frame stays before the loop restarts (default 2000)")
+    parser.add_argument("--input-hud", action="store_true", help="⌨️ mount the test-only input & state HUD on each shot step")
     args = parser.parse_args(argv)
     if argv is None and (command := fetch_command(args, sys.argv[1:])):     # ⬇️ a shell run: fetch what is missing, once
         print("⬇️ " + " · ".join(command[4:4 + 2 * len(NEEDS):2]), file=sys.stderr)
@@ -1253,7 +1278,7 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace, stack: conte
         receipt = record(out, shots, serve_dir=args.serve, width=args.width, height=args.height, sha=args.sha, plan=raw, maps=maps,
                          browser_name=args.browser, colors=args.colors, max_bytes=max_bytes, max_frames=args.max_frames, last_hold=args.last_hold,
                          stills=args.stills, stills_prefix=args.stills_prefix, stills_suffix=args.stills_suffix, executable=args.executable,
-                         still_paths=still_paths)
+                         still_paths=still_paths, show_input_hud=args.input_hud)
     except RuntimeError as exc:
         parser.exit(2, f"⛔ {exc}\n")
     for shot in receipt["shots"]:
