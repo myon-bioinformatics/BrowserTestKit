@@ -10,6 +10,7 @@ requires-python = ">=3.12"
 
 # 🎞️ `uvx --from git+https://github.com/myon-bioinformatics/BrowserTestKit evidence-gif out.gif --guide` (Playwright and PySaiyanWeBoo: fetched when missing, links assembled)
 [project.scripts]
+btk = "btk:main"
 evidence-gif = "btklib.evidence_gif:main"
 mechanical-evidence = "btklib.mechanical_evidence:main"
 

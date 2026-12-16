@@ -15,7 +15,7 @@ kit is vendored: no btklib package is needed for these commands.
 """
 from __future__ import annotations
 
-import argparse, base64, binascii, contextlib, contextvars, hashlib, io, json, math, os, platform, re, shutil, struct, sys, tarfile, tempfile, time, urllib.parse, urllib.request
+import argparse, base64, binascii, contextlib, contextvars, hashlib, io, json, math, os, platform, re, shutil, struct, subprocess, sys, tarfile, tempfile, time, urllib.parse, urllib.request
 from html.parser import HTMLParser
 from pathlib import Path
 
@@ -4610,6 +4610,207 @@ def js_search_cli(argv):
     return 0
 
 
+# ---- 🌐 headless Chromium slices (no Playwright required) -------------------------------
+
+def _resolve_chromium(executable: Path | None = None) -> dict:
+    if executable is not None:
+        exe = Path(executable)
+        if not exe.is_file():
+            raise FileNotFoundError(f"chromium executable not found: {exe}")
+        return {"source": "explicit", "path": str(exe)}
+    found = find_browser("chromium", None)
+    if found["path"]:
+        return found
+    for root in browser_roots():
+        for pattern, sub in (("chromium_headless_shell-*", "*/chrome-headless-shell*"),
+                             ("chromium-*", "*/chrome")):
+            candidates = sorted(root.glob(f"{pattern}/{sub}"), reverse=True)
+            for cand in candidates:
+                if cand.is_file():
+                    return {"source": "cache", "path": str(cand)}
+    raise FileNotFoundError("no Chromium / chrome-headless-shell executable found")
+
+
+def _chromium_target(target: str) -> str:
+    if re.match(r"^(?:https?|file|data|about):", target, re.I):
+        return target
+    path = Path(target)
+    if not path.exists():
+        raise FileNotFoundError(f"target file not found: {target}")
+    return path.resolve().as_uri()
+
+
+def _chromium_base_flags(*, no_sandbox: bool = False) -> list[str]:
+    flags = [
+        "--headless=new",
+        "--disable-gpu",
+        "--no-first-run",
+        "--no-default-browser-check",
+        "--disable-background-networking",
+        "--disable-sync",
+    ]
+    if no_sandbox or os.environ.get("BTK_CHROMIUM_NO_SANDBOX") == "1" or Path("/.dockerenv").exists():
+        flags.append("--no-sandbox")
+    return flags
+
+
+def _run_chromium(args: list[str], *, executable: Path | None = None, timeout_s: float = 30.0) -> tuple[dict, subprocess.CompletedProcess]:
+    resolved = _resolve_chromium(executable)
+    with tempfile.TemporaryDirectory(prefix="btk-chrome-") as profile_dir:
+        cmd = [resolved["path"], f"--user-data-dir={profile_dir}", *args]
+        proc = subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=timeout_s)
+    return resolved, proc
+
+
+def chrome_which(executable: Path | None = None, *, timeout_s: float = 10.0) -> dict:
+    """Locate an available Chromium / chrome-headless-shell executable and read its version."""
+    resolved = _resolve_chromium(executable)
+    proc = subprocess.run([resolved["path"], "--version"], capture_output=True, text=True, errors="replace", timeout=timeout_s)
+    if proc.returncode != 0:
+        raise RuntimeError(proc.stderr.strip() or f"chromium --version exited with {proc.returncode}")
+    return {**resolved, "version": proc.stdout.strip()}
+
+
+def chrome_dump_dom(
+    target: str,
+    *,
+    out: Path | None = None,
+    budget_ms: int | None = None,
+    timeout_s: float = 30.0,
+    executable: Path | None = None,
+    no_sandbox: bool = False,
+) -> dict:
+    """Run Chromium headless ``--dump-dom`` on a URL or local file without Playwright."""
+    url = _chromium_target(target)
+    flags = [*_chromium_base_flags(no_sandbox=no_sandbox), "--dump-dom"]
+    if budget_ms is not None:
+        flags.append(f"--virtual-time-budget={int(budget_ms)}")
+    flags.append(url)
+    resolved, proc = _run_chromium(flags, executable=executable, timeout_s=timeout_s)
+    if proc.returncode != 0:
+        raise RuntimeError(proc.stderr.strip() or f"chromium --dump-dom exited with {proc.returncode}")
+    html = proc.stdout
+    if out is not None:
+        out_path = Path(out)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(html, encoding="utf-8")
+    return {**resolved, "target": url, "bytes": len(html.encode("utf-8")), "html": html}
+
+
+def chrome_screenshot(
+    target: str,
+    *,
+    out: Path,
+    width: int = 1280,
+    height: int = 720,
+    budget_ms: int | None = None,
+    timeout_s: float = 30.0,
+    executable: Path | None = None,
+    no_sandbox: bool = False,
+) -> dict:
+    """Capture one PNG screenshot via Chromium headless ``--screenshot`` without Playwright."""
+    if width < 1 or height < 1:
+        raise ValueError("width and height must be positive")
+    url = _chromium_target(target)
+    out_path = Path(out).resolve()
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    flags = [
+        *_chromium_base_flags(no_sandbox=no_sandbox),
+        f"--window-size={int(width)},{int(height)}",
+        f"--screenshot={out_path}",
+    ]
+    if budget_ms is not None:
+        flags.append(f"--virtual-time-budget={int(budget_ms)}")
+    flags.append(url)
+    resolved, proc = _run_chromium(flags, executable=executable, timeout_s=timeout_s)
+    if proc.returncode != 0 or not out_path.is_file() or out_path.stat().st_size == 0:
+        raise RuntimeError(proc.stderr.strip() or f"chromium --screenshot failed (exit {proc.returncode})")
+    return {**resolved, "target": url, "out": str(out_path), "bytes": out_path.stat().st_size,
+            "width": int(width), "height": int(height)}
+
+
+def chrome_pdf(
+    target: str,
+    *,
+    out: Path,
+    budget_ms: int | None = None,
+    timeout_s: float = 30.0,
+    executable: Path | None = None,
+    no_sandbox: bool = False,
+) -> dict:
+    """Render one PDF via Chromium headless ``--print-to-pdf`` without Playwright."""
+    url = _chromium_target(target)
+    out_path = Path(out).resolve()
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    flags = [
+        *_chromium_base_flags(no_sandbox=no_sandbox),
+        f"--print-to-pdf={out_path}",
+    ]
+    if budget_ms is not None:
+        flags.append(f"--virtual-time-budget={int(budget_ms)}")
+    flags.append(url)
+    resolved, proc = _run_chromium(flags, executable=executable, timeout_s=timeout_s)
+    if proc.returncode != 0 or not out_path.is_file() or out_path.stat().st_size == 0:
+        raise RuntimeError(proc.stderr.strip() or f"chromium --print-to-pdf failed (exit {proc.returncode})")
+    return {**resolved, "target": url, "out": str(out_path), "bytes": out_path.stat().st_size}
+
+
+def chrome_cli(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog="btk.py chrome", description="Headless Chromium single-purpose slices (no Playwright)")
+    sub = parser.add_subparsers(dest="action", required=True)
+
+    p_which = sub.add_parser("which", help="locate Chromium / chrome-headless-shell and print its version")
+    p_which.add_argument("--executable", type=Path)
+    p_which.add_argument("--json", action="store_true")
+
+    for name, need_out in (("dom", False), ("shot", True), ("pdf", True)):
+        p = sub.add_parser(name, help=f"run Chromium --{'dump-dom' if name == 'dom' else 'screenshot' if name == 'shot' else 'print-to-pdf'}")
+        p.add_argument("target", help="URL or local HTML file path")
+        p.add_argument("--out", type=Path, required=need_out, help="output file path")
+        if name == "shot":
+            p.add_argument("--width", type=int, default=1280)
+            p.add_argument("--height", type=int, default=720)
+        p.add_argument("--budget-ms", type=int, help="virtual time budget in milliseconds")
+        p.add_argument("--timeout-s", type=float, default=30.0)
+        p.add_argument("--executable", type=Path)
+        p.add_argument("--no-sandbox", action="store_true")
+        if name != "dom":
+            p.add_argument("--json", action="store_true")
+
+    args = parser.parse_args(argv)
+    try:
+        if args.action == "which":
+            info = chrome_which(args.executable)
+            if args.json:
+                print(json.dumps(info, ensure_ascii=False, indent=2))
+            else:
+                print(f"{info['path']} ({info['source']}) - {info['version']}")
+            return 0
+        if args.action == "dom":
+            info = chrome_dump_dom(args.target, out=args.out, budget_ms=args.budget_ms,
+                                   timeout_s=args.timeout_s, executable=args.executable, no_sandbox=args.no_sandbox)
+            if args.out is None:
+                sys.stdout.write(info["html"])
+            else:
+                print(f"{args.out} ({info['bytes']} B)")
+            return 0
+        if args.action == "shot":
+            info = chrome_screenshot(args.target, out=args.out, width=args.width, height=args.height,
+                                     budget_ms=args.budget_ms, timeout_s=args.timeout_s,
+                                     executable=args.executable, no_sandbox=args.no_sandbox)
+        else:
+            info = chrome_pdf(args.target, out=args.out, budget_ms=args.budget_ms,
+                              timeout_s=args.timeout_s, executable=args.executable, no_sandbox=args.no_sandbox)
+        if args.json:
+            print(json.dumps(info, ensure_ascii=False, indent=2))
+        else:
+            print(f"{info['out']} ({info['bytes']} B)")
+        return 0
+    except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as exc:
+        sys.stderr.write(f"btk.py chrome: {exc}\n")
+        return 1
+
+
 # ---- command line ----------------------------------------------------------------------
 
 FETCH_COMMANDS = ("fetch",)
@@ -4617,7 +4818,7 @@ PLAN_COMMANDS = ("plan",)
 PAGE_COMMANDS = ("observe", "act", "pages", "locate", "count", "describe", "compare", "operations")
 EVIDENCE_COMMANDS = {"check-png": check_png_cli, "check-evidence": check_evidence_cli, "check-capture-evidence": check_capture_evidence_cli,
                      "write-capture-evidence": write_capture_evidence_cli, "probe-capture-rejections": probe_capture_rejections_cli}
-COMMANDS = FETCH_COMMANDS + PLAN_COMMANDS + PAGE_COMMANDS + tuple(EVIDENCE_COMMANDS) + ("js-search", "pw-test")
+COMMANDS = FETCH_COMMANDS + PLAN_COMMANDS + PAGE_COMMANDS + tuple(EVIDENCE_COMMANDS) + ("chrome", "js-search", "pw-test")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -4633,6 +4834,8 @@ def main(argv: list[str] | None = None) -> int:
         return page_main(argv)
     if argv[0] in EVIDENCE_COMMANDS:
         return EVIDENCE_COMMANDS[argv[0]](argv[1:])
+    if argv[0] == "chrome":
+        return chrome_cli(argv[1:])
     if argv[0] == "js-search":
         return js_search_cli(argv[1:])
     if argv[0] == "pw-test":
