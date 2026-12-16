@@ -125,28 +125,27 @@ _STYLES_APPLY_JS = r"""(overrides) => {
     const el = document.querySelector(sel);
     if (!el) throw new Error('missing style target: ' + sel);
     if (!el.style) throw new Error('target has no inline style: ' + sel);
-    return [sel, el, Object.entries(props)];
+    return [el, Object.entries(props)];
   });
-  const saved = [];
-  for (const [sel, el, entries] of targets) {
-    const prev = {};
-    for (const [prop, val] of entries) {
-      prev[prop] = el.style[prop];
-      el.style[prop] = val;
-    }
-    saved.push([sel, prev]);
+  const original = new Map(targets.map(([el]) => [el, el.getAttribute('style')]));
+  for (const [el, entries] of targets) {
+    for (const [prop, val] of entries) el.style[prop] = val;
   }
-  return saved;
-}"""
-
-_STYLES_RESTORE_JS = r"""(saved) => {
-  for (const [sel, prev] of saved) {
-    const el = document.querySelector(sel);
-    if (!el) continue;
-    for (const [prop, val] of Object.entries(prev)) {
-      el.style[prop] = val;
+  const expected = new Map([...original.keys()].map((el) => [el, el.getAttribute('style')]));
+  const token = 'btk-lp-' + Math.random().toString(36).slice(2);
+  window.__btkLpSaved = window.__btkLpSaved || {};
+  window.__btkLpSaved[token] = { restore: () => {
+    for (const [el, style] of expected) {
+      if (!el.isConnected || el.getAttribute('style') !== style) {
+        throw new Error('layout style changed before restoration');
+      }
     }
-  }
+    for (const [el, style] of original) {
+      if (style === null) el.removeAttribute('style');
+      else el.setAttribute('style', style);
+    }
+  } };
+  return token;
 }"""
 
 
@@ -378,7 +377,7 @@ def apply_variant(page, variant: dict[str, Any], buttons: list[dict[str, Any]]) 
 
         if "css_styles" in variant:
             saved_styles = page.evaluate(_STYLES_APPLY_JS, variant["css_styles"])
-            undo.append(("styles", saved_styles))
+            undo.append(("reorder", saved_styles))
 
         if "click_switch" in variant:
             _resolve_target(page, variant["click_switch"]).click()
@@ -413,8 +412,6 @@ def restore_variant(page, undo: list[tuple[str, Any]]) -> None:
             if kind == "reorder":
                 if page.evaluate(_RESTORE_JS, payload) is not True:
                     raise RuntimeError("layout restoration token missing")
-            elif kind == "styles":
-                page.evaluate(_STYLES_RESTORE_JS, payload)
             elif kind == "viewport":
                 page.set_viewport_size(payload)
             elif kind == "url":
