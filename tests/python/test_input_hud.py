@@ -84,42 +84,46 @@ def test_validate_state_full_and_negative_inputs():
 
 
 def test_states_from_observe_run_maps_actions_and_errors():
+    from btk import parse_step, publish_step
+
+    def record(action, status, index, **extra):
+        return publish_step(parse_step(action), {"status": status, **extra},
+                            url_before="http://localhost/", url_after="http://localhost/", index=index)
+
+    snapshot = {"schema": "btk-page-observe/1",
+                "environment": {"viewport": {"width": 390, "height": 844}},
+                "sections": {"dialogs": {"items": [{"type": "alert"}]}}}
     run_doc = {
         "schema": "btk-page-observe-run/1",
         "steps": [
-            {
-                "step": "shortcut:Primary+s",
-                "after": {"url": "http://127.0.0.1:8765/", "viewport": {"width": 1280, "height": 800}},
-                "result": {"ok": True},
-            },
-            {
-                "step": "drag:id:win",
-                "after": {"viewport": {"width": 1280, "height": 800}, "dialogs": [{"type": "alert", "message": "応答なし"}]},
-                "result": {"ok": True, "quiet": False},
-            },
-            {
-                "step": "swipe:id:canvas",
-                "after": {"viewport": {"width": 390, "height": 844}},
-                "result": {"ok": False, "status": "unsupported"},
-            },
+            record("shortcut:Primary+s", "done", 1, key_resolved="ControlOrMeta+s"),
+            record("settle", "done", 2, quiet=False),
+            record("swipe:id:canvas", "unsupported", 3),
+            record("click:id:missing", "error", 4, reason="missing"),
+            {"action": "hover", "index": 5},
         ],
+        "observations": [snapshot, snapshot, snapshot, snapshot],
     }
     states = input_hud.states_from_observe_run(run_doc)
-    assert len(states) == 3
-
+    assert len(states) == 5
     assert states[0]["keys"] == ["Ctrl", "S"]
-    assert states[0]["toast"]["status"] == "ok"
+    assert states[0]["nav"]["viewport"] == "390x844"
     assert states[0]["step"]["index"] == 1
-    assert states[0]["step"]["total"] == 3
-
-    assert states[1]["mouse"]["dragging"] is True
+    assert states[0]["step"]["total"] == 5
     assert states[1]["step"]["dialog"] == "alert"
     assert states[1]["step"]["settle_quiet"] is False
-    assert states[1]["toast"]["status"] == "warn"
-
-    assert states[2]["touch"]["active"] is True
-    assert states[2]["touch"]["gesture"] == "swipe"
-    assert states[2]["toast"]["status"] == "warn"
+    assert [s["toast"]["status"] for s in states] == ["ok", "warn", "warn", "fail", "pending"]
+    assert states[3]["toast"]["detail"] == "missing"
+    assert states[3]["nav"]["viewport"] == "unknown"
+    for state in states:
+        assert state["mouse"]["cursor"] == "unknown"
+        assert state["mouse"]["drag_from"] is None
+        assert state["mouse"]["buttons"] == []
+        assert state["touch"]["points"] == []
+        assert state["touch"]["active"] is False
+        assert 'r="5" fill="#ff5252"' not in input_hud.render_hud_svg(state)
+    with pytest.raises(ValueError, match="btk-page-observe-run/1"):
+        input_hud.states_from_observe_run({"steps": []})
 
 
 def test_render_svg_html_and_js_escape_and_highlight():
