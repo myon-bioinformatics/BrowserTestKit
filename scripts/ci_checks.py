@@ -270,7 +270,7 @@ def _cmd_verify_base_metadata(_args: argparse.Namespace) -> int:
 def _cmd_sync_pages_marks(_args: argparse.Namespace) -> int:
     _cli_args.run_command(
         _cli_args.Command([
-            sys.executable, "-S", ".cacherecycle/cacherecycle.py", "sync",
+            sys.executable, "-S", ".cacherecycle/cccc.py", "sync",
             "camera-validation.png=BrowserTestKit.camera-validation.icon",
             "pipeline-hub.png=BrowserTestKit.pipeline-hub.icon",
             "--cache", "_site/marks",

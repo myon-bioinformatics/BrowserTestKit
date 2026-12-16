@@ -10,11 +10,13 @@ on:
       - "docs/guide.page.json"
       - "docs/assets/brand/**"
       - ".github/workflows/pages.yml"
+      - "scripts/ci_checks.py"
   pull_request:
     paths:
       - "docs/guide.page.json"
       - "docs/assets/brand/**"
       - ".github/workflows/pages.yml"
+      - "scripts/ci_checks.py"
   schedule:
     - cron: "58 18 * * *"   # 🔁 daily: the guide follows PySaiyanWeBoo@main (the shared header) and the code its 🧩 機能一覧 reads
 
