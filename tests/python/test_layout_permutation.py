@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import json
 from pathlib import Path
 import subprocess
@@ -9,6 +10,8 @@ import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+
+import pytest
 
 from btklib import layout_permutation as lp
 
@@ -293,6 +296,51 @@ class LayoutPermutationTests(unittest.TestCase):
                 text=True,
             )
             self.assertEqual(r_fail.returncode, 1, r_fail.stderr)
+
+
+@pytest.mark.browser
+def test_dom_order_preserves_mixed_slots_and_rejects_lost_restoration():
+    from playwright.sync_api import Error, sync_playwright
+
+    html = ('<div id="row">前<button id="a" data-btk-lp-idx="keep">A</button>'
+            '<!--gap--><span id="gap">中</span>文字<button id="b">B</button>'
+            '<button id="c">C</button>後</div>')
+    buttons = [{"locator": f"id:{name}"} for name in "abc"]
+    with sync_playwright() as pw, pw.chromium.launch() as browser:
+        page = browser.new_page()
+        for width in (320, 1280):
+            page.set_viewport_size({"width": width, "height": 640})
+            for theme in ("light", "dark"):
+                page.emulate_media(color_scheme=theme)
+                for order in itertools.permutations(range(3)):
+                    page.set_content(html)
+                    original = page.locator("#row").inner_html()
+                    page.evaluate("window.originalNodes = Array.from(document.querySelector('#row').childNodes)")
+                    undo = lp.apply_variant(page, {"dom_order": list(order)}, buttons)
+                    assert page.locator("#row button").evaluate_all(
+                        "(els) => els.map(e => e.id)") == ["abc"[i] for i in order]
+                    assert page.evaluate(
+                        "Array.from(document.querySelector('#row').childNodes).every("
+                        "(node, i) => node.tagName === 'BUTTON' || node === window.originalNodes[i])")
+                    lp.restore_variant(page, undo)
+                    assert page.locator("#row").inner_html() == original
+                    assert page.evaluate(
+                        "Array.from(document.querySelector('#row').childNodes).every("
+                        "(node, i) => node === window.originalNodes[i])")
+        page.set_content(html)
+        original = page.locator("#row").inner_html()
+        with pytest.raises(Error, match="duplicate button elements"):
+            lp.apply_variant(page, {"dom_order": "reverse"},
+                             [buttons[0], {"locator": "css:button:first-of-type"}])
+        assert page.locator("#row").inner_html() == original
+        undo = lp.apply_variant(page, {"dom_order": "reverse"}, buttons)
+        page.locator("#gap").evaluate("(el) => el.remove()")
+        changed = page.locator("#row").inner_html()
+        with pytest.raises(Error, match="layout changed before restoration"):
+            lp.restore_variant(page, undo)
+        assert page.locator("#row").inner_html() == changed
+        with pytest.raises(RuntimeError, match="restoration token missing"):
+            lp.restore_variant(page, undo)
 
 
 if __name__ == "__main__":
