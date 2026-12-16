@@ -28,36 +28,37 @@ _REORDER_JS = r"""([selectors, mode, orderSpec]) => {
     const missing = selectors.filter((_, i) => !els[i]);
     throw new Error('missing button elements: ' + missing.join(', '));
   }
+  if (new Set(els).size !== els.length) throw new Error('duplicate button elements');
   const token = 'btk-lp-' + Math.random().toString(36).slice(2);
-  const saved = { token, mode, entries: [] };
   if (mode === 'dom_order') {
     const parents = new Set(els.map((el) => el.parentElement));
-    if (parents.size !== 1 || !els[0].parentElement) {
+    if (parents.size !== 1 || !els[0].parentElement?.isConnected) {
       throw new Error('dom_order requires all buttons to share a connected parent');
     }
     const parent = els[0].parentElement;
-    const anchor = document.createComment(token);
-    els.forEach((el, idx) => {
-      el.dataset.btkLpIdx = String(idx);
-      saved.entries.push({
-        idx,
-        nextSiblingId: el.nextSibling ? (el.nextSibling.dataset ? el.nextSibling.dataset.btkLpIdx : null) : null,
+    const original = Array.from(parent.childNodes).filter((node) => els.includes(node));
+    const permuted = orderSpec.map((i) => els[i]);
+    // Replace only selected slots; text, comments and other elements stay in place.
+    const reorder = (from, to) => {
+      if (from.every((el, i) => el === to[i])) return;
+      const slots = from.map((el) => {
+        const marker = document.createComment(token);
+        el.replaceWith(marker);
+        return marker;
       });
-    });
-    saved.originalOrder = Array.from(parent.children)
-      .filter((c) => els.includes(c))
-      .map((c) => els.indexOf(c));
-    parent.insertBefore(anchor, els[0]);
-    for (const i of orderSpec) {
-      parent.appendChild(els[i]);
-    }
-    // Place reordered buttons back at original anchor if non-button siblings existed after them.
-    const frag = document.createDocumentFragment();
-    for (const i of orderSpec) frag.appendChild(els[i]);
-    parent.insertBefore(frag, anchor);
-    parent.removeChild(anchor);
+      slots.forEach((marker, i) => marker.replaceWith(to[i]));
+    };
+    reorder(original, permuted);
+    const expected = Array.from(parent.childNodes);
     window.__btkLpSaved = window.__btkLpSaved || {};
-    window.__btkLpSaved[token] = { els, parent, originalOrder: saved.originalOrder };
+    window.__btkLpSaved[token] = { restore: () => {
+      const current = Array.from(parent.childNodes);
+      if (!parent.isConnected || current.length !== expected.length ||
+          current.some((node, i) => node !== expected[i])) {
+        throw new Error('layout changed before restoration');
+      }
+      reorder(permuted, original);
+    } };
   } else if (mode === 'css_order') {
     const prev = els.map((el) => el.style.order);
     orderSpec.forEach((btnIdx, pos) => {
@@ -72,19 +73,14 @@ _REORDER_JS = r"""([selectors, mode, orderSpec]) => {
 _RESTORE_JS = r"""(token) => {
   const store = window.__btkLpSaved && window.__btkLpSaved[token];
   if (!store) return false;
-  if (store.originalOrder) {
-    const { els, parent, originalOrder } = store;
-    const anchor = document.createComment('btk-lp-restore');
-    parent.insertBefore(anchor, els[0]);
-    const frag = document.createDocumentFragment();
-    for (const i of originalOrder) frag.appendChild(els[i]);
-    parent.insertBefore(frag, anchor);
-    parent.removeChild(anchor);
+  try {
+    if (store.restore) store.restore();
+    if (store.prevOrders) {
+      store.els.forEach((el, i) => { el.style.order = store.prevOrders[i]; });
+    }
+  } finally {
+    delete window.__btkLpSaved[token];
   }
-  if (store.prevOrders) {
-    store.els.forEach((el, i) => { el.style.order = store.prevOrders[i]; });
-  }
-  delete window.__btkLpSaved[token];
   return true;
 }"""
 
@@ -385,7 +381,8 @@ def restore_variant(page, undo: list[tuple[str, Any]]) -> None:
     """Restore temporary DOM/CSS/viewport changes in reverse order."""
     for kind, payload in reversed(undo):
         if kind == "reorder":
-            page.evaluate(_RESTORE_JS, payload)
+            if page.evaluate(_RESTORE_JS, payload) is not True:
+                raise RuntimeError("layout restoration token missing")
         elif kind == "styles":
             page.evaluate(_STYLES_RESTORE_JS, payload)
         elif kind == "class":
