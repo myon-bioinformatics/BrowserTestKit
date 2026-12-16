@@ -281,6 +281,53 @@ def test_gif_pointer_rejects_contradictory_button_evidence(gesture, source, comp
         assert project(events)["toast"]["status"] == "pending"
 
 
+def test_passive_hover_rejects_pressed_button_evidence():
+    pointer = {"selector": "#save", "action": "hover"}
+    move = {"event": "pointermove", "input": "mouse", "target": "button", "buttons": 0,
+            "position": {"x": 0.1, "y": 0.2}, "client": {"x": 32, "y": 64},
+            "cursor": "help"}
+
+    def project(events):
+        record = {**pointer, "status": "observed", "events": events}
+        return input_hud.state_from_gif_step({"pointer": pointer}, ok=True, pointer_record=record)
+
+    assert input_hud.pointer_event("hover", [move]) is move
+    assert project([move])["hit_test"]["status"] == "hit"
+    assert project([move])["mouse"]["cursor"] == "help"
+    for value in (1, 2, 4, 3, None, False, 0.0, -1):
+        dragged = {**move, "buttons": value}
+        assert input_hud.pointer_event("hover", [move, dragged]) is None
+        state = project([move, dragged])
+        assert state["hit_test"]["status"] is None
+        assert state["mouse"]["cursor"] == "unknown"
+        assert state["toast"]["status"] == "pending"
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize("browser_name", ["chromium", "firefox", "webkit"])
+def test_native_drag_is_not_passive_hover(browser_name):
+    from playwright.sync_api import sync_playwright
+    from btklib.evidence_gif import observe_pointer
+
+    pointer = {"selector": "#save", "action": "hover", "preset": "auto"}
+    with sync_playwright() as pw, getattr(pw, browser_name).launch() as browser:
+        page = browser.new_page(viewport={"width": 320, "height": 640})
+        page.set_content('<button id="save" style="margin:80px;cursor:help">Save</button>')
+        page.mouse.move(5, 5)
+        page.mouse.down()
+        try:
+            _, marker, record = observe_pointer(page, pointer)
+            assert any(e["event"] == "pointermove" and e["buttons"] == 1
+                       for e in record["events"])
+            assert marker is None and record["status"] == "not_observed"
+        finally:
+            page.mouse.up()
+        page.mouse.move(5, 5)
+        _, marker, record = observe_pointer(page, pointer)
+        assert record["status"] == "observed"
+        assert marker["label"] == "hover: help"
+
+
 @pytest.mark.browser
 def test_observed_hud_follows_focus_and_clears_after_blur():
     from playwright.sync_api import sync_playwright
