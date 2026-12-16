@@ -189,9 +189,11 @@ def _assert_contract(workflow):
     assert collector.get("continue-on-error", False) is False
     assert collector["uses"] == COLLECTOR
     expression = collector["with"]["expected-reports"]
-    scheduled, pr, full, follow, empty = [
+    groups = [
         json.loads(value) for value in re.findall(r"'(\[.*?\])'", expression)
     ]
+    assert len(groups) == 5
+    scheduled, pr, full, follow, empty = groups
     assert "github.event_name == 'pull_request'" in expression
     assert pr == ["junit-python-3.15/python-3.15.xml", "junit-controlled-python-3.15/junit.xml",
                   "junit-node-browserless/browserless-node.xml", "junit-python-browser-3.15/python-browser-3.15.xml"]
