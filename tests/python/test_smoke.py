@@ -131,26 +131,14 @@ def test_browser_install_and_config_parity() -> None:
         for name, job in jobs.items()
     }
     assert {name for name, lines in installs.items() if lines} == {"node", "python-browser", "python-browser-optional"}
-    # Each lane installs exactly the engines its tests use; one identical retry line is allowed.
-    expected = {
-        "node": engines,
-        "python-browser": {"chromium"},
-        "python-browser-optional": {"firefox", "webkit"},
-    }
-    for name, wanted in expected.items():
-        assert 1 <= len(installs[name]) <= 2 and len(set(installs[name])) == 1, name
-        if name == "python-browser-optional":
-            matrix = jobs[name]["strategy"]["matrix"]["engine"]
-            assert set(matrix) == wanted and len(matrix) == len(wanted)
-            for engine in matrix:
-                words = installs[name][0].replace("${{ matrix.engine }}", engine).split()
-                assert {w for w in words if not w.startswith("-")} == {engine}, name
-        else:
-            words = installs[name][0].strip().split()
-            assert wanted == {w for w in words if not w.startswith("-")}, name
-    # Headless Chromium lanes launch only the headless shell; the full build is never used in CI.
-    for name in ("node", "python-browser"):
-        assert "--only-shell" in installs[name][0].split(), name
+    assert installs["python-browser"] == ["--only-shell chromium"]
+    assert installs["python-browser-optional"] == ["${{ matrix.engine }}"]
+    optional = jobs["python-browser-optional"]
+    assert set(optional["strategy"]["matrix"]["engine"]) == engines - {"chromium"}
+    assert "github.event_name != 'pull_request'" in optional["if"]
+    assert installs["node"] == ["--only-shell ${{ env.ENGINES }}"]
+    assert jobs["node"]["env"]["ENGINES"] == "${{ github.event_name == 'pull_request' && 'chromium' || 'chromium firefox webkit' }}"
+
 
 def _evidence_expectations(workflow: str, directory: str) -> set[str]:
     # A directory can be checked by more than one lane; the expectations of all of them are collected.
@@ -161,7 +149,14 @@ def _evidence_expectations(workflow: str, directory: str) -> set[str]:
 def test_evidence_expectations_match_the_test_matrices() -> None:
     config = (ROOT / "playwright.config.ts").read_text(encoding="utf-8")
     workflow = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
-    assert _evidence_expectations(workflow, "test-results") == set(re.findall(r"name: '([^']+)'", config))
+    node = yaml.safe_load(workflow)["jobs"]["node"]
+    assert any('check-evidence test-results ' in step.get("run", "") and
+               step["run"].endswith('--expect "$PROJECTS"') for step in node["steps"])
+    projects = set(re.findall(r"name: '([^']+)'", config))
+    event, pr, full = re.findall(r"'([^']+)'", node["env"]["PROJECTS"])
+    assert event == "pull_request"
+    assert set(pr.split(",")) == {name for name in projects if name.endswith("chromium")}
+    assert set(full.split(",")) == projects
     smoke = ast.parse((ROOT / "tests" / "python" / "test_smoke.py").read_text(encoding="utf-8"))
     matrix = {
         node.targets[0].id: ast.literal_eval(node.value)
