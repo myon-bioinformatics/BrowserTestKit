@@ -519,10 +519,11 @@ def pointer_event(action: str, events: list[dict]) -> dict | None:
     event = events[i]
     source = event if action == "hover" else next(
         (e for e in reversed(events[:i]) if e.get("event") == "pointerdown"), {})
-    # The recorder invokes default left-click/tap, not arbitrary button chords.
-    # A trusted event alone cannot prove a contradictory or missing button state.
-    if action != "hover" and (type(source.get("buttons")) is not int or source["buttons"] != 1
-                              or type(event.get("buttons")) is not int or event["buttons"] != 0):
+    # Passive hover and completed click/tap require no pressed buttons.
+    # A pointermove during a drag is not evidence of a passive hover.
+    if type(event.get("buttons")) is not int or event["buttons"] != 0:
+        return None
+    if action != "hover" and (type(source.get("buttons")) is not int or source["buttons"] != 1):
         return None
     # WebKit emits a separate compatibility mouse click after a real touch.
     # Use the matched touch release, never that click, for the tap marker.
@@ -539,7 +540,6 @@ def pointer_event(action: str, events: list[dict]) -> dict | None:
     client = event.get("client")
     if (all(isinstance(e.get("target"), str) and e["target"].strip() for e in (source, event))
             and isinstance(client, dict) and all(_is_finite_number(client.get(k)) for k in ("x", "y"))
-            and type(event.get("buttons")) is int and event["buttons"] >= 0
             and isinstance(position, dict)
             and all(_is_finite_number(position.get(k)) and 0 <= position[k] < 1 for k in ("x", "y"))):
         return event
