@@ -1295,3 +1295,37 @@ def test_temporary_style_restores_inline_attribute_on_failure(application):
                     assert target.evaluate('e => [e.style.opacity, e.style.width]') == ['0', '50%']
                     raise AssertionError('injected failure')
             assert target.get_attribute('style') == original
+
+
+@pytest.mark.browser
+def test_temporary_style_tracks_node_identity_and_rejects_stale_target():
+    from playwright.sync_api import Error, sync_playwright
+
+    with sync_playwright() as pw, pw.chromium.launch() as browser:
+        for width in (320, 1280):
+            for theme in ("light", "dark"):
+                page = browser.new_page(viewport={"width": width, "height": 720},
+                                        color_scheme=theme)
+                try:
+                    for initial in (None, "", "color:red;  opacity:1 !important"):
+                        page.set_content('<button id="original">A</button>')
+                        target = page.locator("#original")
+                        if initial is not None:
+                            target.evaluate("(e,s) => e.setAttribute('style',s)", initial)
+                        with pa.temporary_style(target, {"opacity": "0"}):
+                            assert target.evaluate("e => e.style.opacity") == "0"
+                            target.evaluate("e => e.id='renamed'")
+                        assert page.locator("#renamed").get_attribute("style") == initial
+
+                    for mutation in (
+                        """e => e.outerHTML = '<button id="original" style="color:blue">B</button>'""",
+                        "e => e.style.color='blue'",
+                    ):
+                        page.set_content('<button id="original">A</button>')
+                        target = page.locator("#original")
+                        with pytest.raises(Error, match="stale temporary_style target"):
+                            with pa.temporary_style(target, {"opacity": "0"}):
+                                target.evaluate(mutation)
+                        assert target.evaluate("e => e.style.color") == "blue"
+                finally:
+                    page.close()
