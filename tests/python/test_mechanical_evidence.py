@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import shutil
 import struct
 import sys
@@ -234,12 +235,10 @@ def test_default_flags_omit_no_sandbox():
 @needs_chrome
 @pytest.mark.browser
 def test_chromium_cli_screenshot_and_pdf(tmp_path):
-    page = tmp_path / "t.html"
-    page.write_text("<!doctype html><html><body style='margin:0;background:#fff'><h1 id='hi'>hello</h1></body></html>", encoding="utf-8")
-    url = page.resolve().as_uri()
-    png = tmp_path / "out.png"
-    meta = chromium_cli.screenshot(url, png, width=640, height=480)
-    assert png.is_file() and meta["width"] == 640 and meta["height"] == 480
+    url = (ROOT / "fixtures/index.html").as_uri()
+    png = Path(os.environ.get("BTK_CLI_PNG", tmp_path / "out.png"))
+    meta = chromium_cli.screenshot(url, png, width=1280, height=800)
+    assert png.is_file() and meta["width"] == 1280 and meta["height"] == 800
     assert meta["sha256"] == __import__("hashlib").sha256(png.read_bytes()).hexdigest()
     assert "--no-sandbox" not in meta["argv"]
     pdf = tmp_path / "out.pdf"

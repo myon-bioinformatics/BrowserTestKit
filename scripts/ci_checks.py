@@ -182,16 +182,11 @@ def _cmd_install_playwright_deps(args: argparse.Namespace) -> int:
         _cli_args.Command(["sudo", "dpkg", "--configure", "-a"]),
         env=env, capture=False, check=True,
     )
-    if args.runner == "node":
-        _cli_args.run_command(
-            _cli_args.Command(["npx", "playwright", "install-deps", *args.browsers]),
-            capture=False, check=True,
-        )
-    else:
-        _cli_args.run_command(
-            _cli_args.Command([sys.executable, "-m", "playwright", "install-deps", *args.browsers]),
-            capture=False, check=True,
-        )
+    runner = ["npx"] if args.runner == "node" else [sys.executable, "-m"]
+    _cli_args.run_command(
+        _cli_args.Command([*runner, "playwright", "install-deps", *args.browsers]),
+        capture=False, check=True,
+    )
     _cli_args.run_command(_cli_args.Command(["sudo", "apt-get", "autoclean", "-qq"]), capture=False, check=True)
     _cli_args.run_command(
         _cli_args.Command(["sudo", "rm", "-rf", str(archives / "partial"), str(archives / "lock")]),

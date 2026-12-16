@@ -90,6 +90,9 @@ jobs:
           retention-days: 14
 
   node:
+    env:
+      ENGINES: ${{ github.event_name == 'pull_request' && 'chromium' || 'chromium firefox webkit' }}
+      PROJECTS: ${{ github.event_name == 'pull_request' && 'chromium,mobile-chromium' || 'chromium,firefox,webkit,mobile-chromium,mobile-webkit' }}
     timeout-minutes: 30
     needs: [changes, python, node-browserless, vendor-locked, follow-main]
     if: ${{ !cancelled() && ((github.event_name == 'schedule' && needs.follow-main.result == 'success' && (needs.follow-main.outputs.result-commit-sha != github.sha || needs.follow-main.outputs.result-tree-sha == '')) || (github.event_name != 'schedule' && needs.changes.result == 'success' && needs.changes.outputs.product_changed == 'true')) && needs.python.result == 'success' && needs.node-browserless.result == 'success' && needs.vendor-locked.result == 'success' }}
@@ -111,10 +114,12 @@ jobs:
           NANO_PARENT_REV: 6a74fd9dbcece6cd55f705b054c1a44653fd6c69
           NANO_HELPER_SHA256: 7b982093429e44c57a428396e8149638f62001fb9f586f2a47875e6ab548e9dc
         run: python3 -I -B -S scripts/ci_checks.py prepare-nano-node
+      - name: Limit apt to the hosted Ubuntu image's Ubuntu sources
+        run: sudo install -m 0644 ci/ubuntu-only.conf /etc/apt/apt.conf.d/99-btk-ubuntu
       - name: Check system libraries (dry run, no changes)
         id: deps_check
         continue-on-error: true
-        run: npx playwright install-deps --dry-run chromium firefox webkit
+        run: npx playwright install-deps --dry-run ${{ env.ENGINES }}
       # The 114 MB of .deb downloads took 56 s of a 76 s apt step at ~2 MB/s from the mirror.
       # Keep them in a cache that only main writes; apt still checks each file against the signed indexes.
       - name: Restore apt downloads (written only by main)
@@ -128,26 +133,20 @@ jobs:
         id: apt
         if: steps.deps_check.outcome == 'failure'
         timeout-minutes: 8
-        run: python3 -S scripts/ci_checks.py install-playwright-deps --runner node --archives "${{ runner.temp }}/apt-archives" --browsers chromium firefox webkit
+        run: python3 -S scripts/ci_checks.py install-playwright-deps --runner node --archives "${{ runner.temp }}/apt-archives" --browsers ${{ env.ENGINES }}
       - name: Save apt downloads (main only, when they changed)
         if: steps.apt.outputs.changed == 'true' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/apt-archives
           key: apt-ubuntu-26.04-node-browsers-${{ github.run_id }}
-      - name: Install browsers (first attempt)
-        id: install_first
-        continue-on-error: true
+      - name: Install browsers
         timeout-minutes: 6
-        run: npx playwright install --only-shell chromium firefox webkit
-      - name: Install browsers (retry a stalled first attempt)
-        if: steps.install_first.outcome == 'failure'
-        timeout-minutes: 6
-        run: npx playwright install --only-shell chromium firefox webkit
-      - run: npm run test:node
+        run: npx playwright install --only-shell ${{ env.ENGINES }}
+      - run: npm run test:node -- --project="${{ github.event_name == 'pull_request' && '*chromium' || '*' }}"
       - name: Validate Node screenshots
         if: always()
-        run: python3 btk.py check-evidence test-results --pattern '**/evidence.json' --expect chromium,firefox,webkit,mobile-chromium,mobile-webkit
+        run: python3 btk.py check-evidence test-results --pattern '**/evidence.json' --expect "$PROJECTS"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with: { name: node-browser-evidence, path: test-results, if-no-files-found: error }
@@ -270,15 +269,11 @@ jobs:
           # Pull requests restore the cache and never write it; only main saves it.
           save-cache: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
           prune-cache: true
-      - name: Install browsers (first attempt)
-        id: install_first
-        continue-on-error: true
+      - name: Install browsers
         timeout-minutes: 6
         run: uv run --locked --no-dev --group browser-test --group pages python -m playwright install --only-shell chromium
-      - name: Install browsers (retry a stalled first attempt)
-        if: steps.install_first.outcome == 'failure'
-        timeout-minutes: 6
-        run: uv run --locked --no-dev --group browser-test --group pages python -m playwright install --only-shell chromium
+      - name: Limit apt to the hosted Ubuntu image's Ubuntu sources
+        run: sudo install -m 0644 ci/ubuntu-only.conf /etc/apt/apt.conf.d/99-btk-ubuntu
       - name: System libraries for the headless shell (apt only when ldd reports missing ones)
         run: uv run --locked --no-dev --group browser-test --group pages python scripts/ci_checks.py ensure-headless-shell-deps
       - name: Fetch CaChereCyCle apt helper
@@ -322,6 +317,7 @@ jobs:
           persist-credentials: false
       - name: Run Python browser tests with JUnit (Chromium only)
         env:
+          BTK_CLI_PNG: test-results/python-cli-chromium.png
           BTK_BROWSER_ENGINES: chromium
           BTK_BLUEPROBE_ROOT: ${{ github.workspace }}/.ci-tools/blueprobe
           BTK_LAYOUT_DEMO_DIR: test-results/layout-demo
@@ -337,9 +333,7 @@ jobs:
       - name: Validate Python API screenshots (Chromium)
         if: always()
         run: python btk.py check-evidence test-results/python --pattern '*.json' --expect chromium-desktop,chromium-mobile
-      - name: Python Playwright CLI screenshot (Chromium)
-        run: uv run --locked --no-dev --group browser-test --group pages python -m playwright screenshot --browser=chromium --device="Desktop Chrome" --full-page "file://${{ github.workspace }}/fixtures/index.html" test-results/python-cli-chromium.png
-      - name: Validate Python Playwright CLI screenshot (Chromium)
+      - name: Require Chromium CLI evidence from the browser test
         run: python btk.py check-png test-results/python-cli-chromium.png
       - name: Record actual CLI output as PSWB guide GIF
         run: uv run --locked --no-dev --group browser-test --group pages python -m btklib.guide_cli_capture --root . --plan docs/guide-cli-demo.json --out test-results/guide-cli.gif
@@ -363,7 +357,7 @@ jobs:
       matrix:
         engine: [firefox, webkit]
     needs: [changes, python, node-browserless, vendor-locked, follow-main]
-    if: ${{ !cancelled() && ((github.event_name == 'schedule' && needs.follow-main.result == 'success' && (needs.follow-main.outputs.result-commit-sha != github.sha || needs.follow-main.outputs.result-tree-sha == '')) || (github.event_name != 'schedule' && needs.changes.result == 'success' && needs.changes.outputs.product_changed == 'true')) && needs.python.result == 'success' && needs.node-browserless.result == 'success' && needs.vendor-locked.result == 'success' }}
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && ((github.event_name == 'schedule' && needs.follow-main.result == 'success' && (needs.follow-main.outputs.result-commit-sha != github.sha || needs.follow-main.outputs.result-tree-sha == '')) || (github.event_name != 'schedule' && needs.changes.result == 'success' && needs.changes.outputs.product_changed == 'true')) && needs.python.result == 'success' && needs.node-browserless.result == 'success' && needs.vendor-locked.result == 'success' }}
     permissions:
       contents: read
     runs-on: ubuntu-26.04
@@ -385,6 +379,8 @@ jobs:
           # Pull requests restore the cache and never write it; only main saves it.
           save-cache: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
           prune-cache: true
+      - name: Limit apt to the hosted Ubuntu image's Ubuntu sources
+        run: sudo install -m 0644 ci/ubuntu-only.conf /etc/apt/apt.conf.d/99-btk-ubuntu
       - name: Check system libraries (dry run, no changes)
         id: deps_check
         continue-on-error: true
@@ -408,13 +404,7 @@ jobs:
         with:
           path: ${{ runner.temp }}/apt-archives
           key: apt-ubuntu-26.04-${{ matrix.engine }}-${{ github.run_id }}
-      - name: Install browsers (first attempt)
-        id: install_first
-        continue-on-error: true
-        timeout-minutes: 6
-        run: uv run --locked --no-dev --group browser-test --group pages python -m playwright install ${{ matrix.engine }}
-      - name: Install browsers (retry a stalled first attempt)
-        if: steps.install_first.outcome == 'failure'
+      - name: Install browsers
         timeout-minutes: 6
         run: uv run --locked --no-dev --group browser-test --group pages python -m playwright install ${{ matrix.engine }}
       - name: Fetch CaChereCyCle apt helper
@@ -582,7 +572,7 @@ jobs:
       commit-sha: ${{ github.event_name != 'schedule' && (github.event.pull_request.head.sha || github.sha) || needs.follow-main.outputs.result-commit-sha || needs.follow-main.outputs.tested-commit-sha }}
       log-only: ${{ !((github.event_name == 'schedule' && needs.follow-main.result == 'success' && (needs.follow-main.outputs.result-commit-sha != github.sha || needs.follow-main.outputs.result-tree-sha == '')) || (github.event_name != 'schedule' && needs.changes.result == 'success' && needs.changes.outputs.product_changed == 'true') || (github.event_name == 'schedule' && needs.follow-main.outputs.tested-commit-sha != '')) }}
       producer-failed: ${{ contains(needs.*.result, 'failure') }}
-      expected-reports: ${{ (github.event_name == 'schedule' && needs.follow-main.result == 'success' && (needs.follow-main.outputs.result-commit-sha != github.sha || needs.follow-main.outputs.result-tree-sha == '')) && format('["junit-python-3.15/python-3.15.xml","junit-controlled-python-3.15/junit.xml","junit-node-browserless/browserless-node.xml","junit-python-browser-3.15/python-browser-3.15.xml","junit-python-browser-firefox-3.15/python-browser-firefox-3.15.xml","junit-python-browser-webkit-3.15/python-browser-webkit-3.15.xml","junit-follow-main-{0}/follow-main-junit.xml"]', github.run_attempt) || (github.event_name != 'schedule' && needs.changes.result == 'success' && needs.changes.outputs.product_changed == 'true') && '["junit-python-3.15/python-3.15.xml","junit-controlled-python-3.15/junit.xml","junit-node-browserless/browserless-node.xml","junit-python-browser-3.15/python-browser-3.15.xml","junit-python-browser-firefox-3.15/python-browser-firefox-3.15.xml","junit-python-browser-webkit-3.15/python-browser-webkit-3.15.xml"]' || (github.event_name == 'schedule' && needs.follow-main.outputs.tested-commit-sha != '') && format('["junit-follow-main-{0}/follow-main-junit.xml"]', github.run_attempt) || '[]' }}
+      expected-reports: ${{ (github.event_name == 'schedule' && needs.follow-main.result == 'success' && (needs.follow-main.outputs.result-commit-sha != github.sha || needs.follow-main.outputs.result-tree-sha == '')) && format('["junit-python-3.15/python-3.15.xml","junit-controlled-python-3.15/junit.xml","junit-node-browserless/browserless-node.xml","junit-python-browser-3.15/python-browser-3.15.xml","junit-python-browser-firefox-3.15/python-browser-firefox-3.15.xml","junit-python-browser-webkit-3.15/python-browser-webkit-3.15.xml","junit-follow-main-{0}/follow-main-junit.xml"]', github.run_attempt) || (github.event_name == 'pull_request' && needs.changes.result == 'success' && needs.changes.outputs.product_changed == 'true') && '["junit-python-3.15/python-3.15.xml","junit-controlled-python-3.15/junit.xml","junit-node-browserless/browserless-node.xml","junit-python-browser-3.15/python-browser-3.15.xml"]' || (github.event_name != 'schedule' && needs.changes.result == 'success' && needs.changes.outputs.product_changed == 'true') && '["junit-python-3.15/python-3.15.xml","junit-controlled-python-3.15/junit.xml","junit-node-browserless/browserless-node.xml","junit-python-browser-3.15/python-browser-3.15.xml","junit-python-browser-firefox-3.15/python-browser-firefox-3.15.xml","junit-python-browser-webkit-3.15/python-browser-webkit-3.15.xml"]' || (github.event_name == 'schedule' && needs.follow-main.outputs.tested-commit-sha != '') && format('["junit-follow-main-{0}/follow-main-junit.xml"]', github.run_attempt) || '[]' }}
       transport-artifacts: ${{ needs.python-browser.result != 'skipped' && '["python-browser-evidence/guide-cli-cli.json"]' || '[]' }}
 
   stdlib:

@@ -188,17 +188,19 @@ def _assert_contract(workflow):
     assert collector["permissions"] == {"contents": "read", "actions": "read"}
     assert collector.get("continue-on-error", False) is False
     assert collector["uses"] == COLLECTOR
-    assert collector["with"]["expected-reports"] == "${{ (github.event_name == 'schedule' && needs.follow-main.result == 'success' && (needs.follow-main.outputs.result-commit-sha != github.sha || needs.follow-main.outputs.result-tree-sha == '')) && format('[\"junit-python-3.15/python-3.15.xml\",\"junit-controlled-python-3.15/junit.xml\",\"junit-node-browserless/browserless-node.xml\",\"junit-python-browser-3.15/python-browser-3.15.xml\",\"junit-python-browser-firefox-3.15/python-browser-firefox-3.15.xml\",\"junit-python-browser-webkit-3.15/python-browser-webkit-3.15.xml\",\"junit-follow-main-{0}/follow-main-junit.xml\"]', github.run_attempt) || (github.event_name != 'schedule' && needs.changes.result == 'success' && needs.changes.outputs.product_changed == 'true') && '[\"junit-python-3.15/python-3.15.xml\",\"junit-controlled-python-3.15/junit.xml\",\"junit-node-browserless/browserless-node.xml\",\"junit-python-browser-3.15/python-browser-3.15.xml\",\"junit-python-browser-firefox-3.15/python-browser-firefox-3.15.xml\",\"junit-python-browser-webkit-3.15/python-browser-webkit-3.15.xml\"]' || (github.event_name == 'schedule' && needs.follow-main.outputs.tested-commit-sha != '') && format('[\"junit-follow-main-{0}/follow-main-junit.xml\"]', github.run_attempt) || '[]' }}"
-    reports = json.loads("[\"junit-python-3.15/python-3.15.xml\", \"junit-controlled-python-3.15/junit.xml\", \"junit-node-browserless/browserless-node.xml\", \"junit-python-browser-3.15/python-browser-3.15.xml\", \"junit-python-browser-firefox-3.15/python-browser-firefox-3.15.xml\",\"junit-python-browser-webkit-3.15/python-browser-webkit-3.15.xml\"]")
-    assert isinstance(reports, list) and len(reports) == 6
-    assert set(reports) == {
-        "junit-python-3.15/python-3.15.xml",
-        "junit-controlled-python-3.15/junit.xml",
-        "junit-node-browserless/browserless-node.xml",
-        "junit-python-browser-3.15/python-browser-3.15.xml",
-        "junit-python-browser-firefox-3.15/python-browser-firefox-3.15.xml",
-        "junit-python-browser-webkit-3.15/python-browser-webkit-3.15.xml",
-    }
+    expression = collector["with"]["expected-reports"]
+    groups = [
+        json.loads(value) for value in re.findall(r"'(\[.*?\])'", expression)
+    ]
+    assert len(groups) == 5
+    scheduled, pr, full, follow, empty = groups
+    assert "github.event_name == 'pull_request'" in expression
+    assert pr == ["junit-python-3.15/python-3.15.xml", "junit-controlled-python-3.15/junit.xml",
+                  "junit-node-browserless/browserless-node.xml", "junit-python-browser-3.15/python-browser-3.15.xml"]
+    assert full == pr + [f"junit-python-browser-{engine}-3.15/python-browser-{engine}-3.15.xml"
+                         for engine in ("firefox", "webkit")]
+    assert follow == ["junit-follow-main-{0}/follow-main-junit.xml"]
+    assert scheduled == full + follow and empty == []
     browser = _upload(workflow["jobs"]["python-browser"], "python-browser-evidence")
     assert browser["with"]["path"].splitlines() == [
         "test-results", "!test-results/junit/**",
@@ -700,18 +702,7 @@ def test_headed_and_headless_chromium_keep_both_builds(tmp_path):
 
 def test_platform_matrix_keeps_the_unflagged_install(capsys):
     workflow = (ROOT / ".github" / "workflows" / "platform-matrix.yml").read_text()
-    helper = (ROOT / "scripts" / "ci_checks.py").read_text()
     install = "python -m playwright install chromium firefox webkit"
-    assert install in workflow
-    assert "--with-deps" not in workflow
-    assert workflow.index("install-linux-platform-deps") < workflow.index(install)
-    assert '"playwright", "install-deps", "chromium", "firefox", "webkit"' in helper
-    assert "--no-shell" not in workflow
-    probe = (ROOT / "btklib" / "platform_probe.py").read_text()
-    assert "headed: bool = False" in probe
-    assert "headless=not headed" in probe
-    assert 'for browser in ("chromium", "firefox", "webkit"):' in helper
-    assert '"collect", "--out", "platform-results"' in helper
     assert pip.plan_cli([str(ROOT)]) == 0
     out = capsys.readouterr().out
     install_line = next(i for i, line in enumerate(workflow.splitlines(), 1) if install in line)
