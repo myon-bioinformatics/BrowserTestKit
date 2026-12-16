@@ -5076,6 +5076,91 @@ def chrome_layout(
         }
 
 
+def chrome_a11y(
+    target: str,
+    *,
+    role: str = "",
+    limit: int = 200,
+    budget_ms: int | None = None,
+    timeout_s: float = 30.0,
+    executable: Path | None = None,
+    no_sandbox: bool = False,
+) -> dict:
+    """Extract named accessibility tree nodes via CDP ``Accessibility.getFullAXTree``."""
+    if limit < 1:
+        raise ValueError("limit must be positive")
+    url = _chromium_target(target)
+    role_filter = role.strip().casefold()
+    with _open_cdp_page(executable=executable, no_sandbox=no_sandbox, timeout_s=timeout_s) as (resolved, client):
+        client.call("Accessibility.enable")
+        _cdp_navigate(client, url, budget_ms=budget_ms, timeout_s=timeout_s)
+        raw_nodes = client.call("Accessibility.getFullAXTree").get("nodes", [])
+        items: list[dict] = []
+        for node in raw_nodes:
+            if node.get("ignored"):
+                continue
+            node_role = str(node.get("role", {}).get("value", ""))
+            name = str(node.get("name", {}).get("value", "")).strip()
+            if not node_role or node_role in ("none", "generic", "StaticText", "InlineTextBox"):
+                continue
+            if role_filter and node_role.casefold() != role_filter:
+                continue
+            if not name and node_role != "RootWebArea":
+                continue
+            entry: dict = {"role": node_role, "name": name}
+            if "value" in node and "value" in node["value"]:
+                entry["value"] = node["value"]["value"]
+            items.append(entry)
+        return {**resolved, "target": url, "total_nodes": len(raw_nodes), "count": len(items), "nodes": items[:limit]}
+
+
+def chrome_net(
+    target: str,
+    *,
+    budget_ms: int = 200,
+    timeout_s: float = 30.0,
+    executable: Path | None = None,
+    no_sandbox: bool = False,
+) -> dict:
+    """Inspect network requests, HTTP statuses, and failed loads via CDP ``Network``."""
+    url = _chromium_target(target)
+    with _open_cdp_page(executable=executable, no_sandbox=no_sandbox, timeout_s=timeout_s) as (resolved, client):
+        client.call("Network.enable")
+        _cdp_navigate(client, url, budget_ms=budget_ms, timeout_s=timeout_s)
+        by_id: dict[str, dict] = {}
+        order: list[str] = []
+        for ev in client.events:
+            method = ev.get("method")
+            params = ev.get("params", {})
+            req_id = params.get("requestId")
+            if not req_id:
+                continue
+            if method == "Network.requestWillBeSent":
+                req = params.get("request", {})
+                if req_id not in by_id:
+                    order.append(req_id)
+                by_id[req_id] = {
+                    "url": req.get("url", ""),
+                    "method": req.get("method", "GET"),
+                    "type": params.get("type", ""),
+                    "status": None,
+                    "mime_type": "",
+                    "failed": False,
+                    "error": "",
+                }
+            elif method == "Network.responseReceived" and req_id in by_id:
+                resp = params.get("response", {})
+                by_id[req_id]["status"] = resp.get("status")
+                by_id[req_id]["mime_type"] = resp.get("mimeType", "")
+            elif method == "Network.loadingFailed" and req_id in by_id:
+                by_id[req_id]["failed"] = True
+                by_id[req_id]["error"] = params.get("errorText", "failed")
+        records = [by_id[rid] for rid in order]
+        errors = [r for r in records if r["failed"] or (isinstance(r["status"], int) and r["status"] >= 400)]
+        return {**resolved, "target": url, "request_count": len(records), "error_count": len(errors),
+                "requests": records, "errors": errors}
+
+
 def chrome_cli(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="btk.py chrome", description="Headless Chromium single-purpose slices (no Playwright)")
     sub = parser.add_subparsers(dest="action", required=True)
@@ -5126,6 +5211,25 @@ def chrome_cli(argv: list[str]) -> int:
     p_lay.add_argument("--no-sandbox", action="store_true")
     p_lay.add_argument("--json", action="store_true")
 
+    p_a11y = sub.add_parser("a11y", help="extract named accessibility tree nodes via CDP without Playwright")
+    p_a11y.add_argument("target", help="URL or local HTML file path")
+    p_a11y.add_argument("--role", default="", help="filter by ARIA role (e.g. button, link, heading)")
+    p_a11y.add_argument("--limit", type=int, default=200)
+    p_a11y.add_argument("--budget-ms", type=int)
+    p_a11y.add_argument("--timeout-s", type=float, default=30.0)
+    p_a11y.add_argument("--executable", type=Path)
+    p_a11y.add_argument("--no-sandbox", action="store_true")
+    p_a11y.add_argument("--json", action="store_true")
+
+    p_net = sub.add_parser("net", help="inspect network requests, statuses, and load failures via CDP without Playwright")
+    p_net.add_argument("target", help="URL or local HTML file path")
+    p_net.add_argument("--budget-ms", type=int, default=200)
+    p_net.add_argument("--timeout-s", type=float, default=30.0)
+    p_net.add_argument("--executable", type=Path)
+    p_net.add_argument("--no-sandbox", action="store_true")
+    p_net.add_argument("--fail-on-error", action="store_true")
+    p_net.add_argument("--json", action="store_true")
+
     args = parser.parse_args(argv)
     try:
         if args.action == "which":
@@ -5166,6 +5270,25 @@ def chrome_cli(argv: list[str]) -> int:
                 cs = info["content_size"]
                 print(f"{cs['width']}x{cs['height']} overflow={info['horizontal_overflow']} nodes={info['nodes']}")
             return 0
+        if args.action == "a11y":
+            info = chrome_a11y(args.target, role=args.role, limit=args.limit, budget_ms=args.budget_ms,
+                               timeout_s=args.timeout_s, executable=args.executable, no_sandbox=args.no_sandbox)
+            if args.json:
+                print(json.dumps(info, ensure_ascii=False, indent=2))
+            else:
+                for n in info["nodes"]:
+                    print(f"{n['role']}: {n['name']}")
+            return 0
+        if args.action == "net":
+            info = chrome_net(args.target, budget_ms=args.budget_ms,
+                              timeout_s=args.timeout_s, executable=args.executable, no_sandbox=args.no_sandbox)
+            if args.json:
+                print(json.dumps(info, ensure_ascii=False, indent=2))
+            else:
+                for r in info["requests"]:
+                    st = "FAILED" if r["failed"] else r["status"]
+                    print(f"{st} {r['method']} {r['url']}")
+            return 1 if (args.fail_on_error and info["error_count"] > 0) else 0
         if args.action == "shot":
             info = chrome_screenshot(args.target, out=args.out, width=args.width, height=args.height,
                                      budget_ms=args.budget_ms, timeout_s=args.timeout_s,
