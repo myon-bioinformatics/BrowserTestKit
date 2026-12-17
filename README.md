@@ -69,11 +69,21 @@ python -m btklib.mechanical_evidence docs/evidence/mechanical.gif --serve . \
   --shot '🏠 fixture|/fixtures/index.html|800x600' --force
 ```
 
+Both the standalone `btk.py chrome shot/pdf` commands and mechanical GIF
+recording use the same Chromium capture implementation, a fresh temporary
+profile, structural artifact validation and actual PNG dimensions. The JSON
+capture receipt includes the file path, SHA-256 and executable identity.
+Sandbox disabling is explicit through `--no-sandbox` or
+`BTK_CHROMIUM_NO_SANDBOX=1`.
+
 For CDP observations of the same page, reuse a fresh Chromium session and one
 navigation via the standalone CLI. The JSON contains the selected observation
 records; console, network and security use the events captured before the other
 queries. Optional JavaScript evaluation runs last, so its side effects cannot
-change the earlier records. Use separate invocations for different viewports,
+change the earlier records. Security evidence identifies page-level state or the main document response;
+TLS metadata comes from that document response. Storage reports the final
+document URL and redacted cookies and storage keys.
+Use separate invocations for different viewports,
 URLs or settling budgets. Timing and heap counters may differ from isolated
 runs because enabled CDP domains have overhead. A new-document load is matched
 to the navigation's frame and loader IDs (not a preceding blank page or iframe).
