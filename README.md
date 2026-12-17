@@ -75,12 +75,22 @@ records; console, network and security use the events captured before the other
 queries. Optional JavaScript evaluation runs last, so its side effects cannot
 change the earlier records. Use separate invocations for different viewports,
 URLs or settling budgets. Timing and heap counters may differ from isolated
-runs because enabled CDP domains have overhead.
+runs because enabled CDP domains have overhead. A new-document load is matched
+to the navigation's frame and loader IDs (not a preceding blank page or iframe).
+A failed navigation, download or missing load event fails the observation
+instead of returning an apparently successful inspection of the wrong document.
 
 ```bash
 python btk.py chrome inspect fixtures/index.html --width 390 --height 844 \
-  --checks console net layout a11y eval --expression 'document.title'
+  --checks console net layout a11y frames eval --expression 'document.title'
 ```
+
+The opt-in `frames` check adds the current `Page.getFrameTree` result projected
+to document URL, name, MIME type, security origin, unreachable URL and child
+frames. It does not include transient Chromium IDs or promise to enumerate
+out-of-process frames that are not visible to the attached page target.
+This is a browser observation of loaded documents, not static iframe parsing
+or a cross-origin interaction API. The default six passive checks are unchanged.
 
 `btklib/evidence_gif.py` is the shared recorder the other repositories use for their README GIFs: page × viewport × steps (⏺ `record` bursts, 🔍 `zoom` from one capture, 🔲 `frame` marks in a colour and shape, with callouts, numbers and a spotlight; 🎬 `overlay` shows PySaiyanWeBoo's capture overlay — ● LIVE, step n/m, elapsed time, detection, 🎲 seed and 2x2 views the kit shoots — hidden for every still; 📸 `--stills` PNGs for slides), captioned in Meiryo, in Chromium, Firefox or WebKit. Only screenshots cross the socket (identical ones skipped, ⏺ `clip` sends just the element); PySaiyanWeBoo's `gif.js` does palette, delta frames and LZW in the browser — no Pillow — under `--colors` / `--max-bytes` / `--max-frames`. Network refused and listed (`external`), pinned CDN assets answered locally with `--map PREFIX=DIR`. See [docs/screenshot-evidence.md](docs/screenshot-evidence.md#readme-gif-evidence-toolsevidence_gifpy).
 

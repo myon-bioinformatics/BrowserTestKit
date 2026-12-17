@@ -1,7 +1,6 @@
 from __future__ import annotations
 
-import json
-import subprocess
+import contextlib, json, socket, struct, subprocess
 from pathlib import Path
 
 import pytest
@@ -75,7 +74,6 @@ def test_chrome_cli_missing_executable_and_invalid_dimensions(tmp_path: Path, mo
 
 
 def test_chrome_cdp_slices_eval_console_layout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
-    import contextlib
     page = tmp_path / "page.html"
     page.write_text("<p>hi</p>", encoding="utf-8")
 
@@ -91,6 +89,8 @@ def test_chrome_cdp_slices_eval_console_layout(tmp_path: Path, monkeypatch: pyte
 
         def call(self, method: str, params: dict | None = None) -> dict:
             calls.append(method)
+            if method == "Page.navigate":
+                return {"frameId": "main", "loaderId": "loader"}
             if method == "Runtime.evaluate" and params["expression"] == "throw":
                 return {"exceptionDetails": {"text": "failure"}}
             if method == "Runtime.evaluate":
@@ -101,8 +101,10 @@ def test_chrome_cdp_slices_eval_console_layout(tmp_path: Path, monkeypatch: pyte
                 return {"metrics": [{"name": "Nodes", "value": 12}, {"name": "JSHeapUsedSize", "value": 1024}]}
             return {}
 
-        def wait_for_event(self, event_name: str, *, timeout_s: float) -> dict | None:
-            return {"method": event_name}
+        def wait_for_event(self, event_name: str, *, timeout_s: float, predicate=None) -> dict | None:
+            params = {"frameId": "main", "loaderId": "loader", "name": "load"}
+            assert predicate is None or predicate(params)
+            return {"method": event_name, "params": params}
 
         def drain_events(self, wait_s: float) -> None:
             return None
@@ -147,14 +149,14 @@ def test_chrome_cdp_slices_eval_console_layout(tmp_path: Path, monkeypatch: pyte
     # Reject incompatible selections before opening any browser.
     for options in ({"checks": ()}, {"checks": ("console", "console")}, {"checks": ("unknown",)},
                     {"checks": ("eval",)}, {"checks": ("layout",), "expression": "1"},
-                    {"width": 0}, {"limit": 0}):
+                    {"width": 0}, {"limit": 0}, {"timeout_s": 0}, {"timeout_s": float("nan")},
+                    {"budget_ms": -1}):
         with pytest.raises(ValueError):
             btk.chrome_inspect(str(page), **options)
     assert lifecycles == ["open", "close", "open", "close"]
 
 
 def test_chrome_cdp_slices_a11y_and_net(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
-    import contextlib
     page = tmp_path / "page.html"
     page.write_text("<button>Go</button>", encoding="utf-8")
 
@@ -168,6 +170,8 @@ def test_chrome_cdp_slices_a11y_and_net(tmp_path: Path, monkeypatch: pytest.Monk
             ]
 
         def call(self, method: str, params: dict | None = None) -> dict:
+            if method == "Page.navigate":
+                return {"frameId": "main", "loaderId": "loader"}
             if method == "Accessibility.getFullAXTree":
                 return {"nodes": [
                     {"ignored": False, "role": {"value": "button"}, "name": {"value": "Go"}},
@@ -176,8 +180,10 @@ def test_chrome_cdp_slices_a11y_and_net(tmp_path: Path, monkeypatch: pytest.Monk
                 ]}
             return {}
 
-        def wait_for_event(self, event_name: str, *, timeout_s: float) -> dict | None:
-            return {"method": event_name}
+        def wait_for_event(self, event_name: str, *, timeout_s: float, predicate=None) -> dict | None:
+            params = {"frameId": "main", "loaderId": "loader", "name": "load"}
+            assert predicate is None or predicate(params)
+            return {"method": event_name, "params": params}
 
         def drain_events(self, wait_s: float) -> None:
             return None
@@ -198,7 +204,6 @@ def test_chrome_cdp_slices_a11y_and_net(tmp_path: Path, monkeypatch: pytest.Monk
 
 
 def test_chrome_security_storage_and_ext(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
-    import contextlib
     page = tmp_path / "page.html"
     page.write_text("<p>s</p>", encoding="utf-8")
 
@@ -211,14 +216,18 @@ def test_chrome_security_storage_and_ext(tmp_path: Path, monkeypatch: pytest.Mon
             ]
 
         def call(self, method: str, params: dict | None = None) -> dict:
+            if method == "Page.navigate":
+                return {"frameId": "main", "loaderId": "loader"}
             if method == "Network.getCookies":
                 return {"cookies": [{"name": "sid", "domain": "example.com", "path": "/", "httpOnly": True, "secure": True, "sameSite": "Lax", "value": "secret"}]}
             if method == "Runtime.evaluate":
                 return {"result": {"value": {"localStorage": ["k1"], "sessionStorage": ["k2"]}}}
             return {}
 
-        def wait_for_event(self, event_name: str, *, timeout_s: float) -> dict | None:
-            return {"method": event_name}
+        def wait_for_event(self, event_name: str, *, timeout_s: float, predicate=None) -> dict | None:
+            params = {"frameId": "main", "loaderId": "loader", "name": "load"}
+            assert predicate is None or predicate(params)
+            return {"method": event_name, "params": params}
 
         def drain_events(self, wait_s: float) -> None:
             return None
@@ -254,7 +263,6 @@ def test_chrome_security_storage_and_ext(tmp_path: Path, monkeypatch: pytest.Mon
 
 def test_chrome_patch_and_preview(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     import base64
-    import contextlib
     page = tmp_path / "page.html"
     page.write_text("<div id='box'>old</div>", encoding="utf-8")
     fake_png = base64.b64encode(b"\x89PNG\r\n\x1a\npatched").decode("ascii")
@@ -264,6 +272,8 @@ def test_chrome_patch_and_preview(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
             self.events = []
 
         def call(self, method: str, params: dict | None = None) -> dict:
+            if method == "Page.navigate":
+                return {"frameId": "main"}
             if method == "Runtime.evaluate":
                 expr = (params or {}).get("expression", "")
                 if expr == "document.title":
@@ -274,9 +284,6 @@ def test_chrome_patch_and_preview(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
             if method == "Page.captureScreenshot":
                 return {"data": fake_png}
             return {}
-
-        def wait_for_event(self, event_name: str, *, timeout_s: float) -> dict | None:
-            return {"method": event_name}
 
         def drain_events(self, wait_s: float) -> None:
             return None
@@ -295,6 +302,154 @@ def test_chrome_patch_and_preview(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
     prev_png = tmp_path / "prev.png"
     info = btk.chrome_preview("-", out=prev_png, width=390, height=844, stdin_html="<h1>Hi</h1>")
     assert info["title"] == "Snippet" and info["horizontal_overflow"] is False and prev_png.read_bytes().startswith(b"\x89PNG")
+def _server_frame(payload: bytes, opcode=1, fin=True):
+    head = bytes([(0x80 if fin else 0) | opcode])
+    length = len(payload)
+    if length < 126:
+        return head + bytes([length]) + payload
+    if length < 65536:
+        return head + bytes([126]) + struct.pack("!H", length) + payload
+    return head + bytes([127]) + struct.pack("!Q", length) + payload
+
+
+@pytest.mark.parametrize("size,split", [(10, 1), (10, 4), (128, 3), (66000, 7), (66000, 20)])
+def test_cdp_drain_resumes_partial_frame(size, split):
+    # Construct only transport state; a connected socket replaces the HTTP handshake.
+    left, right = socket.socketpair()
+    with left, right:
+        left.settimeout(1)
+        client = btk._CdpLiteClient.__new__(btk._CdpLiteClient)
+        client._sock, client._buf, client._message_chunks = left, bytearray(), []
+        client._next_id, client.events = 0, []
+        event = {"method": "Example.event", "params": {"text": "x" * size}}
+        frame = _server_frame(json.dumps(event).encode())
+        right.sendall(frame[:split])
+        client.drain_events(0.01)
+        assert client.events == []
+        right.sendall(frame[split:] + _server_frame(b'{"id":1,"result":{"ok":true}}'))
+        assert client.call("Example.command") == {"ok": True}
+        assert client.events == [event]
+        assert left.gettimeout() == 1
+
+
+def test_cdp_drain_resumes_fragmented_message():
+    left, right = socket.socketpair()
+    with left, right:
+        left.settimeout(1)
+        client = btk._CdpLiteClient.__new__(btk._CdpLiteClient)
+        client._sock, client._buf, client._message_chunks = left, bytearray(), []
+        client._next_id, client.events = 0, []
+        right.sendall(_server_frame(b'{"method":"Example.', fin=False))
+        client.drain_events(0.01)
+        assert client.events == []
+        # Control frames can arrive between fragments.
+        right.sendall(_server_frame(b"ping", opcode=9) + _server_frame(b'event"}', opcode=0)
+                      + _server_frame(b'{"id":1,"result":{"ok":true}}'))
+        assert client.call("Example.command") == {"ok": True}
+        assert client.events == [{"method": "Example.event"}]
+
+
+@pytest.mark.parametrize(
+    "navigation,events,error",
+    [
+        ({"frameId": "main", "loaderId": "next"}, ["old", "child", "dom", "next"], None),
+        ({"frameId": "main", "loaderId": "next"}, ["old", "child", "dom"], "timed out"),
+        ({"frameId": "main", "errorText": "net::ERR_FAILED"}, [], "net::ERR_FAILED"),
+        ({"frameId": "main", "isDownload": True}, [], "download"),
+        ({}, [], "no frame ID"),
+        ({"frameId": "main"}, [], None),
+    ],
+)
+def test_cdp_navigation_matches_loader_and_releases_on_failure(monkeypatch, navigation, events, error):
+    calls = []
+    lifecycles = []
+
+    class FakeCdp:
+        def call(self, method, params=None):
+            calls.append(method)
+            if method == "Page.navigate":
+                return navigation
+            if method == "Runtime.evaluate":
+                return {"result": {"value": "ready"}}
+            return {}
+
+        def wait_for_event(self, event_name, *, timeout_s, predicate):
+            assert event_name == "Page.lifecycleEvent"
+            expected = {
+                "old": {"frameId": "main", "loaderId": "old", "name": "load"},
+                "child": {"frameId": "child", "loaderId": "next", "name": "load"},
+                "dom": {"frameId": "main", "loaderId": "next", "name": "DOMContentLoaded"},
+                "next": {"frameId": "main", "loaderId": "next", "name": "load"},
+            }
+            for name in events:
+                if predicate(expected[name]):
+                    assert name == "next"
+                    return {"method": event_name, "params": expected[name]}
+            return None
+
+        def drain_events(self, wait_s):
+            calls.append("drain")
+
+    @contextlib.contextmanager
+    def fake_open(**kwargs):
+        lifecycles.append("open")
+        try:
+            yield {}, FakeCdp()
+        finally:
+            lifecycles.append("close")
+
+    monkeypatch.setattr(btk, "_open_cdp_page", fake_open)
+    if error:
+        with pytest.raises(RuntimeError, match=error):
+            btk.chrome_eval("about:blank", "1", budget_ms=10)
+        assert "Runtime.evaluate" not in calls and "drain" not in calls
+    else:
+        assert btk.chrome_eval("about:blank", "1", budget_ms=10)["value"] == "ready"
+        assert calls[-2:] == ["drain", "Runtime.evaluate"]
+    assert calls.index("Page.setLifecycleEventsEnabled") < calls.index("Page.navigate")
+    assert lifecycles == ["open", "close"]
+
+
+def test_cdp_frames_are_opt_in_and_read_before_eval(monkeypatch, capsys):
+    calls = []
+    frame_tree = {
+        "frame": {"id": "random1", "url": "https://example.test/final", "urlFragment": "#part", "loaderId": "random2"},
+        "childFrames": [{"frame": {"id": "random3", "url": "about:srcdoc", "name": "preview",
+                                  "mimeType": "text/html", "securityOrigin": "https://example.test"}}],
+    }
+
+    class FakeCdp:
+        def call(self, method, params=None):
+            calls.append(method)
+            if method == "Page.navigate":
+                return {"frameId": "main"}
+            if method == "Page.getFrameTree":
+                return {"frameTree": frame_tree}
+            if method == "Runtime.evaluate":
+                return {"result": {"value": "ok"}}
+            return {}
+
+        def drain_events(self, wait_s):
+            pass
+
+    @contextlib.contextmanager
+    def fake_open(**kwargs):
+        yield {"source": "fake"}, FakeCdp()
+
+    monkeypatch.setattr(btk, "_open_cdp_page", fake_open)
+    assert btk.main(["chrome", "inspect", "https://example.test/start", "--checks", "eval", "frames",
+                     "--expression", "'ok'"]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert list(result) == ["frames", "eval"]
+    root = result["frames"]["frame_tree"]
+    assert result["frames"]["target"] == "https://example.test/start"
+    assert root["url"] == "https://example.test/final#part"
+    assert root["children"][0]["name"] == "preview"
+    assert root["children"][0]["children"] == []
+    assert "random" not in json.dumps(root)
+    assert calls.count("Page.navigate") == 1
+    assert calls[-2:] == ["Page.getFrameTree", "Runtime.evaluate"]
+    assert "frames" not in btk._CHROME_DEFAULT_CHECKS
 
 
 @pytest.mark.browser
@@ -376,3 +531,72 @@ with patch("btk._open_cdp_page", wraps=btk._open_cdp_page) as launch:
                for mode, row in evidence.items()}
     with capsys.disabled():
         print("CDP_COMPARISON " + json.dumps(receipt, sort_keys=True))
+
+@pytest.mark.browser
+def test_cdp_frames_storage_isolation_and_failure_cleanup(tmp_path, monkeypatch):
+    page = tmp_path / "page.html"
+    page.write_text("""<!doctype html><title>parent</title>
+<iframe name="preview" src="child.html"></iframe>
+<script>localStorage.setItem("initial", "value"); document.cookie = "sid=secret-fixture";</script>
+""", encoding="utf-8")
+    (tmp_path / "child.html").write_text("<!doctype html><title>child</title>", encoding="utf-8")
+    profiles, processes, clients = [], [], []
+    mkdtemp, popen, client_type = btk.tempfile.mkdtemp, btk.subprocess.Popen, btk._CdpLiteClient
+
+    def track_profile(*args, **kwargs):
+        profile = mkdtemp(*args, **kwargs)
+        if kwargs.get("prefix") == "btk-cdp-":
+            profiles.append(Path(profile))
+        return profile
+
+    def track_process(*args, **kwargs):
+        proc = popen(*args, **kwargs)
+        processes.append(proc)
+        return proc
+
+    def track_client(*args, **kwargs):
+        client = client_type(*args, **kwargs)
+        clients.append(client)
+        return client
+
+    monkeypatch.setattr(btk.tempfile, "mkdtemp", track_profile)
+    monkeypatch.setattr(btk.subprocess, "Popen", track_process)
+    monkeypatch.setattr(btk, "_CdpLiteClient", track_client)
+
+    with btk.serve_static(tmp_path) as base:
+        url = base + "/page.html"
+        checks = ("eval", "frames", "storage")
+        result = btk.chrome_inspect(url, checks=checks, expression="""
+(() => { localStorage.setItem("eval-only", "1"); document.cookie = "eval-only=1";
+         document.querySelector("iframe").remove(); return document.title; })()
+""")
+        assert list(result) == ["storage", "frames", "eval"]
+        assert result["eval"]["value"] == "parent"
+        assert result["frames"]["frame_tree"]["url"] == url
+        child = result["frames"]["frame_tree"]["children"][0]
+        assert child["url"] == base + "/child.html"
+        assert child["name"] == "preview"
+        assert result["storage"]["local_storage_keys"] == ["initial"]
+        assert [c["name"] for c in result["storage"]["cookies"]] == ["sid"]
+        assert "secret-fixture" not in json.dumps(result["storage"])
+        fresh = btk.chrome_inspect(url, checks=("frames", "storage"))
+        assert fresh["storage"] == result["storage"]
+        assert fresh["frames"] == result["frames"]
+        patched = btk.chrome_patch(url, "iframe", tag="section", attrs=["data-state=patched"],
+                                   shot=tmp_path / "patch.png", width=390, height=844)
+        assert patched["matched"] == 1 and 'data-state="patched"' in patched["html"]
+        assert (tmp_path / "patch.png").read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
+        preview = btk.chrome_preview("-", stdin_html="<title>preview</title><script>console.error('preview-error')</script>",
+                                     out=tmp_path / "preview.png", width=390, height=844)
+        assert preview["title"] == "preview" and preview["error_count"] == 1
+        assert (tmp_path / "preview.png").read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
+        with pytest.raises(RuntimeError, match="JS exception"):
+            btk.chrome_inspect(url, checks=("frames", "eval"), expression="throw new Error('failure')")
+        with pytest.raises(RuntimeError, match="navigation failed"):
+            btk.chrome_inspect((tmp_path / "does-not-exist.html").as_uri(), checks=("frames",))
+
+    assert len(profiles) == len(clients) == 6
+    assert len(set(profiles)) == 6
+    assert all(not profile.exists() for profile in profiles)
+    assert all(proc.poll() is not None for proc in processes)
+    assert all(client._sock.fileno() == -1 for client in clients)

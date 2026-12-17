@@ -4768,6 +4768,7 @@ class _CdpLiteClient:
         self._sock = socket.create_connection((host, port), timeout=timeout_s)
         self._sock.settimeout(timeout_s)
         self._buf = bytearray()
+        self._message_chunks: list[bytes] = []
         self._next_id = 0
         self.events: list[dict] = []
 
@@ -4803,15 +4804,12 @@ class _CdpLiteClient:
         with contextlib.suppress(OSError):
             self._sock.close()
 
-    def _read_exact(self, n: int) -> bytes:
+    def _fill(self, n: int) -> None:
         while len(self._buf) < n:
             chunk = self._sock.recv(max(4096, n - len(self._buf)))
             if not chunk:
                 raise RuntimeError("CDP WebSocket connection closed")
             self._buf.extend(chunk)
-        out = bytes(self._buf[:n])
-        del self._buf[:n]
-        return out
 
     def _send_frame(self, opcode: int, payload: bytes) -> None:
         length = len(payload)
@@ -4830,18 +4828,32 @@ class _CdpLiteClient:
         self._sock.sendall(bytes(header) + masked)
 
     def _recv_message(self) -> str:
-        chunks: list[bytes] = []
         while True:
-            b1, b2 = self._read_exact(2)
+            # A bounded event drain may time out in the middle of a frame.
+            # Consume nothing until the entire frame is buffered, and retain
+            # completed fragments across calls until FIN arrives.
+            self._fill(2)
+            b1, b2 = self._buf[:2]
             fin = bool(b1 & 0x80)
             opcode = b1 & 0x0F
             length = b2 & 0x7F
+            offset = 2
             if length == 126:
-                (length,) = struct.unpack("!H", self._read_exact(2))
+                offset += 2
+                self._fill(offset)
+                (length,) = struct.unpack("!H", self._buf[2:offset])
             elif length == 127:
-                (length,) = struct.unpack("!Q", self._read_exact(8))
-            mask = self._read_exact(4) if (b2 & 0x80) else None
-            data = self._read_exact(length)
+                offset += 8
+                self._fill(offset)
+                (length,) = struct.unpack("!Q", self._buf[2:offset])
+            mask = None
+            if b2 & 0x80:
+                self._fill(offset + 4)
+                mask = bytes(self._buf[offset:offset + 4])
+                offset += 4
+            self._fill(offset + length)
+            data = bytes(self._buf[offset:offset + length])
+            del self._buf[:offset + length]
             if mask is not None:
                 data = bytes(b ^ mask[i & 3] for i, b in enumerate(data))
             if opcode == 0x8:
@@ -4851,9 +4863,11 @@ class _CdpLiteClient:
                 continue
             if opcode == 0xA:
                 continue
-            chunks.append(data)
+            self._message_chunks.append(data)
             if fin:
-                return b"".join(chunks).decode("utf-8", errors="replace")
+                message = b"".join(self._message_chunks)
+                self._message_chunks.clear()
+                return message.decode("utf-8", errors="replace")
 
     def call(self, method: str, params: dict | None = None) -> dict:
         self._next_id += 1
@@ -4886,9 +4900,12 @@ class _CdpLiteClient:
         finally:
             self._sock.settimeout(prev_timeout)
 
-    def wait_for_event(self, event_name: str, *, timeout_s: float) -> dict | None:
+    def wait_for_event(self, event_name: str, *, timeout_s: float, predicate=None) -> dict | None:
+        def matches(ev):
+            return ev.get("method") == event_name and (predicate is None or predicate(ev.get("params", {})))
+
         for ev in self.events:
-            if ev.get("method") == event_name:
+            if matches(ev):
                 return ev
         deadline = time.monotonic() + timeout_s
         prev_timeout = self._sock.gettimeout()
@@ -4904,7 +4921,7 @@ class _CdpLiteClient:
                     return None
                 if "method" in msg:
                     self.events.append(msg)
-                    if msg.get("method") == event_name:
+                    if matches(msg):
                         return msg
         finally:
             self._sock.settimeout(prev_timeout)
@@ -4985,8 +5002,24 @@ def _open_cdp_page(*, executable: Path | None = None, no_sandbox: bool = False, 
 
 def _cdp_navigate(client: _CdpLiteClient, url: str, *, budget_ms: int | None = None, timeout_s: float = 30.0) -> None:
     client.call("Page.enable")
-    client.call("Page.navigate", {"url": url})
-    client.wait_for_event("Page.loadEventFired", timeout_s=min(timeout_s, 15.0))
+    client.call("Page.setLifecycleEventsEnabled", {"enabled": True})
+    navigation = client.call("Page.navigate", {"url": url})
+    if navigation.get("errorText"):
+        raise RuntimeError(f"Chromium navigation failed: {navigation['errorText']}")
+    if navigation.get("isDownload"):
+        raise RuntimeError("Chromium navigation started a download, not a document")
+    frame_id, loader_id = navigation.get("frameId"), navigation.get("loaderId")
+    if not frame_id:
+        raise RuntimeError("Chromium navigation returned no frame ID")
+    # A same-document navigation legitimately has no loaderId. For a new
+    # document, only its own main-frame load event establishes readiness.
+    if loader_id and client.wait_for_event(
+        "Page.lifecycleEvent", timeout_s=min(timeout_s, 15.0),
+        predicate=lambda params: (params.get("frameId") == frame_id
+                                  and params.get("loaderId") == loader_id
+                                  and params.get("name") == "load"),
+    ) is None:
+        raise RuntimeError("timed out waiting for Chromium document load")
     if budget_ms is not None and budget_ms > 0:
         client.drain_events(budget_ms / 1000.0)
 
@@ -5077,20 +5110,27 @@ def _observe_security(resolved, client, url) -> dict:
     return {**resolved, "target": url, "security_state": sec_state, "certificate": cert}
 
 
-def _observe_layout(resolved, client, url, width, height) -> dict:
+def _cdp_geometry(client, width, height) -> dict:
     layout = client.call("Page.getLayoutMetrics")
-    perf = {m["name"]: m["value"] for m in client.call("Performance.getMetrics").get("metrics", [])}
     content = layout.get("cssContentSize") or layout.get("contentSize", {})
     viewport = layout.get("cssLayoutViewport") or layout.get("layoutViewport", {})
     content_w = float(content.get("width", 0.0))
     content_h = float(content.get("height", 0.0))
     client_w = float(viewport.get("clientWidth", width))
     return {
-        **resolved,
-        "target": url,
         "viewport": {"width": int(width), "height": int(height)},
         "content_size": {"width": content_w, "height": content_h},
         "horizontal_overflow": content_w > client_w,
+    }
+
+
+def _observe_layout(resolved, client, url, width, height) -> dict:
+    geometry = _cdp_geometry(client, width, height)
+    perf = {m["name"]: m["value"] for m in client.call("Performance.getMetrics").get("metrics", [])}
+    return {
+        **resolved,
+        "target": url,
+        **geometry,
         "nodes": int(perf.get("Nodes", 0)),
         "js_heap_used_bytes": int(perf.get("JSHeapUsedSize", 0)),
     }
@@ -5163,8 +5203,26 @@ def _observe_eval(resolved, client, url, expression) -> dict:
     return {**resolved, "target": url, "expression": expression, "value": res.get("result", {}).get("value")}
 
 
+def _observe_frames(resolved, client, url) -> dict:
+    """Return the visible CDP frame tree without transient frame/loader IDs."""
+    def frame_record(tree):
+        frame = tree["frame"]
+        return {
+            "url": frame["url"] + frame.get("urlFragment", ""),
+            "name": frame.get("name", ""),
+            "mime_type": frame.get("mimeType", ""),
+            "security_origin": frame.get("securityOrigin", ""),
+            "unreachable_url": frame.get("unreachableUrl"),
+            "children": [frame_record(child) for child in tree.get("childFrames", [])],
+        }
+
+    tree = frame_record(client.call("Page.getFrameTree")["frameTree"])
+    return {**resolved, "target": url, "frame_tree": tree}
+
+
 # Passive event views precede CDP queries, and arbitrary JavaScript is always last.
-_CHROME_CHECKS = ("console", "net", "security", "layout", "a11y", "storage", "eval")
+_CHROME_DEFAULT_CHECKS = ("console", "net", "security", "layout", "a11y", "storage")
+_CHROME_CHECKS = (*_CHROME_DEFAULT_CHECKS, "frames", "eval")
 _CHROME_DOMAINS = {
     "console": ("Runtime", "Log"),
     "net": ("Network",),
@@ -5172,6 +5230,7 @@ _CHROME_DOMAINS = {
     "layout": ("Performance",),
     "a11y": ("Accessibility",),
     "storage": ("Network", "Runtime"),
+    "frames": (),  # Page is enabled by _cdp_navigate.
     "eval": ("Runtime",),
 }
 
@@ -5184,6 +5243,10 @@ def _chrome_observations(target, checks, *, viewport=None, expression=None, role
         raise ValueError("checks must be a nonempty selection of distinct Chromium observations")
     if ("eval" in checks) != (expression is not None):
         raise ValueError("eval requires an expression and an expression requires eval")
+    if not math.isfinite(timeout_s) or timeout_s <= 0:
+        raise ValueError("timeout-s must be finite and positive")
+    if budget_ms is not None and budget_ms < 0:
+        raise ValueError("budget-ms must be nonnegative")
     if "a11y" in checks and limit < 1:
         raise ValueError("limit must be positive")
     if viewport is not None and min(viewport) < 1:
@@ -5203,7 +5266,7 @@ def _chrome_observations(target, checks, *, viewport=None, expression=None, role
         observers = {
             "console": _observe_console, "net": _observe_net, "security": _observe_security,
             "layout": _observe_layout, "a11y": _observe_a11y, "storage": _observe_storage,
-            "eval": _observe_eval,
+            "frames": _observe_frames, "eval": _observe_eval,
         }
         extra = {"layout": viewport, "a11y": (role.strip().casefold(), limit), "eval": (expression,)}
         result = {name: observers[name](resolved, client, url, *(extra.get(name) or ())) for name in selected}
@@ -5226,12 +5289,13 @@ def chrome_inspect(
 ) -> dict:
     """Observe one document at one viewport and budget, evaluating optional JS last.
 
-    Default: all passive checks, plus eval when an expression is supplied.
+    Default: console, net, security, layout, a11y and storage, plus optional eval.
+    Select frames explicitly for the currently attached page frame tree.
     Use independent calls for different URLs, viewports or observation budgets.
     Heap and timing counters describe the chosen measurement, and may vary by domain.
     """
     if checks is None:
-        checks = _CHROME_CHECKS if expression is not None else _CHROME_CHECKS[:-1]
+        checks = (*_CHROME_DEFAULT_CHECKS, "eval") if expression is not None else _CHROME_DEFAULT_CHECKS
     return _chrome_observations(target, checks, viewport=(width, height), expression=expression,
                                 role=role, limit=limit, budget_ms=budget_ms, timeout_s=timeout_s,
                                 executable=executable, no_sandbox=no_sandbox)
@@ -5471,12 +5535,7 @@ def chrome_patch(
             desc = res["exceptionDetails"].get("exception", {}).get("description") or res["exceptionDetails"].get("text")
             raise RuntimeError(f"JS exception: {desc}")
         val = res.get("result", {}).get("value") or {}
-        layout = client.call("Page.getLayoutMetrics")
-        content = layout.get("cssContentSize") or layout.get("contentSize", {})
-        viewport = layout.get("cssLayoutViewport") or layout.get("layoutViewport", {})
-        content_w = float(content.get("width", 0.0))
-        content_h = float(content.get("height", 0.0))
-        client_w = float(viewport.get("clientWidth", width))
+        geometry = _cdp_geometry(client, width, height)
         out_info: dict | None = None
         if shot is not None:
             shot_path = Path(shot).resolve()
@@ -5489,9 +5548,7 @@ def chrome_patch(
             "target": url,
             "selector": selector,
             "matched": int(val.get("matched", 0)),
-            "viewport": {"width": int(width), "height": int(height)},
-            "content_size": {"width": content_w, "height": content_h},
-            "horizontal_overflow": content_w > client_w,
+            **geometry,
             "screenshot": out_info,
             "html": val.get("html", ""),
         }
@@ -5534,18 +5591,8 @@ def chrome_preview(
         client.call("Runtime.enable")
         _cdp_navigate(client, url, budget_ms=budget_ms, timeout_s=timeout_s)
         title = client.call("Runtime.evaluate", {"expression": "document.title", "returnByValue": True}).get("result", {}).get("value", "")
-        layout = client.call("Page.getLayoutMetrics")
-        content = layout.get("cssContentSize") or layout.get("contentSize", {})
-        viewport = layout.get("cssLayoutViewport") or layout.get("layoutViewport", {})
-        content_w = float(content.get("width", 0.0))
-        content_h = float(content.get("height", 0.0))
-        client_w = float(viewport.get("clientWidth", width))
-        errors = [
-            ev.get("params", {}).get("exceptionDetails", {}).get("text", "error")
-            for ev in client.events
-            if ev.get("method") == "Runtime.exceptionThrown"
-            or (ev.get("method") == "Runtime.consoleAPICalled" and ev.get("params", {}).get("type") == "error")
-        ]
+        geometry = _cdp_geometry(client, width, height)
+        error_count = _observe_console(resolved, client, url)["error_count"]
         shot_info: dict | None = None
         if out is not None:
             out_path = Path(out).resolve()
@@ -5557,10 +5604,8 @@ def chrome_preview(
             **resolved,
             "target": url,
             "title": str(title),
-            "viewport": {"width": int(width), "height": int(height)},
-            "content_size": {"width": content_w, "height": content_h},
-            "horizontal_overflow": content_w > client_w,
-            "error_count": len(errors),
+            **geometry,
+            "error_count": error_count,
             "screenshot": shot_info,
         }
 
