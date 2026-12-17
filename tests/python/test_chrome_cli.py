@@ -946,7 +946,7 @@ def test_preview_batch_final_html_and_geometry(tmp_path, monkeypatch):
 @pytest.mark.browser
 def test_preview_batch_matches_independent_and_disposes_contexts(tmp_path, monkeypatch, capsys):
     """Same-origin documents must not share storage, DOM, error events or navigation order."""
-    (tmp_path / "write.html").write_text("""<!doctype html><meta charset=utf-8>
+    (tmp_path / "write.html").write_text("""<!doctype html><meta charset=utf-8><link rel="icon" href="data:,">
 <title>write</title><style>body { margin: 0 } #wide { width: 900px; height: 40px }</style>
 <script>
 if (localStorage.getItem('previous') || sessionStorage.getItem('previous') ||
@@ -954,7 +954,7 @@ if (localStorage.getItem('previous') || sessionStorage.getItem('previous') ||
 localStorage.setItem('previous', 'x'); sessionStorage.setItem('previous', 'x');
 document.cookie = 'previous=x; path=/'; console.error('expected');
 </script><div id="wide">write</div>""", encoding="utf-8")
-    (tmp_path / "read.html").write_text("""<!doctype html><meta charset=utf-8><title>read</title>
+    (tmp_path / "read.html").write_text("""<!doctype html><meta charset=utf-8><link rel="icon" href="data:,"><title>read</title>
 <script>
 if (localStorage.getItem('previous') || sessionStorage.getItem('previous') ||
     document.cookie.includes('previous=')) { document.title = 'contaminated'; console.error('leak'); }
