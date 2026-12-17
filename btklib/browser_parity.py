@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from contextlib import ExitStack
 from difflib import unified_diff
 from pprint import pformat
 from typing import TYPE_CHECKING, NamedTuple
@@ -32,17 +33,23 @@ def _observe(browser: Browser, url: str, exercise: Callable[[Page, str], object]
         return PageObservation(result, tuple(requests), tuple(errors))
 
 
-def compare_pages(reference_url: str, candidate_url: str, exercise: Callable[[Page, str], object]) -> tuple[PageObservation, PageObservation]:
+def compare_pages(reference_url: str, candidate_url: str, exercise: Callable[[Page, str], object], *,
+                  browser: Browser | None = None) -> tuple[PageObservation, PageObservation]:
     """Run exercise(page, url) for each URL in an independent Chromium context.
 
     The callback can add initialization before navigation and should return plain
     values after waiting for its observations. Raise AssertionError on different
     return values. Return both observations for caller-specific request and error
-    assertions.
+    assertions. When browser is supplied, the caller owns its lifetime; each
+    observation still owns and closes a fresh context, including on failure.
+    Otherwise launch and close Chromium for this comparison as before.
     """
-    from playwright.sync_api import sync_playwright
+    with ExitStack() as stack:
+        if browser is None:
+            from playwright.sync_api import sync_playwright
 
-    with sync_playwright() as playwright, playwright.chromium.launch() as browser:
+            playwright = stack.enter_context(sync_playwright())
+            browser = stack.enter_context(playwright.chromium.launch())
         reference = _observe(browser, reference_url, exercise, "reference")
         candidate = _observe(browser, candidate_url, exercise, "candidate")
     if reference.result != candidate.result:
