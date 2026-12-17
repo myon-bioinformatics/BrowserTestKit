@@ -6237,6 +6237,537 @@ def chrome_headers(
         }
 
 
+def _v8_script_coverage(functions: list[dict]) -> tuple[int, int]:
+    """Compute (total_bytes, used_bytes) from nested laminar V8 ScriptCoverage ranges."""
+    raw = [
+        (int(r["startOffset"]), int(r["endOffset"]), int(r.get("count", 0)))
+        for fn in (functions or ())
+        for r in (fn.get("ranges") or ())
+        if int(r["endOffset"]) > int(r["startOffset"]) >= 0
+    ]
+    if not raw:
+        return (0, 0)
+    total = max(end for _, end, _ in raw)
+    raw.sort(key=lambda item: (item[0], -(item[1] - item[0])))
+    pts = sorted({0, total} | {s for s, _, _ in raw} | {e for _, e, _ in raw})
+    used = 0
+    stack: list[tuple[int, int]] = []
+    idx = 0
+    n = len(raw)
+    for a, b in zip(pts, pts[1:]):
+        while stack and stack[-1][0] <= a:
+            stack.pop()
+        while idx < n and raw[idx][0] == a:
+            stack.append((raw[idx][1], raw[idx][2]))
+            idx += 1
+        if stack and stack[-1][1] > 0:
+            used += b - a
+    return (total, used)
+
+
+def _merge_used_spans(spans: list[tuple[int, int]], total: int) -> int:
+    """Clip and merge half-open [start, end) spans within [0, total] to return used byte length."""
+    if total <= 0:
+        return 0
+    clipped = sorted(
+        (max(0, min(total, int(s))), max(0, min(total, int(e))))
+        for s, e in spans
+        if min(total, int(e)) > max(0, int(s))
+    )
+    if not clipped:
+        return 0
+    used = 0
+    cur_s, cur_e = clipped[0]
+    for s, e in clipped[1:]:
+        if s <= cur_e:
+            if e > cur_e:
+                cur_e = e
+        else:
+            used += cur_e - cur_s
+            cur_s, cur_e = s, e
+    used += cur_e - cur_s
+    return used
+
+
+def chrome_coverage(
+    target: str,
+    *,
+    kind: str = "all",
+    min_js: float | None = None,
+    min_css: float | None = None,
+    budget_ms: int | None = 200,
+    timeout_s: float = 30.0,
+    executable: Path | None = None,
+    no_sandbox: bool = False,
+) -> dict:
+    """Measure live JS and CSS code coverage via CDP ``Profiler`` and ``CSS`` without Playwright."""
+    if kind not in ("all", "js", "css"):
+        raise ValueError("kind must be one of: all, js, css")
+    if type(timeout_s) is bool or not math.isfinite(timeout_s) or timeout_s <= 0:
+        raise ValueError("timeout-s must be finite and positive")
+    if budget_ms is not None and budget_ms < 0:
+        raise ValueError("budget-ms must be nonnegative")
+    want_js = kind in ("all", "js")
+    want_css = kind in ("all", "css")
+    for label, threshold, enabled in (
+        ("min_js", min_js, want_js),
+        ("min_css", min_css, want_css),
+    ):
+        if threshold is not None:
+            if not enabled:
+                raise ValueError(f"{label} requires {label[4:]} coverage")
+            if type(threshold) is bool or not math.isfinite(threshold) or not (0.0 <= threshold <= 100.0):
+                raise ValueError(f"{label} must be between 0 and 100")
+
+    url = _chromium_target(target)
+    with _open_cdp_page(executable=executable, no_sandbox=no_sandbox, timeout_s=timeout_s) as (resolved, client):
+        if want_css:
+            client.call("DOM.enable")
+            client.call("CSS.enable")
+            client.call("CSS.startRuleUsageTracking")
+        if want_js:
+            client.call("Profiler.enable")
+            client.call("Profiler.startPreciseCoverage", {"callCount": False, "detailed": True})
+        _cdp_navigate(client, url, budget_ms=budget_ms, timeout_s=timeout_s)
+
+        js_summary: dict | None = None
+        if want_js:
+            raw_scripts = client.call("Profiler.takePreciseCoverage").get("result", [])
+            client.call("Profiler.stopPreciseCoverage")
+            scripts = []
+            for script in raw_scripts:
+                s_url = str(script.get("url") or "")
+                if not s_url or s_url.startswith(("extensions::", "chrome-error://")):
+                    continue
+                total, used = _v8_script_coverage(script.get("functions") or [])
+                scripts.append({
+                    "url": strip_userinfo(s_url),
+                    "total_bytes": total,
+                    "used_bytes": used,
+                    "unused_bytes": max(0, total - used),
+                    "used_pct": round(used * 100.0 / total, 2) if total > 0 else None,
+                })
+            js_total = sum(item["total_bytes"] for item in scripts)
+            js_used = sum(item["used_bytes"] for item in scripts)
+            js_summary = {
+                "script_count": len(scripts),
+                "total_bytes": js_total,
+                "used_bytes": js_used,
+                "unused_bytes": max(0, js_total - js_used),
+                "used_pct": round(js_used * 100.0 / js_total, 2) if js_total > 0 else None,
+                "scripts": scripts,
+            }
+
+        css_summary: dict | None = None
+        if want_css:
+            rule_usage = client.call("CSS.stopRuleUsageTracking").get("ruleUsage", [])
+            headers_by_id: dict[str, dict] = {}
+            ua_ids: set[str] = set()
+            for ev in client.events:
+                if ev.get("method") != "CSS.styleSheetAdded":
+                    continue
+                hdr = ev.get("params", {}).get("header") or {}
+                sid = hdr.get("styleSheetId")
+                if not sid:
+                    continue
+                if hdr.get("origin") == "user-agent":
+                    ua_ids.add(sid)
+                else:
+                    headers_by_id[sid] = hdr
+            max_end_by_id: dict[str, int] = {}
+            used_spans_by_id: dict[str, list[tuple[int, int]]] = {}
+            for ru in rule_usage:
+                sid = ru.get("styleSheetId")
+                if not sid or sid in ua_ids:
+                    continue
+                start = int(ru.get("startOffset", 0))
+                end = int(ru.get("endOffset", 0))
+                if end > max_end_by_id.get(sid, 0):
+                    max_end_by_id[sid] = end
+                if ru.get("used"):
+                    used_spans_by_id.setdefault(sid, []).append((start, end))
+            sheets = []
+            for sid in dict.fromkeys([*headers_by_id.keys(), *max_end_by_id.keys()]):
+                hdr = headers_by_id.get(sid, {})
+                total = max(int(hdr.get("length", 0)), max_end_by_id.get(sid, 0))
+                used = _merge_used_spans(used_spans_by_id.get(sid, []), total)
+                s_url = str(hdr.get("sourceURL") or url)
+                sheets.append({
+                    "url": strip_userinfo(s_url),
+                    "is_inline": bool(hdr.get("isInline", False)),
+                    "total_bytes": total,
+                    "used_bytes": used,
+                    "unused_bytes": max(0, total - used),
+                    "used_pct": round(used * 100.0 / total, 2) if total > 0 else None,
+                })
+            css_total = sum(item["total_bytes"] for item in sheets)
+            css_used = sum(item["used_bytes"] for item in sheets)
+            css_summary = {
+                "stylesheet_count": len(sheets),
+                "total_bytes": css_total,
+                "used_bytes": css_used,
+                "unused_bytes": max(0, css_total - css_used),
+                "used_pct": round(css_used * 100.0 / css_total, 2) if css_total > 0 else None,
+                "stylesheets": sheets,
+            }
+
+        failed: list[str] = []
+        if min_js is not None and (js_summary is None or js_summary["used_pct"] is None or js_summary["used_pct"] < min_js):
+            failed.append("min_js")
+        if min_css is not None and (css_summary is None or css_summary["used_pct"] is None or css_summary["used_pct"] < min_css):
+            failed.append("min_css")
+        return {
+            **resolved,
+            "target": url,
+            "kind": kind,
+            "ok": not failed,
+            "failed": failed,
+            "js": js_summary,
+            "css": css_summary,
+        }
+
+
+def chrome_emulate(
+    target: str,
+    *,
+    color_scheme: str = "",
+    reduced_motion: str = "",
+    contrast: str = "",
+    media: str = "",
+    width: int = 1280,
+    height: int = 720,
+    scale: float = 1.0,
+    mobile: bool = False,
+    expression: str | None = None,
+    out: Path | None = None,
+    budget_ms: int | None = 200,
+    timeout_s: float = 30.0,
+    executable: Path | None = None,
+    no_sandbox: bool = False,
+) -> dict:
+    """Test CSS media features, color-scheme, motion, print, and mobile metrics via CDP."""
+    if color_scheme not in ("", "light", "dark"):
+        raise ValueError("color-scheme must be light or dark")
+    if reduced_motion not in ("", "no-preference", "reduce"):
+        raise ValueError("reduced-motion must be no-preference or reduce")
+    if contrast not in ("", "no-preference", "more", "less"):
+        raise ValueError("contrast must be no-preference, more, or less")
+    if media not in ("", "screen", "print"):
+        raise ValueError("media must be screen or print")
+    if min(width, height) < 1:
+        raise ValueError("width and height must be positive")
+    if type(scale) is bool or not math.isfinite(scale) or scale <= 0:
+        raise ValueError("scale must be finite and positive")
+    if type(timeout_s) is bool or not math.isfinite(timeout_s) or timeout_s <= 0:
+        raise ValueError("timeout-s must be finite and positive")
+    if budget_ms is not None and budget_ms < 0:
+        raise ValueError("budget-ms must be nonnegative")
+
+    url = _chromium_target(target)
+    features: list[dict[str, str]] = []
+    if color_scheme:
+        features.append({"name": "prefers-color-scheme", "value": color_scheme})
+    if reduced_motion:
+        features.append({"name": "prefers-reduced-motion", "value": reduced_motion})
+    if contrast:
+        features.append({"name": "prefers-contrast", "value": contrast})
+
+    js = (
+        "(() => {"
+        " const mm = q => !!(window.matchMedia && window.matchMedia(q).matches);"
+        " const rs = document.documentElement ? getComputedStyle(document.documentElement) : null;"
+        " const bs = document.body ? getComputedStyle(document.body) : null;"
+        " return {"
+        "  matched: {"
+        "   dark: mm('(prefers-color-scheme: dark)'),"
+        "   light: mm('(prefers-color-scheme: light)'),"
+        "   reduced_motion: mm('(prefers-reduced-motion: reduce)'),"
+        "   more_contrast: mm('(prefers-contrast: more)'),"
+        "   print: mm('print')"
+        "  },"
+        "  root_style: {"
+        "   color_scheme: rs ? rs.colorScheme : '',"
+        "   color: (bs || rs) ? (bs || rs).color : '',"
+        "   background_color: (bs || rs) ? (bs || rs).backgroundColor : ''"
+        "  }"
+        " };"
+        "})()"
+    )
+    with _open_cdp_page(executable=executable, no_sandbox=no_sandbox, timeout_s=timeout_s) as (resolved, client):
+        client.call("Emulation.setDeviceMetricsOverride", {
+            "width": int(width),
+            "height": int(height),
+            "deviceScaleFactor": float(scale),
+            "mobile": bool(mobile),
+        })
+        if mobile:
+            client.call("Emulation.setTouchEmulationEnabled", {"enabled": True})
+        if media or features:
+            client.call("Emulation.setEmulatedMedia", {"media": media, "features": features})
+        client.call("Runtime.enable")
+        client.call("Log.enable")
+        _cdp_navigate(client, url, budget_ms=budget_ms, timeout_s=timeout_s)
+        obs = _cdp_eval(client, js) or {}
+        geometry = _cdp_geometry(client, width, height)
+        value = _cdp_eval(client, expression) if expression is not None else None
+        shot_info = _cdp_png(client, out) if out is not None else None
+        console = _observe_console(resolved, client, url)
+        return {
+            **resolved,
+            "target": url,
+            "emulation": {
+                "media": media or "screen",
+                "color_scheme": color_scheme or None,
+                "reduced_motion": reduced_motion or None,
+                "contrast": contrast or None,
+                "scale": float(scale),
+                "mobile": bool(mobile),
+            },
+            **geometry,
+            "matched": obs.get("matched", {}),
+            "root_style": obs.get("root_style", {}),
+            "error_count": console["error_count"],
+            "errors": console["errors"],
+            "screenshot": shot_info,
+            **({"value": value} if expression is not None else {}),
+        }
+
+
+_CDP_KEYS: dict[str, tuple[str, str, int, str]] = {
+    "Enter": ("Enter", "Enter", 13, "\r"),
+    "Tab": ("Tab", "Tab", 9, ""),
+    "Escape": ("Escape", "Escape", 27, ""),
+    "Space": (" ", "Space", 32, " "),
+    "Backspace": ("Backspace", "Backspace", 8, ""),
+    "Delete": ("Delete", "Delete", 46, ""),
+    "ArrowUp": ("ArrowUp", "ArrowUp", 38, ""),
+    "ArrowDown": ("ArrowDown", "ArrowDown", 40, ""),
+    "ArrowLeft": ("ArrowLeft", "ArrowLeft", 37, ""),
+    "ArrowRight": ("ArrowRight", "ArrowRight", 39, ""),
+}
+
+
+def _resolve_cdp_key(name: str) -> tuple[str, str, int, str]:
+    if name in _CDP_KEYS:
+        return _CDP_KEYS[name]
+    if len(name) == 1:
+        return (name, "", ord(name.upper()), name)
+    raise ValueError(f"unsupported key name: {name!r}")
+
+
+def chrome_act(
+    target: str,
+    *,
+    steps: list[tuple[str, str]] | tuple[tuple[str, str], ...] = (),
+    expect_visible: list[str] | tuple[str, ...] = (),
+    expect_text: list[str] | tuple[str, ...] = (),
+    expression: str | None = None,
+    out: Path | None = None,
+    width: int = 1280,
+    height: int = 720,
+    settle_ms: int = 100,
+    budget_ms: int | None = 200,
+    timeout_s: float = 30.0,
+    executable: Path | None = None,
+    no_sandbox: bool = False,
+) -> dict:
+    """Run Playwright-free click/fill/key interactions, hit-target checks, and assertions via CDP."""
+    if min(width, height) < 1:
+        raise ValueError("width and height must be positive")
+    if settle_ms < 0:
+        raise ValueError("settle-ms must be nonnegative")
+    if type(timeout_s) is bool or not math.isfinite(timeout_s) or timeout_s <= 0:
+        raise ValueError("timeout-s must be finite and positive")
+    if budget_ms is not None and budget_ms < 0:
+        raise ValueError("budget-ms must be nonnegative")
+    if not steps and not expect_visible and not expect_text and expression is None:
+        raise ValueError("chrome act requires at least one step or assertion")
+
+    parsed_steps: list[tuple] = []
+    for action, spec in steps:
+        if action == "click":
+            if not isinstance(spec, str) or not spec.strip():
+                raise ValueError("click requires a nonempty CSS selector")
+            parsed_steps.append(("click", spec))
+        elif action == "fill":
+            if not isinstance(spec, str) or "=" not in spec:
+                raise ValueError(f"fill requires SELECTOR=VALUE: {spec!r}")
+            sel, val = spec.split("=", 1)
+            if not sel.strip():
+                raise ValueError(f"fill requires SELECTOR=VALUE: {spec!r}")
+            parsed_steps.append(("fill", sel, val))
+        elif action == "key":
+            if not isinstance(spec, str):
+                raise ValueError("key must be a string")
+            parsed_steps.append(("key", spec, _resolve_cdp_key(spec)))
+        else:
+            raise ValueError(f"unknown chrome act step: {action!r}")
+
+    parsed_visible: list[str] = []
+    for sel in expect_visible:
+        if not isinstance(sel, str) or not sel.strip():
+            raise ValueError("expect-visible requires a nonempty CSS selector")
+        parsed_visible.append(sel)
+
+    parsed_text: list[tuple[str, str]] = []
+    for spec in expect_text:
+        if not isinstance(spec, str) or "=" not in spec:
+            raise ValueError(f"expect-text requires SELECTOR=SUBSTR: {spec!r}")
+        sel, expected = spec.split("=", 1)
+        if not sel.strip():
+            raise ValueError(f"expect-text requires SELECTOR=SUBSTR: {spec!r}")
+        parsed_text.append((sel, expected))
+
+    url = _chromium_target(target)
+    with _open_cdp_page(executable=executable, no_sandbox=no_sandbox, timeout_s=timeout_s) as (resolved, client):
+        _cdp_viewport(client, width, height)
+        client.call("Runtime.enable")
+        client.call("Log.enable")
+        _cdp_navigate(client, url, budget_ms=budget_ms, timeout_s=timeout_s)
+
+        step_results: list[dict] = []
+        failed: list[str] = []
+        for step in parsed_steps:
+            kind = step[0]
+            if kind == "click":
+                sel = step[1]
+                probe_js = (
+                    "(function(sel){"
+                    " let found;"
+                    " try { found = document.querySelectorAll(sel); }"
+                    " catch (e) { return {ok: false, reason: 'invalid_selector', error: String(e)}; }"
+                    " if (found.length === 0) return {ok: false, reason: 'missing', count: 0};"
+                    " if (found.length > 1) return {ok: false, reason: 'ambiguous', count: found.length};"
+                    " const el = found[0];"
+                    " if (el.disabled) return {ok: false, reason: 'disabled'};"
+                    " el.scrollIntoView({block: 'center', inline: 'center', behavior: 'instant'});"
+                    " const r = el.getBoundingClientRect();"
+                    " const visible = r.width > 0 && r.height > 0 && (!el.checkVisibility || el.checkVisibility({opacityProperty: true, visibilityProperty: true}));"
+                    " if (!visible) return {ok: false, reason: 'invisible'};"
+                    " const x = Math.floor(r.x + r.width / 2), y = Math.floor(r.y + r.height / 2);"
+                    " if (x < 0 || y < 0 || x >= window.innerWidth || y >= window.innerHeight)"
+                    "  return {ok: false, reason: 'outside_viewport', point: [x, y]};"
+                    " const hit = document.elementFromPoint(x, y);"
+                    " if (!hit || !el.contains(hit)) {"
+                    "  const blocker = hit ? (hit.id ? '#' + hit.id : hit.tagName.toLowerCase()) : null;"
+                    "  return {ok: false, reason: 'occluded', point: [x, y], blocker};"
+                    " }"
+                    " return {ok: true, point: [x, y], tag: el.tagName.toLowerCase()};"
+                    f"}})({json.dumps(sel)})"
+                )
+                probe = _cdp_eval(client, probe_js) or {"ok": False, "reason": "unobserved"}
+                step_results.append({"action": "click", "selector": sel, **probe})
+                if not probe.get("ok"):
+                    failed.append(f"click:{sel}:{probe.get('reason', 'failed')}")
+                    break
+                px, py = probe["point"]
+                client.call("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": px, "y": py})
+                client.call("Input.dispatchMouseEvent", {"type": "mousePressed", "x": px, "y": py, "button": "left", "clickCount": 1})
+                client.call("Input.dispatchMouseEvent", {"type": "mouseReleased", "x": px, "y": py, "button": "left", "clickCount": 1})
+            elif kind == "fill":
+                _, sel, val = step
+                fill_js = (
+                    "(function(sel, val){"
+                    " let found;"
+                    " try { found = document.querySelectorAll(sel); }"
+                    " catch (e) { return {ok: false, reason: 'invalid_selector', error: String(e)}; }"
+                    " if (found.length === 0) return {ok: false, reason: 'missing', count: 0};"
+                    " if (found.length > 1) return {ok: false, reason: 'ambiguous', count: found.length};"
+                    " const el = found[0];"
+                    " if (el.disabled) return {ok: false, reason: 'disabled'};"
+                    " if (el.readOnly) return {ok: false, reason: 'readonly'};"
+                    " el.scrollIntoView({block: 'center', inline: 'center', behavior: 'instant'});"
+                    " const r = el.getBoundingClientRect();"
+                    " const visible = r.width > 0 && r.height > 0 && (!el.checkVisibility || el.checkVisibility({opacityProperty: true, visibilityProperty: true}));"
+                    " if (!visible) return {ok: false, reason: 'invisible'};"
+                    " el.focus();"
+                    " const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype"
+                    "  : el instanceof HTMLSelectElement ? HTMLSelectElement.prototype"
+                    "  : el instanceof HTMLInputElement ? HTMLInputElement.prototype : null;"
+                    " const desc = proto ? Object.getOwnPropertyDescriptor(proto, 'value') : null;"
+                    " if (desc && desc.set) desc.set.call(el, val);"
+                    " else el.value = val;"
+                    " el.dispatchEvent(new Event('input', {bubbles: true}));"
+                    " el.dispatchEvent(new Event('change', {bubbles: true}));"
+                    " return {ok: true, tag: el.tagName.toLowerCase(), value_length: String(el.value ?? val).length};"
+                    f"}})({json.dumps(sel)}, {json.dumps(val)})"
+                )
+                probe = _cdp_eval(client, fill_js) or {"ok": False, "reason": "unobserved"}
+                step_results.append({"action": "fill", "selector": sel, **probe})
+                if not probe.get("ok"):
+                    failed.append(f"fill:{sel}:{probe.get('reason', 'failed')}")
+                    break
+            else:
+                _, raw_key, (k_val, code, vk, txt) = step
+                down_params: dict = {"type": "keyDown", "key": k_val, "windowsVirtualKeyCode": vk}
+                if code:
+                    down_params["code"] = code
+                if txt:
+                    down_params["text"] = txt
+                client.call("Input.dispatchKeyEvent", down_params)
+                up_params: dict = {"type": "keyUp", "key": k_val, "windowsVirtualKeyCode": vk}
+                if code:
+                    up_params["code"] = code
+                client.call("Input.dispatchKeyEvent", up_params)
+                step_results.append({"action": "key", "key": raw_key, "ok": True})
+
+        if settle_ms > 0:
+            client.drain_events(settle_ms / 1000.0)
+
+        check_results: list[dict] = []
+        for sel in parsed_visible:
+            vis_js = (
+                "(function(sel){"
+                " let found;"
+                " try { found = document.querySelectorAll(sel); }"
+                " catch (e) { return {ok: false, reason: 'invalid_selector', error: String(e)}; }"
+                " if (found.length !== 1) return {ok: false, reason: found.length ? 'ambiguous' : 'missing', count: found.length};"
+                " const el = found[0], r = el.getBoundingClientRect();"
+                " const visible = r.width > 0 && r.height > 0 && (!el.checkVisibility || el.checkVisibility({opacityProperty: true, visibilityProperty: true}));"
+                " return {ok: visible, reason: visible ? null : 'invisible'};"
+                f"}})({json.dumps(sel)})"
+            )
+            chk = _cdp_eval(client, vis_js) or {"ok": False, "reason": "unobserved"}
+            check_results.append({"kind": "expect_visible", "selector": sel, **chk})
+            if not chk.get("ok"):
+                failed.append(f"expect_visible:{sel}")
+
+        for sel, expected in parsed_text:
+            txt_js = (
+                "(function(sel, expected){"
+                " let found;"
+                " try { found = document.querySelectorAll(sel); }"
+                " catch (e) { return {ok: false, reason: 'invalid_selector', error: String(e)}; }"
+                " if (found.length !== 1) return {ok: false, reason: found.length ? 'ambiguous' : 'missing', count: found.length};"
+                " const actual = (found[0].textContent || '').trim();"
+                " const ok = actual.includes(expected);"
+                " return {ok, actual: actual.slice(0, 200), reason: ok ? null : 'mismatch'};"
+                f"}})({json.dumps(sel)}, {json.dumps(expected)})"
+            )
+            chk = _cdp_eval(client, txt_js) or {"ok": False, "reason": "unobserved"}
+            check_results.append({"kind": "expect_text", "selector": sel, "expected": expected, **chk})
+            if not chk.get("ok"):
+                failed.append(f"expect_text:{sel}")
+
+        geometry = _cdp_geometry(client, width, height)
+        console = _observe_console(resolved, client, url)
+        value = _cdp_eval(client, expression) if expression is not None else None
+        shot_info = _cdp_png(client, out) if out is not None else None
+        return {
+            **resolved,
+            "target": url,
+            "ok": not failed,
+            "failed": failed,
+            "steps": step_results,
+            "checks": check_results,
+            **geometry,
+            "error_count": console["error_count"],
+            "errors": console["errors"],
+            "screenshot": shot_info,
+            **({"value": value} if expression is not None else {}),
+        }
+
+
 def chrome_cli(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="btk.py chrome", description="Headless Chromium observations (no Playwright)")
     sub = parser.add_subparsers(dest="action", required=True)
@@ -6455,6 +6986,66 @@ def chrome_cli(argv: list[str]) -> int:
     p_hdr.add_argument("--no-sandbox", action="store_true")
     p_hdr.add_argument("--json", action="store_true")
 
+    p_cov = sub.add_parser("coverage", help="measure live JS and CSS code usage via CDP Profiler and CSS domains")
+    p_cov.add_argument("target", help="URL or local HTML file path")
+    p_cov.add_argument("--kind", choices=("all", "js", "css"), default="all")
+    p_cov.add_argument("--min-js", type=float, help="minimum JS byte usage percentage (0-100)")
+    p_cov.add_argument("--min-css", type=float, help="minimum CSS byte usage percentage (0-100)")
+    p_cov.add_argument("--budget-ms", type=int, default=200)
+    p_cov.add_argument("--timeout-s", type=float, default=30.0)
+    p_cov.add_argument("--executable", type=Path)
+    p_cov.add_argument("--no-sandbox", action="store_true")
+    p_cov.add_argument("--json", action="store_true")
+
+    p_emul = sub.add_parser("emulate", help="test dark mode, reduced-motion, print media, or mobile via CDP Emulation")
+    p_emul.add_argument("target", help="URL or local HTML file path")
+    p_emul.add_argument("--color-scheme", choices=("light", "dark"), default="")
+    p_emul.add_argument("--reduced-motion", choices=("no-preference", "reduce"), default="")
+    p_emul.add_argument("--contrast", choices=("no-preference", "more", "less"), default="")
+    p_emul.add_argument("--media", choices=("screen", "print"), default="")
+    p_emul.add_argument("--width", type=int, default=1280)
+    p_emul.add_argument("--height", type=int, default=720)
+    p_emul.add_argument("--scale", type=float, default=1.0)
+    p_emul.add_argument("--mobile", action="store_true")
+    p_emul.add_argument("--expression", help="optional JS expression evaluated after navigation")
+    p_emul.add_argument("--out", type=Path, help="optional PNG screenshot output path")
+    p_emul.add_argument("--budget-ms", type=int, default=200)
+    p_emul.add_argument("--timeout-s", type=float, default=30.0)
+    p_emul.add_argument("--executable", type=Path)
+    p_emul.add_argument("--no-sandbox", action="store_true")
+    p_emul.add_argument("--fail-on-error", action="store_true")
+    p_emul.add_argument("--fail-on-overflow", action="store_true")
+    p_emul.add_argument("--json", action="store_true")
+
+    class _OrderedStepAction(argparse.Action):
+        def __call__(self, parser_obj, namespace, values, option_string=None):
+            steps = getattr(namespace, self.dest, None)
+            if steps is None:
+                steps = []
+                setattr(namespace, self.dest, steps)
+            steps.append((option_string.lstrip("-"), values))
+
+    p_act = sub.add_parser("act", help="run Playwright-free click/fill/key steps, hit-checks, and assertions via CDP")
+    p_act.add_argument("target", help="URL or local HTML file path")
+    p_act.add_argument("--click", action=_OrderedStepAction, dest="steps", metavar="SELECTOR", help="click unique visible element via CDP Input")
+    p_act.add_argument("--fill", action=_OrderedStepAction, dest="steps", metavar="SELECTOR=VALUE", help="focus and fill input/textarea/select")
+    p_act.add_argument("--key", action=_OrderedStepAction, dest="steps", metavar="KEY", help="dispatch keyDown/keyUp via CDP Input")
+    p_act.add_argument("--expect-visible", action="append", default=[], metavar="SELECTOR")
+    p_act.add_argument("--expect-text", action="append", default=[], metavar="SELECTOR=SUBSTR")
+    p_act.add_argument("--expression", help="optional JS expression evaluated after steps")
+    p_act.add_argument("--out", type=Path, help="optional PNG screenshot output path after steps")
+    p_act.add_argument("--width", type=int, default=1280)
+    p_act.add_argument("--height", type=int, default=720)
+    p_act.add_argument("--settle-ms", type=int, default=100)
+    p_act.add_argument("--budget-ms", type=int, default=200)
+    p_act.add_argument("--timeout-s", type=float, default=30.0)
+    p_act.add_argument("--executable", type=Path)
+    p_act.add_argument("--no-sandbox", action="store_true")
+    p_act.add_argument("--fail-on-error", action="store_true")
+    p_act.add_argument("--fail-on-overflow", action="store_true")
+    p_act.add_argument("--json", action="store_true")
+    p_act.set_defaults(steps=[])
+
     args = parser.parse_args(argv)
     try:
         if args.action == "which":
@@ -6668,6 +7259,48 @@ def chrome_cli(argv: list[str]) -> int:
             else:
                 print(f"status={info['status']} protocol={info['protocol']} headers={len(info['headers'])}")
             return 0
+        if args.action == "coverage":
+            info = chrome_coverage(args.target, kind=args.kind, min_js=args.min_js, min_css=args.min_css,
+                                   budget_ms=args.budget_ms, timeout_s=args.timeout_s,
+                                   executable=args.executable, no_sandbox=args.no_sandbox)
+            if args.json:
+                print(json.dumps(info, ensure_ascii=False, indent=2))
+            else:
+                js_pct = info["js"]["used_pct"] if info["js"] else "-"
+                css_pct = info["css"]["used_pct"] if info["css"] else "-"
+                print(f"js={js_pct}% css={css_pct}% ok={info['ok']} failed={info['failed']}")
+            return 0 if info["ok"] else 1
+        if args.action == "emulate":
+            info = chrome_emulate(args.target, color_scheme=args.color_scheme,
+                                  reduced_motion=args.reduced_motion, contrast=args.contrast,
+                                  media=args.media, width=args.width, height=args.height,
+                                  scale=args.scale, mobile=args.mobile, expression=args.expression,
+                                  out=args.out, budget_ms=args.budget_ms, timeout_s=args.timeout_s,
+                                  executable=args.executable, no_sandbox=args.no_sandbox)
+            ok = not (args.fail_on_error and info["error_count"] > 0) and not (
+                args.fail_on_overflow and info["horizontal_overflow"])
+            if args.json:
+                print(json.dumps(info, ensure_ascii=False, indent=2))
+            else:
+                cs = info["content_size"]
+                print(f"media={info['emulation']['media']} dark={info['matched'].get('dark')} {cs['width']}x{cs['height']} overflow={info['horizontal_overflow']} errors={info['error_count']}")
+            return 0 if ok else 1
+        if args.action == "act":
+            info = chrome_act(args.target, steps=args.steps, expect_visible=args.expect_visible,
+                              expect_text=args.expect_text, expression=args.expression, out=args.out,
+                              width=args.width, height=args.height, settle_ms=args.settle_ms,
+                              budget_ms=args.budget_ms, timeout_s=args.timeout_s,
+                              executable=args.executable, no_sandbox=args.no_sandbox)
+            if args.fail_on_error and info["error_count"] > 0:
+                info["failed"].append("console_error")
+            if args.fail_on_overflow and info["horizontal_overflow"]:
+                info["failed"].append("horizontal_overflow")
+            info["ok"] = not info["failed"]
+            if args.json:
+                print(json.dumps(info, ensure_ascii=False, indent=2))
+            else:
+                print(f"ok={info['ok']} steps={len(info['steps'])} checks={len(info['checks'])} errors={info['error_count']} failed={info['failed']}")
+            return 0 if info["ok"] else 1
         if args.action == "shot":
             info = chrome_screenshot(args.target, out=args.out, width=args.width, height=args.height,
                                      budget_ms=args.budget_ms, timeout_s=args.timeout_s,

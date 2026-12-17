@@ -1163,3 +1163,218 @@ if (localStorage.getItem('previous') || sessionStorage.getItem('previous') ||
 
     assert all(proc.poll() is not None for proc in processes)
     assert all(client._sock.fileno() == -1 for client in clients)
+
+
+def test_v8_script_coverage_and_slice_validation(tmp_path: Path) -> None:
+    page = tmp_path / "page.html"
+    page.write_text("<p>ok</p>", encoding="utf-8")
+
+    functions = [
+        {"functionName": "", "ranges": [{"startOffset": 0, "endOffset": 57, "count": 1}]},
+        {"functionName": "hit", "ranges": [{"startOffset": 0, "endOffset": 24, "count": 1}]},
+        {"functionName": "dead", "ranges": [{"startOffset": 25, "endOffset": 50, "count": 0}]},
+    ]
+    assert btk._v8_script_coverage(functions) == (57, 32)
+    assert btk._v8_script_coverage([]) == (0, 0)
+    assert btk._merge_used_spans([(10, 20), (15, 30), (40, 60)], 50) == 30
+    assert btk._merge_used_spans([], 50) == 0
+
+    with pytest.raises(ValueError, match="kind"):
+        btk.chrome_coverage(str(page), kind="html")
+    with pytest.raises(ValueError, match="min_js requires js coverage"):
+        btk.chrome_coverage(str(page), kind="css", min_js=50.0)
+    with pytest.raises(ValueError, match="min_css must be between 0 and 100"):
+        btk.chrome_coverage(str(page), min_css=101.0)
+    with pytest.raises(ValueError, match="timeout-s"):
+        btk.chrome_coverage(str(page), timeout_s=0)
+
+    with pytest.raises(ValueError, match="color-scheme"):
+        btk.chrome_emulate(str(page), color_scheme="sepia")
+    with pytest.raises(ValueError, match="reduced-motion"):
+        btk.chrome_emulate(str(page), reduced_motion="fast")
+    with pytest.raises(ValueError, match="contrast"):
+        btk.chrome_emulate(str(page), contrast="high")
+    with pytest.raises(ValueError, match="media"):
+        btk.chrome_emulate(str(page), media="tv")
+    with pytest.raises(ValueError, match="scale"):
+        btk.chrome_emulate(str(page), scale=0)
+    with pytest.raises(ValueError, match="width and height"):
+        btk.chrome_emulate(str(page), width=0)
+
+    with pytest.raises(ValueError, match="at least one step or assertion"):
+        btk.chrome_act(str(page))
+    with pytest.raises(ValueError, match="fill requires SELECTOR=VALUE"):
+        btk.chrome_act(str(page), steps=[("fill", "#q")])
+    with pytest.raises(ValueError, match="expect-text requires SELECTOR=SUBSTR"):
+        btk.chrome_act(str(page), expect_text=["#out"])
+    with pytest.raises(ValueError, match="unsupported key name"):
+        btk.chrome_act(str(page), steps=[("key", "FooKey")])
+    with pytest.raises(ValueError, match="settle-ms"):
+        btk.chrome_act(str(page), steps=[("key", "Enter")], settle_ms=-1)
+
+
+def test_chrome_coverage_emulate_and_act_cli(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    page = tmp_path / "app.html"
+    page.write_text("<p>app</p>", encoding="utf-8")
+    fake_png = base64.b64encode(_minimal_png(10, 10)).decode("ascii")
+    calls: list[tuple[str, dict | None]] = []
+
+    class FakeCdp:
+        def __init__(self):
+            self.events = []
+            self.overflow = False
+
+        def call(self, method: str, params: dict | None = None) -> dict:
+            calls.append((method, params))
+            if method == "Page.navigate":
+                self.events.extend([
+                    {"method": "CSS.styleSheetAdded", "params": {"header": {
+                        "styleSheetId": "ua1", "origin": "user-agent", "sourceURL": "", "length": 500}}},
+                    {"method": "CSS.styleSheetAdded", "params": {"header": {
+                        "styleSheetId": "s1", "origin": "regular", "sourceURL": page.as_uri(),
+                        "isInline": True, "length": 100}}},
+                ])
+                return {"frameId": "main", "loaderId": "loader"}
+            if method == "Profiler.takePreciseCoverage":
+                return {"result": [
+                    {"scriptId": "0", "url": "", "functions": [{"functionName": "", "ranges": [{"startOffset": 0, "endOffset": 10, "count": 1}]}]},
+                    {"scriptId": "1", "url": page.as_uri(), "functions": [
+                        {"functionName": "", "ranges": [{"startOffset": 0, "endOffset": 57, "count": 1}]},
+                        {"functionName": "hit", "ranges": [{"startOffset": 0, "endOffset": 24, "count": 1}]},
+                        {"functionName": "dead", "ranges": [{"startOffset": 25, "endOffset": 50, "count": 0}]},
+                    ]},
+                ]}
+            if method == "CSS.stopRuleUsageTracking":
+                return {"ruleUsage": [
+                    {"styleSheetId": "ua1", "startOffset": 0, "endOffset": 500, "used": True},
+                    {"styleSheetId": "s1", "startOffset": 0, "endOffset": 25, "used": True},
+                    {"styleSheetId": "s1", "startOffset": 20, "endOffset": 50, "used": True},
+                    {"styleSheetId": "s1", "startOffset": 50, "endOffset": 100, "used": False},
+                ]}
+            if method == "Page.getLayoutMetrics":
+                content_w = 500.0 if self.overflow else 390.0
+                return {"cssContentSize": {"width": content_w, "height": 844.0},
+                        "cssLayoutViewport": {"clientWidth": 390.0}}
+            if method == "Page.captureScreenshot":
+                return {"data": fake_png}
+            if method == "Runtime.evaluate":
+                expr = (params or {}).get("expression", "")
+                if "window.matchMedia" in expr:
+                    return {"result": {"value": {
+                        "matched": {"dark": True, "light": False, "reduced_motion": True, "more_contrast": False, "print": False},
+                        "root_style": {"color_scheme": "dark", "color": "rgb(255, 255, 255)", "background_color": "rgb(1, 2, 3)"},
+                    }}}
+                if "elementFromPoint" in expr:
+                    if "#covered" in expr:
+                        return {"result": {"value": {"ok": False, "reason": "occluded", "point": [40, 15], "blocker": "#shield"}}}
+                    return {"result": {"value": {"ok": True, "point": [40, 15], "tag": "button"}}}
+                if "dispatchEvent" in expr:
+                    return {"result": {"value": {"ok": True, "tag": "input", "value_length": 2}}}
+                if "actual.includes" in expr:
+                    return {"result": {"value": {"ok": True, "actual": "ok", "reason": None}}}
+                if "reason: visible" in expr:
+                    return {"result": {"value": {"ok": True, "reason": None}}}
+                return {"result": {"value": "done"}}
+            return {}
+
+        def wait_for_event(self, event_name: str, *, timeout_s: float, predicate=None) -> dict | None:
+            return {"method": event_name}
+
+        def drain_events(self, wait_s: float) -> None:
+            return None
+
+    fake = FakeCdp()
+
+    @contextlib.contextmanager
+    def fake_open(**kwargs):
+        yield {"source": "system", "path": "/fake/chrome"}, fake
+
+    monkeypatch.setattr(btk, "_open_cdp_page", fake_open)
+
+    assert btk.main(["chrome", "coverage", str(page), "--min-js", "50", "--min-css", "40", "--json"]) == 0
+    cov = json.loads(capsys.readouterr().out)
+    assert cov["ok"] is True and cov["js"]["used_bytes"] == 32 and cov["css"]["used_pct"] == 50.0
+    assert cov["css"]["stylesheet_count"] == 1
+
+    assert btk.main(["chrome", "coverage", str(page), "--min-js", "80", "--json"]) == 1
+    cov_fail = json.loads(capsys.readouterr().out)
+    assert cov_fail["ok"] is False and cov_fail["failed"] == ["min_js"]
+
+    shot = tmp_path / "emulate.png"
+    assert btk.main(["chrome", "emulate", str(page), "--color-scheme", "dark", "--reduced-motion", "reduce",
+                     "--mobile", "--width", "390", "--height", "844", "--out", str(shot), "--json"]) == 0
+    em = json.loads(capsys.readouterr().out)
+    assert em["emulation"]["mobile"] is True and em["matched"]["dark"] is True and shot.read_bytes().startswith(b"\x89PNG")
+
+    fake.overflow = True
+    assert btk.main(["chrome", "emulate", str(page), "--width", "390", "--height", "844", "--fail-on-overflow", "--json"]) == 1
+    assert json.loads(capsys.readouterr().out)["horizontal_overflow"] is True
+    fake.overflow = False
+
+    calls.clear()
+    assert btk.main(["chrome", "act", str(page), "--fill", "#q=hi", "--key", "Enter", "--click", "#go",
+                     "--expect-visible", "#out", "--expect-text", "#out=ok", "--json"]) == 0
+    act_ok = json.loads(capsys.readouterr().out)
+    assert act_ok["ok"] is True and [s["action"] for s in act_ok["steps"]] == ["fill", "key", "click"]
+    assert any(m == "Input.dispatchMouseEvent" and (p or {}).get("type") == "mousePressed" for m, p in calls)
+    assert any(m == "Input.dispatchKeyEvent" and (p or {}).get("key") == "Enter" for m, p in calls)
+
+    calls.clear()
+    assert btk.main(["chrome", "act", str(page), "--click", "#covered", "--json"]) == 1
+    act_occ = json.loads(capsys.readouterr().out)
+    assert act_occ["ok"] is False and act_occ["failed"] == ["click:#covered:occluded"]
+    assert not any(m == "Input.dispatchMouseEvent" for m, _ in calls)
+
+
+@pytest.mark.browser
+def test_chrome_test_slices_with_real_chromium(tmp_path: Path) -> None:
+    page = tmp_path / "app.html"
+    page.write_text("""<!doctype html><meta charset="utf-8"><link rel="icon" href="data:,">
+<title>Test Slices</title>
+<style>
+  body { margin: 0; color: #111; background: #fff; }
+  .used { color: rgb(10, 20, 30); }
+  .unused-rule { color: rgb(200, 100, 50); }
+  @media (prefers-color-scheme: dark) { body { background: rgb(1, 2, 3); } }
+</style>
+<input id="q" class="used" onkeydown="if (event.key === 'Enter') document.querySelector('#out').textContent = 'sent:' + this.value;">
+<button id="ok" onclick="document.querySelector('#out').textContent += ':clicked';">OK</button>
+<div style="position:relative;width:80px;height:30px">
+  <button id="covered" style="width:80px;height:30px">Under</button>
+  <div id="shield" style="position:absolute;inset:0;background:rgba(0,0,0,0.4)"></div>
+</div>
+<div id="out"></div>
+<script>
+function hit() { return 1; }
+function dead() { return 2; }
+hit();
+</script>""", encoding="utf-8")
+
+    cov = btk.chrome_coverage(str(page), budget_ms=50)
+    assert cov["ok"] is True
+    assert cov["js"]["script_count"] >= 1 and 0 < cov["js"]["used_pct"] < 100
+    assert cov["css"]["stylesheet_count"] >= 1 and 0 < cov["css"]["used_pct"] <= 100
+
+    em = btk.chrome_emulate(str(page), color_scheme="dark", reduced_motion="reduce",
+                            width=390, height=844, mobile=True, budget_ms=50)
+    assert em["matched"]["dark"] is True and em["matched"]["reduced_motion"] is True
+    assert em["root_style"]["background_color"] == "rgb(1, 2, 3)"
+    assert em["error_count"] == 0
+
+    shot = tmp_path / "act.png"
+    res = btk.chrome_act(
+        str(page),
+        steps=[("fill", "#q=hello"), ("key", "Enter"), ("click", "#ok")],
+        expect_visible=["#out"],
+        expect_text=["#out=sent:hello:clicked"],
+        out=shot,
+        budget_ms=50,
+    )
+    assert res["ok"] is True and res["error_count"] == 0 and shot.read_bytes().startswith(b"\x89PNG")
+
+    occ = btk.chrome_act(str(page), steps=[("click", "#covered")], budget_ms=50)
+    assert occ["ok"] is False and occ["failed"] == ["click:#covered:occluded"]
+    assert occ["steps"][0]["blocker"] == "#shield"
+
