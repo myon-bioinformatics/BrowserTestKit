@@ -5204,20 +5204,19 @@ def _observe_eval(resolved, client, url, expression) -> dict:
 
 
 def _observe_frames(resolved, client, url) -> dict:
-    """Return the visible CDP frame tree without transient frame/loader IDs."""
-    def frame_record(tree):
-        frame = tree["frame"]
-        return {
-            "url": frame["url"] + frame.get("urlFragment", ""),
-            "name": frame.get("name", ""),
-            "mime_type": frame.get("mimeType", ""),
-            "security_origin": frame.get("securityOrigin", ""),
-            "unreachable_url": frame.get("unreachableUrl"),
-            "children": [frame_record(child) for child in tree.get("childFrames", [])],
-        }
-
-    tree = frame_record(client.call("Page.getFrameTree")["frameTree"])
-    return {**resolved, "target": url, "frame_tree": tree}
+    """Use the existing observe frame-row projection without entering documents."""
+    tree = client.call("Page.getFrameTree")["frameTree"]
+    frame = tree["frame"]
+    items, truncated = frame_rows(tree)
+    return {
+        **resolved,
+        "target": url,
+        "document_url": strip_userinfo(frame["url"]),
+        "child_frames": max(0, _frame_count(tree) - 1),
+        "contents": "not_entered",
+        "items": items,
+        "truncated": truncated,
+    }
 
 
 # Passive event views precede CDP queries, and arbitrary JavaScript is always last.

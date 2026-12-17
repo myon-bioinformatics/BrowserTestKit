@@ -413,7 +413,7 @@ def test_cdp_navigation_matches_loader_and_releases_on_failure(monkeypatch, navi
 def test_cdp_frames_are_opt_in_and_read_before_eval(monkeypatch, capsys):
     calls = []
     frame_tree = {
-        "frame": {"id": "random1", "url": "https://example.test/final", "urlFragment": "#part", "loaderId": "random2"},
+        "frame": {"id": "random1", "url": "https://user:password@example.test/final?secret=token", "urlFragment": "#part", "loaderId": "random2"},
         "childFrames": [{"frame": {"id": "random3", "url": "about:srcdoc", "name": "preview",
                                   "mimeType": "text/html", "securityOrigin": "https://example.test"}}],
     }
@@ -441,12 +441,15 @@ def test_cdp_frames_are_opt_in_and_read_before_eval(monkeypatch, capsys):
                      "--expression", "'ok'"]) == 0
     result = json.loads(capsys.readouterr().out)
     assert list(result) == ["frames", "eval"]
-    root = result["frames"]["frame_tree"]
-    assert result["frames"]["target"] == "https://example.test/start"
-    assert root["url"] == "https://example.test/final#part"
-    assert root["children"][0]["name"] == "preview"
-    assert root["children"][0]["children"] == []
-    assert "random" not in json.dumps(root)
+    frames = result["frames"]
+    assert frames["target"] == "https://example.test/start"
+    assert frames["document_url"] == "https://example.test/final"
+    assert frames["child_frames"] == 1 and frames["truncated"] is False
+    assert frames["items"] == [{
+        "name": "preview", "url": "about:srcdoc", "origin": "https://example.test",
+        "address": "frame:1>", "contents": "not_entered",
+    }]
+    assert "random" not in json.dumps(frames)
     assert calls.count("Page.navigate") == 1
     assert calls[-2:] == ["Page.getFrameTree", "Runtime.evaluate"]
     assert "frames" not in btk._CHROME_DEFAULT_CHECKS
@@ -572,8 +575,9 @@ def test_cdp_frames_storage_isolation_and_failure_cleanup(tmp_path, monkeypatch)
 """)
         assert list(result) == ["storage", "frames", "eval"]
         assert result["eval"]["value"] == "parent"
-        assert result["frames"]["frame_tree"]["url"] == url
-        child = result["frames"]["frame_tree"]["children"][0]
+        assert result["frames"]["document_url"] == url
+        assert result["frames"]["child_frames"] == 1
+        child = result["frames"]["items"][0]
         assert child["url"] == base + "/child.html"
         assert child["name"] == "preview"
         assert result["storage"]["local_storage_keys"] == ["initial"]

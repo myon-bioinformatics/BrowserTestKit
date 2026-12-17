@@ -85,12 +85,14 @@ python btk.py chrome inspect fixtures/index.html --width 390 --height 844 \
   --checks console net layout a11y frames eval --expression 'document.title'
 ```
 
-The opt-in `frames` check adds the current `Page.getFrameTree` result projected
-to document URL, name, MIME type, security origin, unreachable URL and child
-frames. It does not include transient Chromium IDs or promise to enumerate
-out-of-process frames that are not visible to the attached page target.
-This is a browser observation of loaded documents, not static iframe parsing
-or a cross-origin interaction API. The default six passive checks are unchanged.
+The opt-in `frames` check uses the same bounded `frame_rows` projection
+as `btk observe`: actual document URL, child frame count, ordered frame
+addresses, names, evidence URLs (credentials, query and fragment omitted),
+origins, and truncation status. It omits transient
+Chromium IDs and does not enter child documents or enumerate out-of-process
+frames that are not visible to the attached page target. This is a browser
+observation, not static iframe parsing or a cross-origin interaction API.
+The default six passive checks are unchanged.
 
 `btklib/evidence_gif.py` is the shared recorder the other repositories use for their README GIFs: page × viewport × steps (⏺ `record` bursts, 🔍 `zoom` from one capture, 🔲 `frame` marks in a colour and shape, with callouts, numbers and a spotlight; 🎬 `overlay` shows PySaiyanWeBoo's capture overlay — ● LIVE, step n/m, elapsed time, detection, 🎲 seed and 2x2 views the kit shoots — hidden for every still; 📸 `--stills` PNGs for slides), captioned in Meiryo, in Chromium, Firefox or WebKit. Only screenshots cross the socket (identical ones skipped, ⏺ `clip` sends just the element); PySaiyanWeBoo's `gif.js` does palette, delta frames and LZW in the browser — no Pillow — under `--colors` / `--max-bytes` / `--max-frames`. Network refused and listed (`external`), pinned CDN assets answered locally with `--map PREFIX=DIR`. See [docs/screenshot-evidence.md](docs/screenshot-evidence.md#readme-gif-evidence-toolsevidence_gifpy).
 
