@@ -6021,6 +6021,137 @@ def chrome_meta(
         return {**resolved, "target": url, **val}
 
 
+def chrome_media(
+    target: str,
+    *,
+    limit: int = 100,
+    budget_ms: int | None = None,
+    timeout_s: float = 30.0,
+    executable: Path | None = None,
+    no_sandbox: bool = False,
+) -> dict:
+    """Inspect images, SVGs, video/audio, and canvas elements (natural size, broken, missing alt) via CDP."""
+    if limit < 1:
+        raise ValueError("limit must be positive")
+    url = _chromium_target(target)
+    js = (
+        "(function(lim){"
+        " const imgs = Array.from(document.querySelectorAll('img')).map(im => {"
+        "  const r = im.getBoundingClientRect();"
+        "  const alt = im.getAttribute('alt');"
+        "  return {"
+        "   src: im.currentSrc || im.getAttribute('src') || '',"
+        "   alt: alt || '', missing_alt: alt === null,"
+        "   complete: !!im.complete,"
+        "   natural_width: im.naturalWidth || 0, natural_height: im.naturalHeight || 0,"
+        "   rendered_width: Math.round(r.width), rendered_height: Math.round(r.height),"
+        "   broken: !!im.complete && im.naturalWidth === 0"
+        "  };"
+        " });"
+        " const canvases = Array.from(document.querySelectorAll('canvas')).map(c => ({id: c.id || '', width: c.width, height: c.height}));"
+        " return {"
+        "  image_count: imgs.length,"
+        "  broken_count: imgs.filter(x => x.broken).length,"
+        "  missing_alt_count: imgs.filter(x => x.missing_alt).length,"
+        "  svg_count: document.querySelectorAll('svg').length,"
+        "  video_count: document.querySelectorAll('video').length,"
+        "  audio_count: document.querySelectorAll('audio').length,"
+        "  canvas_count: canvases.length,"
+        "  images: imgs.slice(0, lim),"
+        "  canvases: canvases.slice(0, lim)"
+        " };"
+        f"}})({int(limit)})"
+    )
+    with _open_cdp_page(executable=executable, no_sandbox=no_sandbox, timeout_s=timeout_s) as (resolved, client):
+        client.call("Runtime.enable")
+        _cdp_navigate(client, url, budget_ms=budget_ms, timeout_s=timeout_s)
+        res = client.call("Runtime.evaluate", {"expression": js, "returnByValue": True})
+        if "exceptionDetails" in res:
+            desc = res["exceptionDetails"].get("exception", {}).get("description") or res["exceptionDetails"].get("text")
+            raise RuntimeError(f"media failed: {desc}")
+        val = res.get("result", {}).get("value") or {}
+        return {**resolved, "target": url, **val}
+
+
+def chrome_fonts(
+    target: str,
+    *,
+    budget_ms: int | None = None,
+    timeout_s: float = 30.0,
+    executable: Path | None = None,
+    no_sandbox: bool = False,
+) -> dict:
+    """Inspect ``document.fonts`` status and computed font-family usage via CDP."""
+    url = _chromium_target(target)
+    js = (
+        "(async function(){"
+        " if (document.fonts && document.fonts.ready) { try { await document.fonts.ready; } catch (e) {} }"
+        " const faces = Array.from(document.fonts || []).map(f => ({"
+        "  family: f.family, status: f.status, weight: f.weight, style: f.style"
+        " }));"
+        " const used = [];"
+        " const seen = new Set();"
+        " for (const el of Array.from(document.querySelectorAll('body,h1,h2,h3,p,a,button,input')).slice(0, 200)) {"
+        "  const ff = window.getComputedStyle(el).fontFamily;"
+        "  if (ff && !seen.has(ff)) { seen.add(ff); used.push(ff); }"
+        " }"
+        " return {"
+        "  face_count: faces.length,"
+        "  loaded_count: faces.filter(f => f.status === 'loaded').length,"
+        "  faces, used_families: used"
+        " };"
+        "})()"
+    )
+    with _open_cdp_page(executable=executable, no_sandbox=no_sandbox, timeout_s=timeout_s) as (resolved, client):
+        client.call("Runtime.enable")
+        _cdp_navigate(client, url, budget_ms=budget_ms, timeout_s=timeout_s)
+        res = client.call("Runtime.evaluate", {"expression": js, "returnByValue": True, "awaitPromise": True})
+        if "exceptionDetails" in res:
+            desc = res["exceptionDetails"].get("exception", {}).get("description") or res["exceptionDetails"].get("text")
+            raise RuntimeError(f"fonts failed: {desc}")
+        val = res.get("result", {}).get("value") or {}
+        return {**resolved, "target": url, **val}
+
+
+def chrome_headers(
+    target: str,
+    *,
+    budget_ms: int | None = 200,
+    timeout_s: float = 30.0,
+    executable: Path | None = None,
+    no_sandbox: bool = False,
+) -> dict:
+    """Inspect main document HTTP status, protocol, and response headers via CDP."""
+    url = _chromium_target(target)
+    with _open_cdp_page(executable=executable, no_sandbox=no_sandbox, timeout_s=timeout_s) as (resolved, client):
+        client.call("Network.enable")
+        nav = _cdp_navigate(client, url, budget_ms=budget_ms, timeout_s=timeout_s)
+        doc_ev = None
+        for ev in client.events:
+            if ev.get("method") != "Network.responseReceived":
+                continue
+            p = ev.get("params", {})
+            if p.get("type") == "Document" and p.get("frameId") == nav.get("frameId"):
+                doc_ev = p
+        if doc_ev is None:
+            for ev in client.events:
+                if ev.get("method") == "Network.responseReceived" and ev.get("params", {}).get("type") == "Document":
+                    doc_ev = ev.get("params", {})
+                    break
+        resp = (doc_ev or {}).get("response") or {}
+        headers = {str(k).lower(): str(v) for k, v in (resp.get("headers") or {}).items()}
+        return {
+            **resolved,
+            "target": url,
+            "document_url": resp.get("url", url),
+            "status": resp.get("status"),
+            "status_text": resp.get("statusText", ""),
+            "mime_type": resp.get("mimeType", ""),
+            "protocol": resp.get("protocol", ""),
+            "headers": headers,
+        }
+
+
 def chrome_cli(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="btk.py chrome", description="Headless Chromium observations (no Playwright)")
     sub = parser.add_subparsers(dest="action", required=True)
@@ -6212,6 +6343,31 @@ def chrome_cli(argv: list[str]) -> int:
     p_meta.add_argument("--no-sandbox", action="store_true")
     p_meta.add_argument("--json", action="store_true")
 
+    p_media = sub.add_parser("media", help="inspect images, SVGs, video/audio, and canvas elements via CDP")
+    p_media.add_argument("target", help="URL or local HTML file path")
+    p_media.add_argument("--limit", type=int, default=100)
+    p_media.add_argument("--budget-ms", type=int)
+    p_media.add_argument("--timeout-s", type=float, default=30.0)
+    p_media.add_argument("--executable", type=Path)
+    p_media.add_argument("--no-sandbox", action="store_true")
+    p_media.add_argument("--json", action="store_true")
+
+    p_fonts = sub.add_parser("fonts", help="inspect document.fonts status and computed font-family usage via CDP")
+    p_fonts.add_argument("target", help="URL or local HTML file path")
+    p_fonts.add_argument("--budget-ms", type=int)
+    p_fonts.add_argument("--timeout-s", type=float, default=30.0)
+    p_fonts.add_argument("--executable", type=Path)
+    p_fonts.add_argument("--no-sandbox", action="store_true")
+    p_fonts.add_argument("--json", action="store_true")
+
+    p_hdr = sub.add_parser("headers", help="inspect main document HTTP status, protocol, and response headers via CDP")
+    p_hdr.add_argument("target", help="URL or local HTML file path")
+    p_hdr.add_argument("--budget-ms", type=int, default=200)
+    p_hdr.add_argument("--timeout-s", type=float, default=30.0)
+    p_hdr.add_argument("--executable", type=Path)
+    p_hdr.add_argument("--no-sandbox", action="store_true")
+    p_hdr.add_argument("--json", action="store_true")
+
     args = parser.parse_args(argv)
     try:
         if args.action == "which":
@@ -6386,6 +6542,30 @@ def chrome_cli(argv: list[str]) -> int:
                 print(json.dumps(info, ensure_ascii=False, indent=2))
             else:
                 print(f"title={info['title']!r} lang={info['lang']!r} metas={len(info['metas'])} headings={len(info['headings'])}")
+            return 0
+        if args.action == "media":
+            info = chrome_media(args.target, limit=args.limit, budget_ms=args.budget_ms,
+                                timeout_s=args.timeout_s, executable=args.executable, no_sandbox=args.no_sandbox)
+            if args.json:
+                print(json.dumps(info, ensure_ascii=False, indent=2))
+            else:
+                print(f"images={info['image_count']} broken={info['broken_count']} missing_alt={info['missing_alt_count']} svg={info['svg_count']} canvas={info['canvas_count']}")
+            return 0
+        if args.action == "fonts":
+            info = chrome_fonts(args.target, budget_ms=args.budget_ms, timeout_s=args.timeout_s,
+                                executable=args.executable, no_sandbox=args.no_sandbox)
+            if args.json:
+                print(json.dumps(info, ensure_ascii=False, indent=2))
+            else:
+                print(f"faces={info['face_count']} loaded={info['loaded_count']} used={len(info['used_families'])}")
+            return 0
+        if args.action == "headers":
+            info = chrome_headers(args.target, budget_ms=args.budget_ms, timeout_s=args.timeout_s,
+                                  executable=args.executable, no_sandbox=args.no_sandbox)
+            if args.json:
+                print(json.dumps(info, ensure_ascii=False, indent=2))
+            else:
+                print(f"status={info['status']} protocol={info['protocol']} headers={len(info['headers'])}")
             return 0
         if args.action == "shot":
             info = chrome_screenshot(args.target, out=args.out, width=args.width, height=args.height,
