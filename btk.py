@@ -5904,8 +5904,10 @@ def chrome_cli(argv: list[str]) -> int:
     p_patch.add_argument("--json", action="store_true")
 
     p_prev = sub.add_parser("preview", help="preview a URL, HTML file, or stdin snippet (-) with layout, errors, and PNG")
-    p_prev.add_argument("target", help="URL, local HTML file path, or '-' for stdin HTML snippet")
-    p_prev.add_argument("--out", type=Path, help="optional PNG screenshot output path")
+    p_prev.add_argument("target", nargs="+", help="URLs or local HTML files; '-' for single stdin HTML")
+    p_prev.add_argument("--out", type=Path, help="optional PNG screenshot output path (single preview)")
+    p_prev.add_argument("--site-root", type=Path, help="serve finished HTML files from this publication root in batch mode")
+    p_prev.add_argument("--output-dir", type=Path, help="optional directory for numbered batch PNGs")
     p_prev.add_argument("--width", type=int, default=1280)
     p_prev.add_argument("--height", type=int, default=720)
     p_prev.add_argument("--budget-ms", type=int, default=200)
@@ -6020,7 +6022,21 @@ def chrome_cli(argv: list[str]) -> int:
                 print(f"matched={info['matched']} {cs['width']}x{cs['height']} overflow={info['horizontal_overflow']}")
             return 0
         if args.action == "preview":
-            info = chrome_preview(args.target, out=args.out, width=args.width, height=args.height,
+            if len(args.target) > 1 or args.site_root is not None or args.output_dir is not None:
+                if args.out is not None:
+                    raise ValueError("batch preview uses --output-dir, not --out")
+                rows = chrome_preview_batch(args.target, site_root=args.site_root, output_dir=args.output_dir,
+                                            width=args.width, height=args.height, budget_ms=args.budget_ms,
+                                            timeout_s=args.timeout_s, executable=args.executable,
+                                            no_sandbox=args.no_sandbox)
+                if args.json:
+                    print(json.dumps(rows, ensure_ascii=False, indent=2))
+                else:
+                    for row in rows:
+                        cs = row["content_size"]
+                        print(f"{row['target']} title={row['title']!r} {cs['width']}x{cs['height']} overflow={row['horizontal_overflow']} errors={row['error_count']}")
+                return 0
+            info = chrome_preview(args.target[0], out=args.out, width=args.width, height=args.height,
                                   budget_ms=args.budget_ms, timeout_s=args.timeout_s,
                                   executable=args.executable, no_sandbox=args.no_sandbox)
             if args.json:

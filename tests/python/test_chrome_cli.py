@@ -993,13 +993,20 @@ if (localStorage.getItem('previous') || sessionStorage.getItem('previous') ||
         assert [row["error_count"] for row in batch] == [1, 0, 1]
         assert [row["horizontal_overflow"] for row in batch] == [True, False, True]
         assert len(disposed) == len(set(disposed)) == 3
+        assert btk.main(["chrome", "preview", *targets, "--width", "390", "--height", "844",
+                         "--budget-ms", "50", "--json"]) == 0
+        assert json.loads(capsys.readouterr().out) == independent
+        assert len(processes) == 5 and len(disposed) == 6
         with pytest.raises(RuntimeError, match="navigation failed"):
             btk.chrome_preview_batch([targets[0], (tmp_path / "absent.html").as_uri(), targets[1]], **options)
-        assert len(processes) == 5 and len(disposed) == 5
+        assert len(processes) == 6 and len(disposed) == 8
         # Invalid batch inputs are rejected before creating a browser.
         with pytest.raises(ValueError, match="stdin"):
             btk.chrome_preview_batch(["-", targets[0]])
-        assert len(processes) == 5
+        assert len(processes) == 6
+        assert btk.main(["chrome", "preview", *targets, "--out", str(tmp_path / "ambiguous.png")]) == 1
+        assert "output-dir" in capsys.readouterr().err
+        assert len(processes) == 6
 
     assert all(proc.poll() is not None for proc in processes)
     assert all(client._sock.fileno() == -1 for client in clients)
