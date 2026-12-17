@@ -1378,3 +1378,70 @@ hit();
     assert occ["ok"] is False and occ["failed"] == ["click:#covered:occluded"]
     assert occ["steps"][0]["blocker"] == "#shield"
 
+
+def test_chrome_emulate_device_presets(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    page = tmp_path / "p.html"
+    page.write_text("<p>hi</p>", encoding="utf-8")
+
+    with pytest.raises(ValueError, match="unknown device preset"):
+        btk.chrome_emulate(str(page), device="nokia3310")
+    with pytest.raises(ValueError, match="devices must be a nonempty sequence"):
+        btk.chrome_emulate_batch(str(page), devices=[])
+
+    seen_calls: list[tuple[str, dict | None]] = []
+
+    class FakeCdp:
+        def __init__(self):
+            self.events = []
+
+        def call(self, method: str, params: dict | None = None) -> dict:
+            seen_calls.append((method, params))
+            if method == "Page.navigate":
+                return {"frameId": "main", "loaderId": "loader"}
+            if method == "Page.getLayoutMetrics":
+                return {"cssContentSize": {"width": 412.0, "height": 915.0},
+                        "cssLayoutViewport": {"clientWidth": 412.0}}
+            if method == "Runtime.evaluate":
+                return {"result": {"value": {"matched": {"dark": False}, "root_style": {"color_scheme": "normal"}}}}
+            return {}
+
+        def wait_for_event(self, event_name: str, *, timeout_s: float, predicate=None) -> dict | None:
+            return {"method": event_name}
+
+        def drain_events(self, wait_s: float) -> None:
+            return None
+
+    @contextlib.contextmanager
+    def fake_open(**kwargs):
+        yield {"source": "system", "path": "/fake/chrome"}, FakeCdp()
+
+    monkeypatch.setattr(btk, "_open_cdp_page", fake_open)
+
+    assert btk.main(["chrome", "emulate", str(page), "--device", "pixel", "--json"]) == 0
+    res = json.loads(capsys.readouterr().out)
+    assert res["emulation"]["device"] == "pixel" and res["emulation"]["mobile"] is True
+    assert res["viewport"] == {"width": 412, "height": 915}
+    assert any(m == "Emulation.setUserAgentOverride" and "Pixel 7" in (p or {}).get("userAgent", "") for m, p in seen_calls)
+
+
+@pytest.mark.browser
+def test_chrome_emulate_batch_desktop_and_mobile_real_chromium(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    from unittest.mock import patch
+    page = tmp_path / "resp.html"
+    page.write_text("""<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="icon" href="data:,">
+<style>body{margin:0} .box{width:600px;height:40px}</style>
+<div class="box">600px wide</div>""", encoding="utf-8")
+
+    out_dir = tmp_path / "shots"
+    with patch.object(btk, "_open_cdp_page", wraps=btk._open_cdp_page) as launch:
+        assert btk.main(["chrome", "emulate", str(page), "--devices", "desktop", "pixel",
+                         "--output-dir", str(out_dir), "--fail-on-overflow", "--budget-ms", "50", "--json"]) == 1
+        assert launch.call_count == 1
+    report = json.loads(capsys.readouterr().out)
+    assert report["devices"] == ["desktop", "pixel"]
+    assert report["overflow_count"] == 1 and report["error_count"] == 0
+    assert report["results"][0]["horizontal_overflow"] is False
+    assert report["results"][1]["horizontal_overflow"] is True
+    assert (out_dir / "00-desktop.png").read_bytes().startswith(b"\x89PNG")
+    assert (out_dir / "01-pixel.png").read_bytes().startswith(b"\x89PNG")
+

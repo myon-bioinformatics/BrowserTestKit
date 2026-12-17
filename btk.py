@@ -5235,7 +5235,7 @@ def _cdp_geometry(client, width, height) -> dict:
     return {
         "viewport": {"width": int(width), "height": int(height)},
         "content_size": {"width": content_w, "height": content_h},
-        "horizontal_overflow": content_w > client_w,
+        "horizontal_overflow": content_w > min(float(width), client_w),
     }
 
 
@@ -6427,51 +6427,71 @@ def chrome_coverage(
         }
 
 
-def chrome_emulate(
-    target: str,
-    *,
-    color_scheme: str = "",
-    reduced_motion: str = "",
-    contrast: str = "",
-    media: str = "",
-    width: int = 1280,
-    height: int = 720,
-    scale: float = 1.0,
-    mobile: bool = False,
-    expression: str | None = None,
-    out: Path | None = None,
-    budget_ms: int | None = 200,
-    timeout_s: float = 30.0,
-    executable: Path | None = None,
-    no_sandbox: bool = False,
-) -> dict:
-    """Test CSS media features, color-scheme, motion, print, and mobile metrics via CDP."""
-    if color_scheme not in ("", "light", "dark"):
-        raise ValueError("color-scheme must be light or dark")
-    if reduced_motion not in ("", "no-preference", "reduce"):
-        raise ValueError("reduced-motion must be no-preference or reduce")
-    if contrast not in ("", "no-preference", "more", "less"):
-        raise ValueError("contrast must be no-preference, more, or less")
-    if media not in ("", "screen", "print"):
-        raise ValueError("media must be screen or print")
-    if min(width, height) < 1:
+_CHROME_DEVICE_PRESETS: dict[str, dict] = {
+    "desktop": {
+        "width": 1280, "height": 720, "scale": 1.0, "mobile": False,
+        "user_agent": "",
+    },
+    "pixel": {
+        "width": 412, "height": 915, "scale": 2.625, "mobile": True,
+        "user_agent": "Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
+    },
+    "iphone": {
+        "width": 390, "height": 844, "scale": 3.0, "mobile": True,
+        "user_agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1",
+    },
+    "ipad": {
+        "width": 768, "height": 1024, "scale": 2.0, "mobile": True,
+        "user_agent": "Mozilla/5.0 (iPad; CPU OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1",
+    },
+}
+
+
+def _resolve_emulate_profile(
+    device: str = "",
+    width: int | None = None,
+    height: int | None = None,
+    scale: float | None = None,
+    mobile: bool | None = None,
+    user_agent: str | None = None,
+) -> tuple[str | None, int, int, float, bool, str]:
+    dev_name = device.strip().lower()
+    if dev_name and dev_name not in _CHROME_DEVICE_PRESETS:
+        raise ValueError(f"unknown device preset {device!r}; expected one of {tuple(_CHROME_DEVICE_PRESETS)}")
+    preset = _CHROME_DEVICE_PRESETS.get(dev_name, _CHROME_DEVICE_PRESETS["desktop"])
+    eff_w = preset["width"] if width is None else width
+    eff_h = preset["height"] if height is None else height
+    eff_scale = preset["scale"] if scale is None else scale
+    eff_mobile = preset["mobile"] if mobile is None else bool(mobile)
+    eff_ua = preset["user_agent"] if user_agent is None else user_agent
+    if min(eff_w, eff_h) < 1:
         raise ValueError("width and height must be positive")
-    if type(scale) is bool or not math.isfinite(scale) or scale <= 0:
+    if type(eff_scale) is bool or not math.isfinite(eff_scale) or eff_scale <= 0:
         raise ValueError("scale must be finite and positive")
-    if type(timeout_s) is bool or not math.isfinite(timeout_s) or timeout_s <= 0:
-        raise ValueError("timeout-s must be finite and positive")
-    if budget_ms is not None and budget_ms < 0:
-        raise ValueError("budget-ms must be nonnegative")
+    return (dev_name or None, int(eff_w), int(eff_h), float(eff_scale), bool(eff_mobile), str(eff_ua))
 
-    url = _chromium_target(target)
-    features: list[dict[str, str]] = []
-    if color_scheme:
-        features.append({"name": "prefers-color-scheme", "value": color_scheme})
-    if reduced_motion:
-        features.append({"name": "prefers-reduced-motion", "value": reduced_motion})
-    if contrast:
-        features.append({"name": "prefers-contrast", "value": contrast})
 
+def _emulate_document(
+    resolved,
+    client,
+    url: str,
+    *,
+    device_name: str | None,
+    width: int,
+    height: int,
+    scale: float,
+    mobile: bool,
+    user_agent: str,
+    color_scheme: str,
+    reduced_motion: str,
+    contrast: str,
+    media: str,
+    features: list[dict[str, str]],
+    expression: str | None,
+    out: Path | None,
+    budget_ms: int | None,
+    timeout_s: float,
+) -> dict:
     js = (
         "(() => {"
         " const mm = q => !!(window.matchMedia && window.matchMedia(q).matches);"
@@ -6493,44 +6513,167 @@ def chrome_emulate(
         " };"
         "})()"
     )
-    with _open_cdp_page(executable=executable, no_sandbox=no_sandbox, timeout_s=timeout_s) as (resolved, client):
-        client.call("Emulation.setDeviceMetricsOverride", {
-            "width": int(width),
-            "height": int(height),
-            "deviceScaleFactor": float(scale),
+    client.call("Emulation.setDeviceMetricsOverride", {
+        "width": int(width),
+        "height": int(height),
+        "deviceScaleFactor": float(scale),
+        "mobile": bool(mobile),
+    })
+    if mobile:
+        client.call("Emulation.setTouchEmulationEnabled", {"enabled": True})
+    if user_agent:
+        client.call("Emulation.setUserAgentOverride", {"userAgent": user_agent})
+    if media or features:
+        client.call("Emulation.setEmulatedMedia", {"media": media, "features": features})
+    client.call("Runtime.enable")
+    client.call("Log.enable")
+    _cdp_navigate(client, url, budget_ms=budget_ms, timeout_s=timeout_s)
+    obs = _cdp_eval(client, js) or {}
+    geometry = _cdp_geometry(client, width, height)
+    value = _cdp_eval(client, expression) if expression is not None else None
+    shot_info = _cdp_png(client, out) if out is not None else None
+    console = _observe_console(resolved, client, url)
+    return {
+        **resolved,
+        "target": url,
+        "emulation": {
+            "device": device_name,
+            "media": media or "screen",
+            "color_scheme": color_scheme or None,
+            "reduced_motion": reduced_motion or None,
+            "contrast": contrast or None,
+            "scale": float(scale),
             "mobile": bool(mobile),
-        })
-        if mobile:
-            client.call("Emulation.setTouchEmulationEnabled", {"enabled": True})
-        if media or features:
-            client.call("Emulation.setEmulatedMedia", {"media": media, "features": features})
-        client.call("Runtime.enable")
-        client.call("Log.enable")
-        _cdp_navigate(client, url, budget_ms=budget_ms, timeout_s=timeout_s)
-        obs = _cdp_eval(client, js) or {}
-        geometry = _cdp_geometry(client, width, height)
-        value = _cdp_eval(client, expression) if expression is not None else None
-        shot_info = _cdp_png(client, out) if out is not None else None
-        console = _observe_console(resolved, client, url)
-        return {
-            **resolved,
-            "target": url,
-            "emulation": {
-                "media": media or "screen",
-                "color_scheme": color_scheme or None,
-                "reduced_motion": reduced_motion or None,
-                "contrast": contrast or None,
-                "scale": float(scale),
-                "mobile": bool(mobile),
-            },
-            **geometry,
-            "matched": obs.get("matched", {}),
-            "root_style": obs.get("root_style", {}),
-            "error_count": console["error_count"],
-            "errors": console["errors"],
-            "screenshot": shot_info,
-            **({"value": value} if expression is not None else {}),
-        }
+        },
+        **geometry,
+        "matched": obs.get("matched", {}),
+        "root_style": obs.get("root_style", {}),
+        "error_count": console["error_count"],
+        "errors": console["errors"],
+        "screenshot": shot_info,
+        **({"value": value} if expression is not None else {}),
+    }
+
+
+def chrome_emulate(
+    target: str,
+    *,
+    device: str = "",
+    color_scheme: str = "",
+    reduced_motion: str = "",
+    contrast: str = "",
+    media: str = "",
+    width: int | None = None,
+    height: int | None = None,
+    scale: float | None = None,
+    mobile: bool | None = None,
+    user_agent: str | None = None,
+    expression: str | None = None,
+    out: Path | None = None,
+    budget_ms: int | None = 200,
+    timeout_s: float = 30.0,
+    executable: Path | None = None,
+    no_sandbox: bool = False,
+) -> dict:
+    """Test CSS media features, preset devices, color-scheme, motion, print, and mobile metrics via CDP."""
+    if color_scheme not in ("", "light", "dark"):
+        raise ValueError("color-scheme must be light or dark")
+    if reduced_motion not in ("", "no-preference", "reduce"):
+        raise ValueError("reduced-motion must be no-preference or reduce")
+    if contrast not in ("", "no-preference", "more", "less"):
+        raise ValueError("contrast must be no-preference, more, or less")
+    if media not in ("", "screen", "print"):
+        raise ValueError("media must be screen or print")
+    if type(timeout_s) is bool or not math.isfinite(timeout_s) or timeout_s <= 0:
+        raise ValueError("timeout-s must be finite and positive")
+    if budget_ms is not None and budget_ms < 0:
+        raise ValueError("budget-ms must be nonnegative")
+
+    dev_name, eff_w, eff_h, eff_scale, eff_mobile, eff_ua = _resolve_emulate_profile(
+        device, width, height, scale, mobile, user_agent
+    )
+    url = _chromium_target(target)
+    features: list[dict[str, str]] = []
+    if color_scheme:
+        features.append({"name": "prefers-color-scheme", "value": color_scheme})
+    if reduced_motion:
+        features.append({"name": "prefers-reduced-motion", "value": reduced_motion})
+    if contrast:
+        features.append({"name": "prefers-contrast", "value": contrast})
+
+    with _open_cdp_page(executable=executable, no_sandbox=no_sandbox, timeout_s=timeout_s) as (resolved, client):
+        return _emulate_document(
+            resolved, client, url,
+            device_name=dev_name, width=eff_w, height=eff_h, scale=eff_scale,
+            mobile=eff_mobile, user_agent=eff_ua,
+            color_scheme=color_scheme, reduced_motion=reduced_motion, contrast=contrast,
+            media=media, features=features, expression=expression, out=out,
+            budget_ms=budget_ms, timeout_s=timeout_s,
+        )
+
+
+def chrome_emulate_batch(
+    target: str,
+    devices: tuple[str, ...] | list[str] = ("desktop", "pixel"),
+    *,
+    color_scheme: str = "",
+    reduced_motion: str = "",
+    contrast: str = "",
+    media: str = "",
+    expression: str | None = None,
+    output_dir: Path | None = None,
+    budget_ms: int | None = 200,
+    timeout_s: float = 30.0,
+    executable: Path | None = None,
+    no_sandbox: bool = False,
+) -> dict:
+    """Compare multiple device presets (e.g. desktop and pixel) in one Chromium launch."""
+    if color_scheme not in ("", "light", "dark"):
+        raise ValueError("color-scheme must be light or dark")
+    if reduced_motion not in ("", "no-preference", "reduce"):
+        raise ValueError("reduced-motion must be no-preference or reduce")
+    if contrast not in ("", "no-preference", "more", "less"):
+        raise ValueError("contrast must be no-preference, more, or less")
+    if media not in ("", "screen", "print"):
+        raise ValueError("media must be screen or print")
+    if type(timeout_s) is bool or not math.isfinite(timeout_s) or timeout_s <= 0:
+        raise ValueError("timeout-s must be finite and positive")
+    if budget_ms is not None and budget_ms < 0:
+        raise ValueError("budget-ms must be nonnegative")
+    if isinstance(devices, (str, bytes)) or not isinstance(devices, (list, tuple)) or not devices:
+        raise ValueError("devices must be a nonempty sequence of preset names")
+
+    profiles = [_resolve_emulate_profile(d) for d in devices]
+    url = _chromium_target(target)
+    features: list[dict[str, str]] = []
+    if color_scheme:
+        features.append({"name": "prefers-color-scheme", "value": color_scheme})
+    if reduced_motion:
+        features.append({"name": "prefers-reduced-motion", "value": reduced_motion})
+    if contrast:
+        features.append({"name": "prefers-contrast", "value": contrast})
+
+    rows: list[dict] = []
+    with _open_cdp_page(executable=executable, no_sandbox=no_sandbox, timeout_s=timeout_s, browser=True) as (resolved, browser):
+        for i, (dev_name, eff_w, eff_h, eff_scale, eff_mobile, eff_ua) in enumerate(profiles):
+            out = Path(output_dir) / f"{i:02d}-{dev_name}.png" if output_dir is not None else None
+            with _isolated_preview_page(browser, timeout_s=timeout_s) as client:
+                rows.append(_emulate_document(
+                    resolved, client, url,
+                    device_name=dev_name, width=eff_w, height=eff_h, scale=eff_scale,
+                    mobile=eff_mobile, user_agent=eff_ua,
+                    color_scheme=color_scheme, reduced_motion=reduced_motion, contrast=contrast,
+                    media=media, features=features, expression=expression, out=out,
+                    budget_ms=budget_ms, timeout_s=timeout_s,
+                ))
+    return {
+        **resolved,
+        "target": url,
+        "devices": [p[0] for p in profiles],
+        "overflow_count": sum(1 for r in rows if r["horizontal_overflow"]),
+        "error_count": sum(r["error_count"] for r in rows),
+        "results": rows,
+    }
 
 
 _CDP_KEYS: dict[str, tuple[str, str, int, str]] = {
@@ -6997,18 +7140,22 @@ def chrome_cli(argv: list[str]) -> int:
     p_cov.add_argument("--no-sandbox", action="store_true")
     p_cov.add_argument("--json", action="store_true")
 
-    p_emul = sub.add_parser("emulate", help="test dark mode, reduced-motion, print media, or mobile via CDP Emulation")
+    p_emul = sub.add_parser("emulate", help="test dark mode, reduced-motion, print media, or device presets via CDP Emulation")
     p_emul.add_argument("target", help="URL or local HTML file path")
+    p_emul.add_argument("--device", default="", help="preset device (desktop, pixel, iphone, ipad)")
+    p_emul.add_argument("--devices", nargs="+", choices=tuple(_CHROME_DEVICE_PRESETS), help="compare multiple presets in one Chromium launch")
     p_emul.add_argument("--color-scheme", choices=("light", "dark"), default="")
     p_emul.add_argument("--reduced-motion", choices=("no-preference", "reduce"), default="")
     p_emul.add_argument("--contrast", choices=("no-preference", "more", "less"), default="")
     p_emul.add_argument("--media", choices=("screen", "print"), default="")
-    p_emul.add_argument("--width", type=int, default=1280)
-    p_emul.add_argument("--height", type=int, default=720)
-    p_emul.add_argument("--scale", type=float, default=1.0)
-    p_emul.add_argument("--mobile", action="store_true")
+    p_emul.add_argument("--width", type=int, default=None)
+    p_emul.add_argument("--height", type=int, default=None)
+    p_emul.add_argument("--scale", type=float, default=None)
+    p_emul.add_argument("--mobile", action="store_true", default=None)
+    p_emul.add_argument("--user-agent", default=None)
     p_emul.add_argument("--expression", help="optional JS expression evaluated after navigation")
-    p_emul.add_argument("--out", type=Path, help="optional PNG screenshot output path")
+    p_emul.add_argument("--out", type=Path, help="optional PNG screenshot output path (single device)")
+    p_emul.add_argument("--output-dir", type=Path, help="optional PNG directory for --devices batch mode")
     p_emul.add_argument("--budget-ms", type=int, default=200)
     p_emul.add_argument("--timeout-s", type=float, default=30.0)
     p_emul.add_argument("--executable", type=Path)
@@ -7271,11 +7418,32 @@ def chrome_cli(argv: list[str]) -> int:
                 print(f"js={js_pct}% css={css_pct}% ok={info['ok']} failed={info['failed']}")
             return 0 if info["ok"] else 1
         if args.action == "emulate":
-            info = chrome_emulate(args.target, color_scheme=args.color_scheme,
+            if args.devices:
+                if args.out is not None:
+                    raise ValueError("--devices batch mode uses --output-dir, not --out")
+                info = chrome_emulate_batch(
+                    args.target, devices=args.devices, color_scheme=args.color_scheme,
+                    reduced_motion=args.reduced_motion, contrast=args.contrast,
+                    media=args.media, expression=args.expression, output_dir=args.output_dir,
+                    budget_ms=args.budget_ms, timeout_s=args.timeout_s,
+                    executable=args.executable, no_sandbox=args.no_sandbox,
+                )
+                ok = not (args.fail_on_error and info["error_count"] > 0) and not (
+                    args.fail_on_overflow and info["overflow_count"] > 0)
+                if args.json:
+                    print(json.dumps(info, ensure_ascii=False, indent=2))
+                else:
+                    for row in info["results"]:
+                        cs = row["content_size"]
+                        dev = row["emulation"]["device"] or "custom"
+                        print(f"[{dev}] {cs['width']}x{cs['height']} overflow={row['horizontal_overflow']} errors={row['error_count']}")
+                return 0 if ok else 1
+            info = chrome_emulate(args.target, device=args.device, color_scheme=args.color_scheme,
                                   reduced_motion=args.reduced_motion, contrast=args.contrast,
                                   media=args.media, width=args.width, height=args.height,
-                                  scale=args.scale, mobile=args.mobile, expression=args.expression,
-                                  out=args.out, budget_ms=args.budget_ms, timeout_s=args.timeout_s,
+                                  scale=args.scale, mobile=args.mobile, user_agent=args.user_agent,
+                                  expression=args.expression, out=args.out,
+                                  budget_ms=args.budget_ms, timeout_s=args.timeout_s,
                                   executable=args.executable, no_sandbox=args.no_sandbox)
             ok = not (args.fail_on_error and info["error_count"] > 0) and not (
                 args.fail_on_overflow and info["horizontal_overflow"])
