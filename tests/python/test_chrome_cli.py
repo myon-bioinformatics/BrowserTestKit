@@ -252,6 +252,51 @@ def test_chrome_security_storage_and_ext(tmp_path: Path, monkeypatch: pytest.Mon
     assert ext_ok["valid"] is True and ext_ok["missing_files"] == []
 
 
+def test_chrome_patch_and_preview(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    import base64
+    import contextlib
+    page = tmp_path / "page.html"
+    page.write_text("<div id='box'>old</div>", encoding="utf-8")
+    fake_png = base64.b64encode(b"\x89PNG\r\n\x1a\npatched").decode("ascii")
+
+    class FakeCdp:
+        def __init__(self):
+            self.events = []
+
+        def call(self, method: str, params: dict | None = None) -> dict:
+            if method == "Runtime.evaluate":
+                expr = (params or {}).get("expression", "")
+                if expr == "document.title":
+                    return {"result": {"value": "Snippet"}}
+                return {"result": {"value": {"matched": 1, "html": "<html><body><section id='box' data-x='1'>new</section></body></html>"}}}
+            if method == "Page.getLayoutMetrics":
+                return {"cssContentSize": {"width": 390.0, "height": 844.0}, "cssLayoutViewport": {"clientWidth": 390.0}}
+            if method == "Page.captureScreenshot":
+                return {"data": fake_png}
+            return {}
+
+        def wait_for_event(self, event_name: str, *, timeout_s: float) -> dict | None:
+            return {"method": event_name}
+
+        def drain_events(self, wait_s: float) -> None:
+            return None
+
+    @contextlib.contextmanager
+    def fake_open(**kwargs):
+        yield {"source": "system", "path": "/fake/chrome"}, FakeCdp()
+
+    monkeypatch.setattr(btk, "_open_cdp_page", fake_open)
+
+    shot = tmp_path / "patched.png"
+    assert btk.main(["chrome", "patch", str(page), "#box", "--tag", "section", "--attr", "data-x=1", "--shot", str(shot), "--json"]) == 0
+    patched = json.loads(capsys.readouterr().out)
+    assert patched["matched"] == 1 and "<section" in patched["html"] and shot.read_bytes().startswith(b"\x89PNG")
+
+    prev_png = tmp_path / "prev.png"
+    info = btk.chrome_preview("-", out=prev_png, width=390, height=844, stdin_html="<h1>Hi</h1>")
+    assert info["title"] == "Snippet" and info["horizontal_overflow"] is False and prev_png.read_bytes().startswith(b"\x89PNG")
+
+
 @pytest.mark.browser
 def test_chrome_cdp_slices_with_real_chromium(tmp_path: Path, capsys) -> None:
     """Compare the same fixture, viewport and budget in isolated measured commands."""

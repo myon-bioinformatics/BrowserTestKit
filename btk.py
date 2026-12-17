@@ -5390,6 +5390,181 @@ def chrome_ext(path: Path) -> dict:
     }
 
 
+def _parse_attr_pairs(items: list[str] | None) -> dict[str, str]:
+    parsed: dict[str, str] = {}
+    for item in items or ():
+        if "=" in item:
+            k, v = item.split("=", 1)
+        else:
+            k, v = item, ""
+        k = k.strip()
+        if not k:
+            raise ValueError(f"invalid attribute specification: {item!r}")
+        parsed[k] = v
+    return parsed
+
+
+def chrome_patch(
+    target: str,
+    selector: str,
+    *,
+    attrs: list[str] | None = None,
+    remove_attrs: list[str] | None = None,
+    text: str | None = None,
+    html: str | None = None,
+    tag: str | None = None,
+    shot: Path | None = None,
+    width: int = 1280,
+    height: int = 720,
+    budget_ms: int | None = None,
+    timeout_s: float = 30.0,
+    executable: Path | None = None,
+    no_sandbox: bool = False,
+) -> dict:
+    """Patch matching elements' tag/attributes/HTML in Chromium via CDP and optionally capture PNG/DOM."""
+    if width < 1 or height < 1:
+        raise ValueError("width and height must be positive")
+    if tag is not None and not re.fullmatch(r"[A-Za-z][A-Za-z0-9-]*", tag):
+        raise ValueError(f"invalid HTML tag name: {tag!r}")
+    set_attrs = _parse_attr_pairs(attrs)
+    del_attrs = [a.strip() for a in (remove_attrs or ()) if a.strip()]
+    url = _chromium_target(target)
+
+    payload = json.dumps({
+        "selector": selector,
+        "setAttrs": set_attrs,
+        "delAttrs": del_attrs,
+        "text": text,
+        "html": html,
+        "tag": tag,
+    })
+    js = (
+        f"(() => {{ const p = {payload};"
+        "const els = Array.from(document.querySelectorAll(p.selector));"
+        "for (let el of els) {"
+        "  if (p.tag) {"
+        "    const rep = document.createElement(p.tag);"
+        "    for (const a of Array.from(el.attributes)) rep.setAttribute(a.name, a.value);"
+        "    while (el.firstChild) rep.appendChild(el.firstChild);"
+        "    el.replaceWith(rep);"
+        "    el = rep;"
+        "  }"
+        "  for (const [k, v] of Object.entries(p.setAttrs)) el.setAttribute(k, v);"
+        "  for (const k of p.delAttrs) el.removeAttribute(k);"
+        "  if (p.html !== null) el.innerHTML = p.html;"
+        "  if (p.text !== null) el.textContent = p.text;"
+        "}"
+        "return { matched: els.length, html: document.documentElement.outerHTML };"
+        "})()"
+    )
+    with _open_cdp_page(executable=executable, no_sandbox=no_sandbox, timeout_s=timeout_s) as (resolved, client):
+        client.call("Emulation.setDeviceMetricsOverride", {
+            "width": int(width),
+            "height": int(height),
+            "deviceScaleFactor": 1,
+            "mobile": False,
+        })
+        client.call("Runtime.enable")
+        _cdp_navigate(client, url, budget_ms=budget_ms, timeout_s=timeout_s)
+        res = client.call("Runtime.evaluate", {"expression": js, "returnByValue": True})
+        if "exceptionDetails" in res:
+            desc = res["exceptionDetails"].get("exception", {}).get("description") or res["exceptionDetails"].get("text")
+            raise RuntimeError(f"JS exception: {desc}")
+        val = res.get("result", {}).get("value") or {}
+        layout = client.call("Page.getLayoutMetrics")
+        content = layout.get("cssContentSize") or layout.get("contentSize", {})
+        viewport = layout.get("cssLayoutViewport") or layout.get("layoutViewport", {})
+        content_w = float(content.get("width", 0.0))
+        content_h = float(content.get("height", 0.0))
+        client_w = float(viewport.get("clientWidth", width))
+        out_info: dict | None = None
+        if shot is not None:
+            shot_path = Path(shot).resolve()
+            shot_path.parent.mkdir(parents=True, exist_ok=True)
+            cap = client.call("Page.captureScreenshot", {"format": "png"})
+            shot_path.write_bytes(base64.b64decode(cap["data"]))
+            out_info = {"path": str(shot_path), "bytes": shot_path.stat().st_size}
+        return {
+            **resolved,
+            "target": url,
+            "selector": selector,
+            "matched": int(val.get("matched", 0)),
+            "viewport": {"width": int(width), "height": int(height)},
+            "content_size": {"width": content_w, "height": content_h},
+            "horizontal_overflow": content_w > client_w,
+            "screenshot": out_info,
+            "html": val.get("html", ""),
+        }
+
+
+def chrome_preview(
+    target: str,
+    *,
+    out: Path | None = None,
+    width: int = 1280,
+    height: int = 720,
+    budget_ms: int | None = 200,
+    timeout_s: float = 30.0,
+    executable: Path | None = None,
+    no_sandbox: bool = False,
+    stdin_html: str | None = None,
+) -> dict:
+    """Preview a URL, local HTML file, or stdin HTML snippet (``-``) with layout, errors, and optional PNG."""
+    if width < 1 or height < 1:
+        raise ValueError("width and height must be positive")
+    with contextlib.ExitStack() as stack:
+        if target == "-":
+            raw = sys.stdin.read() if stdin_html is None else stdin_html
+            doc = raw if "<html" in raw.lower() else f"<!doctype html><html><head><meta charset=\"utf-8\"></head><body>{raw}</body></html>"
+            tmp = stack.enter_context(tempfile.TemporaryDirectory(prefix="btk-preview-", ignore_cleanup_errors=True))
+            html_file = Path(tmp) / "preview.html"
+            html_file.write_text(doc, encoding="utf-8")
+            url = html_file.resolve().as_uri()
+        else:
+            url = _chromium_target(target)
+        resolved, client = stack.enter_context(
+            _open_cdp_page(executable=executable, no_sandbox=no_sandbox, timeout_s=timeout_s)
+        )
+        client.call("Emulation.setDeviceMetricsOverride", {
+            "width": int(width),
+            "height": int(height),
+            "deviceScaleFactor": 1,
+            "mobile": False,
+        })
+        client.call("Runtime.enable")
+        _cdp_navigate(client, url, budget_ms=budget_ms, timeout_s=timeout_s)
+        title = client.call("Runtime.evaluate", {"expression": "document.title", "returnByValue": True}).get("result", {}).get("value", "")
+        layout = client.call("Page.getLayoutMetrics")
+        content = layout.get("cssContentSize") or layout.get("contentSize", {})
+        viewport = layout.get("cssLayoutViewport") or layout.get("layoutViewport", {})
+        content_w = float(content.get("width", 0.0))
+        content_h = float(content.get("height", 0.0))
+        client_w = float(viewport.get("clientWidth", width))
+        errors = [
+            ev.get("params", {}).get("exceptionDetails", {}).get("text", "error")
+            for ev in client.events
+            if ev.get("method") == "Runtime.exceptionThrown"
+            or (ev.get("method") == "Runtime.consoleAPICalled" and ev.get("params", {}).get("type") == "error")
+        ]
+        shot_info: dict | None = None
+        if out is not None:
+            out_path = Path(out).resolve()
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            cap = client.call("Page.captureScreenshot", {"format": "png"})
+            out_path.write_bytes(base64.b64decode(cap["data"]))
+            shot_info = {"path": str(out_path), "bytes": out_path.stat().st_size}
+        return {
+            **resolved,
+            "target": url,
+            "title": str(title),
+            "viewport": {"width": int(width), "height": int(height)},
+            "content_size": {"width": content_w, "height": content_h},
+            "horizontal_overflow": content_w > client_w,
+            "error_count": len(errors),
+            "screenshot": shot_info,
+        }
+
+
 def chrome_cli(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="btk.py chrome", description="Headless Chromium observations (no Playwright)")
     sub = parser.add_subparsers(dest="action", required=True)
@@ -5493,6 +5668,35 @@ def chrome_cli(argv: list[str]) -> int:
     p_ext.add_argument("path", type=Path, help="extension directory or manifest.json path")
     p_ext.add_argument("--json", action="store_true")
 
+    p_patch = sub.add_parser("patch", help="patch element tag/attributes/HTML via CDP and preview DOM/PNG/layout")
+    p_patch.add_argument("target", help="URL or local HTML file path")
+    p_patch.add_argument("selector", help="CSS selector for target element(s)")
+    p_patch.add_argument("--attr", action="append", default=[], help="set attribute KEY=VALUE (repeatable)")
+    p_patch.add_argument("--remove-attr", action="append", default=[], help="remove attribute KEY (repeatable)")
+    p_patch.add_argument("--text", help="replace textContent")
+    p_patch.add_argument("--html", help="replace innerHTML")
+    p_patch.add_argument("--tag", help="replace element tag name preserving attributes and children")
+    p_patch.add_argument("--shot", type=Path, help="save PNG preview after patching")
+    p_patch.add_argument("--dom", action="store_true", help="print patched outerHTML")
+    p_patch.add_argument("--width", type=int, default=1280)
+    p_patch.add_argument("--height", type=int, default=720)
+    p_patch.add_argument("--budget-ms", type=int)
+    p_patch.add_argument("--timeout-s", type=float, default=30.0)
+    p_patch.add_argument("--executable", type=Path)
+    p_patch.add_argument("--no-sandbox", action="store_true")
+    p_patch.add_argument("--json", action="store_true")
+
+    p_prev = sub.add_parser("preview", help="preview a URL, HTML file, or stdin snippet (-) with layout, errors, and PNG")
+    p_prev.add_argument("target", help="URL, local HTML file path, or '-' for stdin HTML snippet")
+    p_prev.add_argument("--out", type=Path, help="optional PNG screenshot output path")
+    p_prev.add_argument("--width", type=int, default=1280)
+    p_prev.add_argument("--height", type=int, default=720)
+    p_prev.add_argument("--budget-ms", type=int, default=200)
+    p_prev.add_argument("--timeout-s", type=float, default=30.0)
+    p_prev.add_argument("--executable", type=Path)
+    p_prev.add_argument("--no-sandbox", action="store_true")
+    p_prev.add_argument("--json", action="store_true")
+
     args = parser.parse_args(argv)
     try:
         if args.action == "which":
@@ -5585,6 +5789,29 @@ def chrome_cli(argv: list[str]) -> int:
             else:
                 print(f"{info['name']} v{info['version']} (mv{info['manifest_version']}) valid={info['valid']} missing={len(info['missing_files'])}")
             return 0 if info["valid"] else 1
+        if args.action == "patch":
+            info = chrome_patch(args.target, args.selector, attrs=args.attr, remove_attrs=args.remove_attr,
+                                text=args.text, html=args.html, tag=args.tag, shot=args.shot,
+                                width=args.width, height=args.height, budget_ms=args.budget_ms,
+                                timeout_s=args.timeout_s, executable=args.executable, no_sandbox=args.no_sandbox)
+            if args.json:
+                print(json.dumps(info, ensure_ascii=False, indent=2))
+            elif args.dom:
+                sys.stdout.write(info["html"])
+            else:
+                cs = info["content_size"]
+                print(f"matched={info['matched']} {cs['width']}x{cs['height']} overflow={info['horizontal_overflow']}")
+            return 0
+        if args.action == "preview":
+            info = chrome_preview(args.target, out=args.out, width=args.width, height=args.height,
+                                  budget_ms=args.budget_ms, timeout_s=args.timeout_s,
+                                  executable=args.executable, no_sandbox=args.no_sandbox)
+            if args.json:
+                print(json.dumps(info, ensure_ascii=False, indent=2))
+            else:
+                cs = info["content_size"]
+                print(f"title={info['title']!r} {cs['width']}x{cs['height']} overflow={info['horizontal_overflow']} errors={info['error_count']}")
+            return 0
         if args.action == "shot":
             info = chrome_screenshot(args.target, out=args.out, width=args.width, height=args.height,
                                      budget_ms=args.budget_ms, timeout_s=args.timeout_s,
