@@ -1,12 +1,81 @@
 from __future__ import annotations
 
+import base64
+import contextlib
+import socket
 import json
+import os
+import struct
+import zlib
 import subprocess
 from pathlib import Path
 
 import pytest
 
 import btk
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def _png_chunk(kind: bytes, payload: bytes) -> bytes:
+    body = kind + payload
+    return struct.pack(">I", len(payload)) + body + struct.pack(">I", zlib.crc32(body) & 0xFFFFFFFF)
+
+
+def _minimal_png(width: int = 1, height: int = 1) -> bytes:
+    """Opaque white PNG that passes ``btk.png_dimensions``."""
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    raw = (b"\x00" + b"\xff\xff\xff" * width) * height
+    return btk.PNG_SIGNATURE + _png_chunk(b"IHDR", ihdr) + _png_chunk(b"IDAT", zlib.compress(raw)) + _png_chunk(b"IEND", b"")
+
+
+def _minimal_pdf() -> bytes:
+    """Tiny finished PDF with a terminal %%EOF (no pypdf dependency)."""
+    header = b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n"
+    objects = [
+        b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
+        b"2 0 obj\n<< /Type /Pages /Count 1 /Kids [3 0 R] >>\nendobj\n",
+        b"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>\nendobj\n",
+    ]
+    body = bytearray(header)
+    offsets = []
+    for obj in objects:
+        offsets.append(len(body))
+        body.extend(obj)
+    xref_at = len(body)
+    size = len(objects) + 1
+    body.extend(f"xref\n0 {size}\n".encode())
+    body.extend(b"0000000000 65535 f \n")
+    for offset in offsets:
+        body.extend(f"{offset:010d} 00000 n \n".encode())
+    body.extend(f"trailer\n<< /Size {size} /Root 1 0 R >>\nstartxref\n{xref_at}\n%%EOF\n".encode())
+    return bytes(body)
+
+
+class _FakeProc:
+    """Stand-in for Chromium: never exits unless ``exit`` is set."""
+
+    def __init__(self):
+        self.pid = 2**30  # unused; killpg should fail and fall through to terminate
+        self.returncode = None
+        self.stopped = False
+
+    def poll(self):
+        return self.returncode
+
+    def terminate(self):
+        self.returncode = -15
+        self.stopped = True
+
+    def kill(self):
+        self.returncode = -9
+        self.stopped = True
+
+    def wait(self, timeout=None):
+        if self.returncode is None:
+            self.returncode = -15
+            self.stopped = True
+        return self.returncode
 
 
 def test_chromium_target_accepts_urls_and_existing_files(tmp_path: Path) -> None:
@@ -20,6 +89,7 @@ def test_chromium_target_accepts_urls_and_existing_files(tmp_path: Path) -> None
 
 
 def test_chrome_cli_which_dom_shot_pdf_with_fake_binary(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.delenv("BTK_CHROMIUM_NO_SANDBOX", raising=False)
     fake = tmp_path / "fake-chrome"
     fake.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
     page = tmp_path / "page.html"
@@ -30,15 +100,21 @@ def test_chrome_cli_which_dom_shot_pdf_with_fake_binary(tmp_path: Path, monkeypa
             return subprocess.CompletedProcess(cmd, 0, "Chromium 158.0.0.0\n", "")
         if "--dump-dom" in cmd:
             return subprocess.CompletedProcess(cmd, 0, "<html><body><h1>hello</h1></body></html>", "")
-        for arg in cmd:
-            if arg.startswith("--screenshot="):
-                out = Path(arg.split("=", 1)[1])
-                out.write_bytes(b"\x89PNG\r\n\x1a\nfake")
-            elif arg.startswith("--print-to-pdf="):
-                out = Path(arg.split("=", 1)[1])
-                out.write_bytes(b"%PDF-1.4\n")
         return subprocess.CompletedProcess(cmd, 0, "", "")
 
+    commands = []
+    def fake_popen(cmd, **kwargs):
+        commands.append(cmd)
+        for arg in cmd:
+            if arg.startswith("--screenshot="):
+                Path(arg.split("=", 1)[1]).write_bytes(_minimal_png(640, 480))
+            elif arg.startswith("--print-to-pdf="):
+                Path(arg.split("=", 1)[1]).write_bytes(_minimal_pdf())
+        proc = _FakeProc()
+        proc.returncode = 0
+        return proc
+
+    monkeypatch.setattr(btk.subprocess, "Popen", fake_popen)
     monkeypatch.setattr(btk.subprocess, "run", fake_run)
 
     assert btk.main(["chrome", "which", "--executable", str(fake), "--json"]) == 0
@@ -52,12 +128,34 @@ def test_chrome_cli_which_dom_shot_pdf_with_fake_binary(tmp_path: Path, monkeypa
     shot = tmp_path / "shot.png"
     assert btk.main(["chrome", "shot", str(page), "--out", str(shot), "--width", "640", "--height", "480", "--executable", str(fake), "--json"]) == 0
     shot_out = json.loads(capsys.readouterr().out)
-    assert shot_out["width"] == 640 and shot_out["height"] == 480 and shot.read_bytes().startswith(b"\x89PNG")
+    assert shot_out["width"] == 640 and shot_out["height"] == 480 and btk.png_dimensions(shot.read_bytes()) == (640, 480)
+    assert shot_out["path"] == str(shot.resolve()) and shot_out["sha256"] == btk.hashlib.sha256(shot.read_bytes()).hexdigest()
 
     pdf = tmp_path / "out.pdf"
     assert btk.main(["chrome", "pdf", str(page), "--out", str(pdf), "--executable", str(fake), "--json"]) == 0
     pdf_out = json.loads(capsys.readouterr().out)
-    assert pdf_out["bytes"] > 0 and pdf.read_bytes().startswith(b"%PDF")
+    assert pdf_out["bytes"] > 0 and pdf_out["path"] == str(pdf.resolve())
+    btk.check_pdf(pdf.read_bytes())
+    assert "--no-sandbox" not in commands[0]
+    meta = btk.chrome_screenshot(str(page), out=shot, width=640, height=480, no_sandbox=True, budget_ms=100, executable=fake)
+    assert "--no-sandbox" in meta["argv"] and "--virtual-time-budget=100" in meta["argv"]
+    profiles = [next(arg.split("=", 1)[1] for arg in cmd if arg.startswith("--user-data-dir=")) for cmd in commands]
+    assert len(set(profiles)) == len(profiles) and not any(Path(path).exists() for path in profiles)
+
+    # A previous complete file must not satisfy a failed new capture.
+    stopped = []
+    def incomplete(cmd, **kwargs):
+        assert not shot.exists()
+        shot.write_bytes(btk.PNG_SIGNATURE)
+        proc = _FakeProc()
+        return proc
+    monkeypatch.setattr(btk.subprocess, "Popen", incomplete)
+    monkeypatch.setattr(btk, "_stop_chromium", lambda proc: stopped.append(proc))
+    ticks = iter((0.0, 2.0))
+    monkeypatch.setattr(btk.time, "monotonic", lambda: next(ticks))
+    with pytest.raises(TimeoutError, match="complete"):
+        btk.chrome_screenshot(str(page), out=shot, executable=fake, timeout_s=1)
+    assert len(stopped) == 1 and shot.read_bytes() == btk.PNG_SIGNATURE
 
 
 def test_chrome_cli_missing_executable_and_invalid_dimensions(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
@@ -84,13 +182,17 @@ def test_chrome_cdp_slices_eval_console_layout(tmp_path: Path, monkeypatch: pyte
 
     class FakeCdp:
         def __init__(self):
-            self.events = [
+            self.events = []
+            self.navigation_events = [
                 {"method": "Runtime.consoleAPICalled", "params": {"type": "log", "args": [{"value": "ok"}]}},
                 {"method": "Runtime.exceptionThrown", "params": {"exceptionDetails": {"text": "Uncaught ReferenceError"}}},
             ]
 
         def call(self, method: str, params: dict | None = None) -> dict:
             calls.append(method)
+            if method == "Page.navigate":
+                self.events.extend(self.navigation_events)
+                return {"frameId": "main", "loaderId": "loader"}
             if method == "Runtime.evaluate" and params["expression"] == "throw":
                 return {"exceptionDetails": {"text": "failure"}}
             if method == "Runtime.evaluate":
@@ -101,8 +203,10 @@ def test_chrome_cdp_slices_eval_console_layout(tmp_path: Path, monkeypatch: pyte
                 return {"metrics": [{"name": "Nodes", "value": 12}, {"name": "JSHeapUsedSize", "value": 1024}]}
             return {}
 
-        def wait_for_event(self, event_name: str, *, timeout_s: float) -> dict | None:
-            return {"method": event_name}
+        def wait_for_event(self, event_name: str, *, timeout_s: float, predicate=None) -> dict | None:
+            params = {"frameId": "main", "loaderId": "loader", "name": "load"}
+            assert predicate is None or predicate(params)
+            return {"method": event_name, "params": params}
 
         def drain_events(self, wait_s: float) -> None:
             return None
@@ -160,7 +264,8 @@ def test_chrome_cdp_slices_a11y_and_net(tmp_path: Path, monkeypatch: pytest.Monk
 
     class FakeCdp:
         def __init__(self):
-            self.events = [
+            self.events = []
+            self.navigation_events = [
                 {"method": "Network.requestWillBeSent", "params": {"requestId": "1", "type": "Document", "request": {"url": "file:///p.html", "method": "GET"}}},
                 {"method": "Network.responseReceived", "params": {"requestId": "1", "response": {"status": 200, "mimeType": "text/html"}}},
                 {"method": "Network.requestWillBeSent", "params": {"requestId": "2", "type": "Image", "request": {"url": "file:///x.png", "method": "GET"}}},
@@ -168,6 +273,9 @@ def test_chrome_cdp_slices_a11y_and_net(tmp_path: Path, monkeypatch: pytest.Monk
             ]
 
         def call(self, method: str, params: dict | None = None) -> dict:
+            if method == "Page.navigate":
+                self.events.extend(self.navigation_events)
+                return {"frameId": "main", "loaderId": "loader"}
             if method == "Accessibility.getFullAXTree":
                 return {"nodes": [
                     {"ignored": False, "role": {"value": "button"}, "name": {"value": "Go"}},
@@ -176,8 +284,10 @@ def test_chrome_cdp_slices_a11y_and_net(tmp_path: Path, monkeypatch: pytest.Monk
                 ]}
             return {}
 
-        def wait_for_event(self, event_name: str, *, timeout_s: float) -> dict | None:
-            return {"method": event_name}
+        def wait_for_event(self, event_name: str, *, timeout_s: float, predicate=None) -> dict | None:
+            params = {"frameId": "main", "loaderId": "loader", "name": "load"}
+            assert predicate is None or predicate(params)
+            return {"method": event_name, "params": params}
 
         def drain_events(self, wait_s: float) -> None:
             return None
@@ -204,21 +314,28 @@ def test_chrome_security_storage_and_ext(tmp_path: Path, monkeypatch: pytest.Mon
 
     class FakeCdp:
         def __init__(self):
-            self.events = [
-                {"method": "Security.securityStateChanged", "params": {"securityState": "secure"}},
-                {"method": "Network.responseReceived", "params": {"response": {"securityDetails": {
+            self.events = []
+            self.navigation_events = [
+                {"method": "Security.visibleSecurityStateChanged", "params": {"visibleSecurityState": {"securityState": "secure"}}},
+                {"method": "Network.responseReceived", "params": {"type": "Image", "frameId": "main", "loaderId": "loader", "response": {"url": "https://third.example/asset", "securityDetails": {"subjectName": "wrong"}}}},
+                {"method": "Network.responseReceived", "params": {"type": "Document", "frameId": "main", "loaderId": "loader", "response": {"url": page.as_uri(), "securityState": "secure", "securityDetails": {
                     "protocol": "TLS 1.3", "cipher": "AES_128_GCM", "subjectName": "example.com", "issuer": "CA"}}}},
             ]
 
         def call(self, method: str, params: dict | None = None) -> dict:
+            if method == "Page.navigate":
+                self.events.extend(self.navigation_events)
+                return {"frameId": "main", "loaderId": "loader"}
             if method == "Network.getCookies":
                 return {"cookies": [{"name": "sid", "domain": "example.com", "path": "/", "httpOnly": True, "secure": True, "sameSite": "Lax", "value": "secret"}]}
             if method == "Runtime.evaluate":
                 return {"result": {"value": {"localStorage": ["k1"], "sessionStorage": ["k2"]}}}
             return {}
 
-        def wait_for_event(self, event_name: str, *, timeout_s: float) -> dict | None:
-            return {"method": event_name}
+        def wait_for_event(self, event_name: str, *, timeout_s: float, predicate=None) -> dict | None:
+            params = {"frameId": "main", "loaderId": "loader", "name": "load"}
+            assert predicate is None or predicate(params)
+            return {"method": event_name, "params": params}
 
         def drain_events(self, wait_s: float) -> None:
             return None
@@ -232,6 +349,13 @@ def test_chrome_security_storage_and_ext(tmp_path: Path, monkeypatch: pytest.Mon
     assert btk.main(["chrome", "security", str(page), "--json"]) == 0
     sec = json.loads(capsys.readouterr().out)
     assert sec["security_state"] == "secure" and sec["certificate"]["protocol"] == "TLS 1.3"
+    assert sec["certificate"]["subject"] == "example.com" and sec["document_url"] == page.as_uri()
+    assert sec["security_state_source"] == "Security.visibleSecurityStateChanged"
+    client = FakeCdp()
+    client.events.extend(client.navigation_events[1:])
+    client.events[-1]["params"]["response"]["securityDetails"] = None
+    fallback = btk._observe_security({}, client, page.as_uri(), {"frameId": "main", "loaderId": "loader"})
+    assert fallback["security_state_source"] == "Network.responseReceived" and fallback["certificate"] is None
 
     assert btk.main(["chrome", "storage", str(page), "--json"]) == 0
     raw_stg = capsys.readouterr().out
@@ -257,13 +381,15 @@ def test_chrome_patch_and_preview(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
     import contextlib
     page = tmp_path / "page.html"
     page.write_text("<div id='box'>old</div>", encoding="utf-8")
-    fake_png = base64.b64encode(b"\x89PNG\r\n\x1a\npatched").decode("ascii")
+    fake_png = base64.b64encode(_minimal_png(390, 844)).decode("ascii")
 
     class FakeCdp:
         def __init__(self):
             self.events = []
 
         def call(self, method: str, params: dict | None = None) -> dict:
+            if method == "Page.navigate":
+                return {"frameId": "main", "loaderId": "loader"}
             if method == "Runtime.evaluate":
                 expr = (params or {}).get("expression", "")
                 if expr == "document.title":
@@ -275,8 +401,10 @@ def test_chrome_patch_and_preview(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
                 return {"data": fake_png}
             return {}
 
-        def wait_for_event(self, event_name: str, *, timeout_s: float) -> dict | None:
-            return {"method": event_name}
+        def wait_for_event(self, event_name: str, *, timeout_s: float, predicate=None) -> dict | None:
+            params = {"frameId": "main", "loaderId": "loader", "name": "load"}
+            assert predicate is None or predicate(params)
+            return {"method": event_name, "params": params}
 
         def drain_events(self, wait_s: float) -> None:
             return None
@@ -297,6 +425,257 @@ def test_chrome_patch_and_preview(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
     assert info["title"] == "Snippet" and info["horizontal_overflow"] is False and prev_png.read_bytes().startswith(b"\x89PNG")
 
 
+def _server_frame(payload: bytes, opcode=1, fin=True):
+    head = bytes([(0x80 if fin else 0) | opcode])
+    length = len(payload)
+    if length < 126:
+        return head + bytes([length]) + payload
+    if length < 65536:
+        return head + bytes([126]) + struct.pack("!H", length) + payload
+    return head + bytes([127]) + struct.pack("!Q", length) + payload
+
+
+@pytest.mark.parametrize("size,split", [(10, 1), (10, 4), (128, 3), (66000, 7), (66000, 20)])
+def test_cdp_drain_resumes_partial_frame(size, split):
+    # Construct only transport state; a connected socket replaces the HTTP handshake.
+    left, right = socket.socketpair()
+    with left, right:
+        left.settimeout(1)
+        client = btk._CdpLiteClient.__new__(btk._CdpLiteClient)
+        client._sock, client._buf, client._message_chunks = left, bytearray(), []
+        client._next_id, client.events = 0, []
+        event = {"method": "Example.event", "params": {"text": "x" * size}}
+        frame = _server_frame(json.dumps(event).encode())
+        right.sendall(frame[:split])
+        client.drain_events(0.01)
+        assert client.events == []
+        right.sendall(frame[split:] + _server_frame(b'{"id":1,"result":{"ok":true}}'))
+        assert client.call("Example.command") == {"ok": True}
+        assert client.events == [event]
+        assert left.gettimeout() == 1
+
+
+def test_cdp_drain_resumes_fragmented_message():
+    left, right = socket.socketpair()
+    with left, right:
+        left.settimeout(1)
+        client = btk._CdpLiteClient.__new__(btk._CdpLiteClient)
+        client._sock, client._buf, client._message_chunks = left, bytearray(), []
+        client._next_id, client.events = 0, []
+        right.sendall(_server_frame(b'{"method":"Example.', fin=False))
+        client.drain_events(0.01)
+        assert client.events == []
+        # Control frames can arrive between fragments.
+        right.sendall(_server_frame(b"ping", opcode=9) + _server_frame(b'event"}', opcode=0)
+                      + _server_frame(b'{"id":1,"result":{"ok":true}}'))
+        assert client.call("Example.command") == {"ok": True}
+        assert client.events == [{"method": "Example.event"}]
+
+
+@pytest.mark.parametrize(
+    "navigation,events,error",
+    [
+        ({"frameId": "main", "loaderId": "next"}, ["old", "child", "dom", "next"], None),
+        ({"frameId": "main", "loaderId": "next"}, ["old", "child", "dom"], "timed out"),
+        ({"frameId": "main", "errorText": "net::ERR_FAILED"}, [], "net::ERR_FAILED"),
+        ({"frameId": "main", "isDownload": True}, [], "download"),
+        ({}, [], "no frame ID"),
+        ({"frameId": "main"}, [], None),
+    ],
+)
+def test_cdp_navigation_matches_loader_and_releases_on_failure(monkeypatch, navigation, events, error):
+    calls = []
+    lifecycles = []
+
+    class FakeCdp:
+        events = []
+
+        def call(self, method, params=None):
+            calls.append(method)
+            if method == "Page.navigate":
+                return navigation
+            if method == "Runtime.evaluate":
+                return {"result": {"value": "ready"}}
+            return {}
+
+        def wait_for_event(self, event_name, *, timeout_s, predicate):
+            assert event_name == "Page.lifecycleEvent"
+            expected = {
+                "old": {"frameId": "main", "loaderId": "old", "name": "load"},
+                "child": {"frameId": "child", "loaderId": "next", "name": "load"},
+                "dom": {"frameId": "main", "loaderId": "next", "name": "DOMContentLoaded"},
+                "next": {"frameId": "main", "loaderId": "next", "name": "load"},
+            }
+            for name in events:
+                if predicate(expected[name]):
+                    assert name == "next"
+                    return {"method": event_name, "params": expected[name]}
+            return None
+
+        def drain_events(self, wait_s):
+            calls.append("drain")
+
+    @contextlib.contextmanager
+    def fake_open(**kwargs):
+        lifecycles.append("open")
+        try:
+            yield {}, FakeCdp()
+        finally:
+            lifecycles.append("close")
+
+    monkeypatch.setattr(btk, "_open_cdp_page", fake_open)
+    if error:
+        with pytest.raises(RuntimeError, match=error):
+            btk.chrome_eval("about:blank", "1", budget_ms=10)
+        assert "Runtime.evaluate" not in calls and "drain" not in calls
+    else:
+        assert btk.chrome_eval("about:blank", "1", budget_ms=10)["value"] == "ready"
+        assert calls[-2:] == ["drain", "Runtime.evaluate"]
+    assert calls.index("Page.setLifecycleEventsEnabled") < calls.index("Page.navigate")
+    assert lifecycles == ["open", "close"]
+
+
+def test_cdp_frames_are_opt_in_and_read_before_eval(monkeypatch, capsys):
+    calls = []
+    frame_tree = {
+        "frame": {"id": "random1", "url": "https://user:password@example.test/final?secret=token", "urlFragment": "#part", "loaderId": "random2"},
+        "childFrames": [{"frame": {"id": "random3", "url": "about:srcdoc", "name": "preview",
+                                  "mimeType": "text/html", "securityOrigin": "https://example.test"}}],
+    }
+
+    class FakeCdp:
+        events = []
+
+        def call(self, method, params=None):
+            calls.append(method)
+            if method == "Page.navigate":
+                return {"frameId": "main"}
+            if method == "Page.getFrameTree":
+                return {"frameTree": frame_tree}
+            if method == "Runtime.evaluate":
+                return {"result": {"value": "ok"}}
+            return {}
+
+        def drain_events(self, wait_s):
+            pass
+
+    @contextlib.contextmanager
+    def fake_open(**kwargs):
+        yield {"source": "fake"}, FakeCdp()
+
+    monkeypatch.setattr(btk, "_open_cdp_page", fake_open)
+    assert btk.main(["chrome", "inspect", "https://example.test/start", "--checks", "eval", "frames",
+                     "--expression", "'ok'"]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert list(result) == ["frames", "eval"]
+    frames = result["frames"]
+    assert frames["target"] == "https://example.test/start"
+    assert frames["document_url"] == "https://example.test/final"
+    assert frames["child_frames"] == 1 and frames["truncated"] is False
+    assert frames["items"] == [{
+        "name": "preview", "url": "about:srcdoc", "origin": "https://example.test",
+        "address": "frame:1>", "contents": "not_entered",
+    }]
+    assert "random" not in json.dumps(frames)
+    assert calls.count("Page.navigate") == 1
+    assert calls[-2:] == ["Page.getFrameTree", "Runtime.evaluate"]
+    assert "frames" not in btk._CHROME_DEFAULT_CHECKS
+
+
+def test_artifact_complete_rejects_header_only_png_and_pdf():
+    assert btk._chromium_artifact_complete("png", btk.PNG_SIGNATURE) is False
+    assert btk._chromium_artifact_complete("pdf", b"%PDF") is False
+    with pytest.raises(ValueError, match="header"):
+        btk.check_pdf(b"%PDF")
+
+
+def test_artifact_complete_accepts_finished_png_and_pdf():
+    png = _minimal_png()
+    pdf = _minimal_pdf()
+    assert btk._chromium_artifact_complete("png", png) is True
+    assert btk.png_dimensions(png) == (1, 1)
+    assert btk._chromium_artifact_complete("pdf", pdf) is True
+    btk.check_pdf(pdf)
+
+
+def test_check_pdf_rejects_eof_not_at_end():
+    with pytest.raises(ValueError, match="not at the end"):
+        btk.check_pdf(b"%PDF-1.4\n%%EOF\ntrailer-junk")
+
+
+def test_wait_artifact_header_only_times_out(tmp_path, monkeypatch):
+    path = tmp_path / "partial.png"
+    path.write_bytes(btk.PNG_SIGNATURE)
+    proc = _FakeProc()
+    monkeypatch.setattr(btk.time, "sleep", lambda _: None)
+    # Force a single deadline miss after a few polls by freezing monotonic after N calls.
+    ticks = {"n": 0}
+
+    def mono():
+        ticks["n"] += 1
+        return 0.0 if ticks["n"] < 4 else 100.0
+
+    monkeypatch.setattr(btk.time, "monotonic", mono)
+    with pytest.raises(TimeoutError, match="complete"):
+        btk._wait_chromium_artifact(path, "png", timeout=1, proc=proc)
+    assert proc.poll() is None
+    assert path.read_bytes() == btk.PNG_SIGNATURE
+
+
+def test_wait_artifact_progresses_from_partial_to_complete(tmp_path, monkeypatch):
+    path = tmp_path / "growing.png"
+    path.write_bytes(btk.PNG_SIGNATURE)
+    complete = _minimal_png()
+    proc = _FakeProc()
+    monkeypatch.setattr(btk.time, "sleep", lambda _: None)
+    polls = {"n": 0}
+    real_read = Path.read_bytes
+
+    def growing(self):
+        polls["n"] += 1
+        if polls["n"] >= 3:
+            self.write_bytes(complete)
+        return real_read(self)
+
+    monkeypatch.setattr(Path, "read_bytes", growing)
+    monkeypatch.setattr(btk.time, "monotonic", lambda: 0.0)
+    btk._wait_chromium_artifact(path, "png", timeout=5, proc=proc)
+    assert proc.poll() is None
+    assert btk._chromium_artifact_complete("png", path.read_bytes())
+
+
+def test_wait_artifact_corrupt_after_exit_raises(tmp_path, monkeypatch):
+    path = tmp_path / "bad.pdf"
+    path.write_bytes(b"%PDF-1.4\nnot finished")
+    proc = _FakeProc()
+    proc.returncode = 0  # already exited
+    monkeypatch.setattr(btk.time, "sleep", lambda _: None)
+    monkeypatch.setattr(btk.time, "monotonic", lambda: 0.0)
+    with pytest.raises(RuntimeError, match="incomplete"):
+        btk._wait_chromium_artifact(path, "pdf", timeout=5, proc=proc)
+
+
+def test_default_flags_omit_no_sandbox(monkeypatch):
+    monkeypatch.delenv("BTK_CHROMIUM_NO_SANDBOX", raising=False)
+    assert "--no-sandbox" not in btk._chromium_base_flags()
+    assert "--no-sandbox" in btk._chromium_base_flags(no_sandbox=True)
+
+
+@pytest.mark.browser
+def test_chromium_cli_screenshot_and_pdf(tmp_path):
+    url = (ROOT / "fixtures/index.html").as_uri()
+    png = Path(os.environ.get("BTK_CLI_PNG", tmp_path / "out.png"))
+    meta = btk.chrome_screenshot(url, out=png, width=1280, height=800)
+    assert png.is_file() and meta["width"] == 1280 and meta["height"] == 800
+    assert meta["sha256"] == __import__("hashlib").sha256(png.read_bytes()).hexdigest()
+    assert "--no-sandbox" not in meta["argv"]
+    pdf = tmp_path / "out.pdf"
+    pdf_meta = btk.chrome_pdf(url, out=pdf)
+    assert pdf.is_file()
+    btk.check_pdf(pdf.read_bytes())
+    assert pdf_meta["bytes"] > 0
+
+
 @pytest.mark.browser
 def test_chrome_cdp_slices_with_real_chromium(tmp_path: Path, capsys) -> None:
     """Compare the same fixture, viewport and budget in isolated measured commands."""
@@ -305,11 +684,16 @@ def test_chrome_cdp_slices_with_real_chromium(tmp_path: Path, capsys) -> None:
     page = tmp_path / "cdp.html"
     page.write_text(
         """<!doctype html>
-<meta charset="utf-8">
+<meta charset="utf-8"><link rel="icon" href="data:,">
 <style>html, body { margin: 0 } #wide { width: 900px; height: 40px }</style>
 <div id="wide">ready</div><button>Go</button>
 <img src="missing.png" alt="missing">
-<script>console.log("ready-log"); console.error("expected-error")</script>
+<script>
+document.cookie = "sid=secret-cookie-value; path=/; SameSite=Lax";
+localStorage.setItem("persistent", "secret-local-value");
+sessionStorage.setItem("session", "secret-session-value");
+console.log("ready-log"); console.error("expected-error");
+</script>
 """,
         encoding="utf-8",
     )
@@ -319,8 +703,8 @@ def test_chrome_cdp_slices_with_real_chromium(tmp_path: Path, capsys) -> None:
 import json, sys
 from unittest.mock import patch
 import btk
-checks = ("console", "net", "layout", "a11y", "eval")
-expression = '(() => { const el = document.querySelector("#wide"); const value = el.textContent; el.remove(); console.error("eval-only"); return value })()'
+checks = ("console", "net", "security", "layout", "a11y", "storage", "eval")
+expression = '(() => { const el = document.querySelector("#wide"); const value = el.textContent; el.remove(); localStorage.setItem("eval-only","x"); document.cookie="eval-only=x"; console.error("eval-only"); return value })()'
 def observe(selected):
     return btk.chrome_inspect(sys.argv[1], checks=selected, width=390, height=844,
                               budget_ms=300, role="button",
@@ -335,17 +719,19 @@ with patch("btk._open_cdp_page", wraps=btk._open_cdp_page) as launch:
     print(json.dumps({"launches": launch.call_count, "result": result}))
 """
     evidence = {}
-    for mode in ("independent", "shared"):
-        report = tmp_path / f"{mode}.json"
-        completed = subprocess.run(
-            [sys.executable, "-m", "btklib.nano_resources", str(report), "--",
-             sys.executable, "-c", script, str(page), mode],
-            check=True, capture_output=True, text=True, timeout=180,
-        )
-        data = json.loads(completed.stdout)
-        evidence[mode] = {**json.loads(report.read_text(encoding="utf-8")), **data}
+    with btk.serve_static(tmp_path) as origin:
+        url = f"{origin}/cdp.html"
+        for mode in ("independent", "shared"):
+            report = tmp_path / f"{mode}.json"
+            completed = subprocess.run(
+                [sys.executable, "-m", "btklib.nano_resources", str(report), "--",
+                 sys.executable, "-c", script, url, mode],
+                check=True, capture_output=True, text=True, timeout=180,
+            )
+            data = json.loads(completed.stdout)
+            evidence[mode] = {**json.loads(report.read_text(encoding="utf-8")), **data}
     independent, shared = (evidence[name]["result"] for name in ("independent", "shared"))
-    assert evidence["independent"]["launches"] == 5
+    assert evidence["independent"]["launches"] == 7
     assert evidence["shared"]["launches"] == 1
     for result in (independent, shared):
         assert result["eval"]["value"] == "ready"
@@ -357,7 +743,19 @@ with patch("btk._open_cdp_page", wraps=btk._open_cdp_page) as launch:
         assert result["layout"]["nodes"] > 0
         assert result["layout"]["js_heap_used_bytes"] > 0
         assert result["a11y"]["nodes"] == [{"role": "button", "name": "Go"}]
-        assert any(r["url"].endswith("missing.png") and r["failed"] for r in result["net"]["requests"])
+        assert any(r["url"].endswith("missing.png") and r["status"] == 404 for r in result["net"]["errors"])
+        security = result["security"]
+        assert security["document_url"] == url and security["certificate"] is None
+        assert security["security_state_source"] in ("Security.visibleSecurityStateChanged", "Network.responseReceived")
+        storage = result["storage"]
+        assert storage["document_url"] == url
+        assert storage["cookie_count"] == 1 and storage["cookies"][0]["name"] == "sid"
+        assert storage["cookies"][0]["value_bytes"] == len("secret-cookie-value")
+        assert storage["local_storage_keys"] == ["persistent"]
+        assert storage["session_storage_keys"] == ["session"]
+        assert "secret-" not in json.dumps(storage)
+    assert independent["security"] == shared["security"]
+    assert independent["storage"] == shared["storage"]
     for key in ("viewport", "content_size", "horizontal_overflow"):
         assert independent["layout"][key] == shared["layout"][key]
     assert independent["eval"]["value"] == shared["eval"]["value"]
@@ -376,3 +774,76 @@ with patch("btk._open_cdp_page", wraps=btk._open_cdp_page) as launch:
                for mode, row in evidence.items()}
     with capsys.disabled():
         print("CDP_COMPARISON " + json.dumps(receipt, sort_keys=True))
+
+
+@pytest.mark.browser
+def test_cdp_frames_storage_isolation_and_failure_cleanup(tmp_path, monkeypatch):
+    page = tmp_path / "page.html"
+    page.write_text("""<!doctype html><title>parent</title>
+<iframe name="preview" src="child.html"></iframe>
+<script>localStorage.setItem("initial", "value"); document.cookie = "sid=secret-fixture";</script>
+""", encoding="utf-8")
+    (tmp_path / "child.html").write_text("<!doctype html><title>child</title>", encoding="utf-8")
+    profiles, processes, clients = [], [], []
+    mkdtemp, popen, client_type = btk.tempfile.mkdtemp, btk.subprocess.Popen, btk._CdpLiteClient
+
+    def track_profile(*args, **kwargs):
+        profile = mkdtemp(*args, **kwargs)
+        if kwargs.get("prefix") == "btk-chromium-":
+            profiles.append(Path(profile))
+        return profile
+
+    def track_process(*args, **kwargs):
+        proc = popen(*args, **kwargs)
+        processes.append(proc)
+        return proc
+
+    def track_client(*args, **kwargs):
+        client = client_type(*args, **kwargs)
+        clients.append(client)
+        return client
+
+    monkeypatch.setattr(btk.tempfile, "mkdtemp", track_profile)
+    monkeypatch.setattr(btk.subprocess, "Popen", track_process)
+    monkeypatch.setattr(btk, "_CdpLiteClient", track_client)
+
+    with btk.serve_static(tmp_path) as base:
+        url = base + "/page.html"
+        checks = ("eval", "frames", "storage")
+        result = btk.chrome_inspect(url, checks=checks, expression="""
+(() => { localStorage.setItem("eval-only", "1"); document.cookie = "eval-only=1";
+         document.querySelector("iframe").remove(); return document.title; })()
+""")
+        assert list(result) == ["storage", "frames", "eval"]
+        assert result["eval"]["value"] == "parent"
+        assert result["frames"]["document_url"] == url
+        assert result["frames"]["child_frames"] == 1
+        child = result["frames"]["items"][0]
+        assert child["url"] == base + "/child.html"
+        assert child["name"] == "preview"
+        assert result["storage"]["local_storage_keys"] == ["initial"]
+        assert [c["name"] for c in result["storage"]["cookies"]] == ["sid"]
+        assert "secret-fixture" not in json.dumps(result["storage"])
+        fresh = btk.chrome_inspect(url, checks=("frames", "storage"))
+        assert fresh["storage"] == result["storage"]
+        assert fresh["frames"] == result["frames"]
+        patched = btk.chrome_patch(url, "iframe", tag="section", attrs=["data-state=patched"],
+                                   shot=tmp_path / "patch.png", width=390, height=844)
+        assert patched["matched"] == 1 and 'data-state="patched"' in patched["html"]
+        assert btk.png_dimensions((tmp_path / "patch.png").read_bytes()) == (390, 844)
+        assert patched["screenshot"]["sha256"] == btk.hashlib.sha256((tmp_path / "patch.png").read_bytes()).hexdigest()
+        preview = btk.chrome_preview("-", stdin_html="<title>preview</title><script>console.error('preview-error')</script>",
+                                     out=tmp_path / "preview.png", width=390, height=844)
+        assert preview["title"] == "preview" and preview["error_count"] == 1
+        assert btk.png_dimensions((tmp_path / "preview.png").read_bytes()) == (390, 844)
+        assert preview["screenshot"]["sha256"] == btk.hashlib.sha256((tmp_path / "preview.png").read_bytes()).hexdigest()
+        with pytest.raises(RuntimeError, match="JS exception"):
+            btk.chrome_inspect(url, checks=("frames", "eval"), expression="throw new Error('failure')")
+        with pytest.raises(RuntimeError, match="navigation failed"):
+            btk.chrome_inspect((tmp_path / "does-not-exist.html").as_uri(), checks=("frames",))
+
+    assert len(profiles) == len(clients) == 6
+    assert len(set(profiles)) == 6
+    assert all(not profile.exists() for profile in profiles)
+    assert all(proc.poll() is not None for proc in processes)
+    assert all(client._sock.fileno() == -1 for client in clients)

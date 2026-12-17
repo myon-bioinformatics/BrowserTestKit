@@ -15,7 +15,7 @@ kit is vendored: no btklib package is needed for these commands.
 """
 from __future__ import annotations
 
-import argparse, base64, binascii, contextlib, contextvars, hashlib, io, json, math, os, platform, re, shutil, socket, struct, subprocess, sys, tarfile, tempfile, time, urllib.parse, urllib.request
+import argparse, base64, binascii, contextlib, contextvars, hashlib, io, json, math, os, platform, re, shutil, signal, socket, struct, subprocess, sys, tarfile, tempfile, time, urllib.parse, urllib.request
 from html.parser import HTMLParser
 from pathlib import Path
 
@@ -3101,7 +3101,7 @@ def observe_page(*, url: str, browser_name: str, profile: str, headed: bool, cha
             sections = {
                 "dom": _section("cdp:DOM.getDocument", "truncated" if dom_truncated else "complete", {
                     "nodes": meta["dom_nodes"], "attribute_values": "id and data-testid only",
-                    "document_url": document_url, "title": title, "controls_sha256": controls_digest,
+                    "document_url": strip_userinfo(document_url), "title": title, "controls_sha256": controls_digest,
                 }),
                 "accessibility": _section("cdp:Accessibility.getFullAXTree", "complete", {
                     "nodes": meta["ax_nodes"], "names_sha256": names_digest,
@@ -4612,18 +4612,19 @@ def js_search_cli(argv):
 
 # ---- 🌐 headless Chromium slices (no Playwright required) -------------------------------
 
-def _resolve_chromium(executable: Path | None = None) -> dict:
+def resolve_chromium(executable: str | Path | None = None) -> dict:
     if executable is not None:
         exe = Path(executable)
         if not exe.is_file():
             raise FileNotFoundError(f"chromium executable not found: {exe}")
-        return {"source": "explicit", "path": str(exe)}
+        return {"source": "explicit", "path": str(exe.resolve())}
     found = find_browser("chromium", None)
     if found["path"]:
         return found
     for root in browser_roots():
-        for pattern, sub in (("chromium_headless_shell-*", "*/chrome-headless-shell*"),
-                             ("chromium-*", "*/chrome")):
+        for pattern, sub in (("chromium_headless_shell-*", "*/chrome-headless-shell"),
+                             ("chromium_headless_shell-*", "*/chrome-headless-shell.exe"),
+                             ("chromium-*", "*/chrome"), ("chromium-*", "*/chrome.exe")):
             candidates = sorted(root.glob(f"{pattern}/{sub}"), reverse=True)
             for cand in candidates:
                 if cand.is_file():
@@ -4649,14 +4650,55 @@ def _chromium_base_flags(*, no_sandbox: bool = False) -> list[str]:
         "--disable-background-networking",
         "--disable-sync",
     ]
-    if no_sandbox or os.environ.get("BTK_CHROMIUM_NO_SANDBOX") == "1" or Path("/.dockerenv").exists():
+    if no_sandbox or os.environ.get("BTK_CHROMIUM_NO_SANDBOX") == "1":
         flags.append("--no-sandbox")
     return flags
 
 
+@contextlib.contextmanager
+def _chromium_profile():
+    directory = Path(tempfile.mkdtemp(prefix="btk-chromium-"))
+    try:
+        yield directory
+    finally:
+        for attempt in range(10):
+            try:
+                shutil.rmtree(directory)
+                break
+            except FileNotFoundError:
+                break
+            except OSError:
+                if attempt == 9:
+                    raise
+                time.sleep(0.05 * (attempt + 1))
+
+
+def _stop_chromium(proc) -> None:
+    if proc.poll() is not None:
+        return
+    try:
+        if os.name == "posix":
+            os.killpg(proc.pid, signal.SIGTERM)
+        else:
+            proc.terminate()
+    except OSError:
+        proc.terminate()
+    try:
+        proc.wait(timeout=2)
+    except subprocess.TimeoutExpired:
+        try:
+            if os.name == "posix":
+                os.killpg(proc.pid, signal.SIGKILL)
+            else:
+                proc.kill()
+        except OSError:
+            proc.kill()
+        proc.wait(timeout=2)
+
+
 def _run_chromium(args: list[str], *, executable: Path | None = None, timeout_s: float = 30.0) -> tuple[dict, subprocess.CompletedProcess]:
-    resolved = _resolve_chromium(executable)
-    with tempfile.TemporaryDirectory(prefix="btk-chrome-") as profile_dir:
+    resolved = resolve_chromium(executable)
+    with _chromium_profile() as profile_dir:
         cmd = [resolved["path"], f"--user-data-dir={profile_dir}", *args]
         proc = subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=timeout_s)
     return resolved, proc
@@ -4664,7 +4706,7 @@ def _run_chromium(args: list[str], *, executable: Path | None = None, timeout_s:
 
 def chrome_which(executable: Path | None = None, *, timeout_s: float = 10.0) -> dict:
     """Locate an available Chromium / chrome-headless-shell executable and read its version."""
-    resolved = _resolve_chromium(executable)
+    resolved = resolve_chromium(executable)
     proc = subprocess.run([resolved["path"], "--version"], capture_output=True, text=True, errors="replace", timeout=timeout_s)
     if proc.returncode != 0:
         raise RuntimeError(proc.stderr.strip() or f"chromium --version exited with {proc.returncode}")
@@ -4697,6 +4739,91 @@ def chrome_dump_dom(
     return {**resolved, "target": url, "bytes": len(html.encode("utf-8")), "html": html}
 
 
+def check_pdf(data: bytes) -> None:
+    """Reject incomplete PDF evidence using its header and terminal EOF marker."""
+    if not isinstance(data, (bytes, bytearray, memoryview)):
+        raise TypeError("PDF data must be bytes")
+    raw = bytes(data)
+    if len(raw) < 16 or not raw.startswith(b"%PDF"):
+        raise ValueError("not a PDF header")
+    if b"%%EOF" not in raw:
+        raise ValueError("PDF missing %%EOF trailer")
+    if not raw.rstrip(b"\0\r\n\t ").endswith(b"%%EOF"):
+        raise ValueError("PDF %%EOF is not at the end")
+
+
+def _chromium_artifact_complete(kind: str, data: bytes) -> bool:
+    try:
+        if kind == "png":
+            png_dimensions(data)
+            return True
+        if kind == "pdf":
+            check_pdf(data)
+            return True
+    except ValueError:
+        return False
+    raise ValueError(f"unknown artifact kind: {kind}")
+
+
+def _wait_chromium_artifact(path: Path, kind: str, *, timeout: float, proc) -> None:
+    """Wait for a structurally complete file, stable across two reads while writing."""
+    deadline = time.monotonic() + timeout
+    previous = None
+    while time.monotonic() < deadline:
+        try:
+            data = path.read_bytes()
+        except OSError:
+            data = b""
+        complete = _chromium_artifact_complete(kind, data)
+        if proc.poll() is not None:
+            if complete and proc.returncode == 0:
+                return
+            raise RuntimeError(f"chromium exited {proc.returncode}; artifact incomplete or command failed: {path}")
+        if complete and data == previous:
+            return
+        previous = data if complete else None
+        time.sleep(0.05)
+    raise TimeoutError(f"chromium did not write a complete {path.name} within {timeout:.0f}s")
+
+
+def _capture_chromium(target: str, out: Path, *, kind: str, viewport=None, budget_ms=None,
+                      timeout_s=30.0, executable=None, no_sandbox=False) -> dict:
+    if (type(no_sandbox) is not bool or not math.isfinite(timeout_s) or timeout_s <= 0
+            or (budget_ms is not None and budget_ms < 0)):
+        raise ValueError("explicit boolean sandbox option, positive finite timeout and nonnegative budget required")
+    url = _chromium_target(target)
+    resolved = resolve_chromium(executable)
+    out = Path(out).resolve()
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.unlink(missing_ok=True)
+    flags = [*_chromium_base_flags(no_sandbox=no_sandbox), "--disable-dev-shm-usage"]
+    if kind == "png":
+        width, height = viewport
+        flags.extend(["--hide-scrollbars", f"--window-size={width},{height}", f"--screenshot={out}"])
+    else:
+        flags.extend([f"--print-to-pdf={out}", "--no-pdf-header-footer"])
+    if budget_ms is not None:
+        flags.append(f"--virtual-time-budget={int(budget_ms)}")
+    with _chromium_profile() as profile_dir:
+        cmd = [resolved["path"], f"--user-data-dir={profile_dir}", *flags, url]
+        proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                start_new_session=os.name == "posix")
+        try:
+            _wait_chromium_artifact(out, kind, timeout=timeout_s, proc=proc)
+        finally:
+            _stop_chromium(proc)
+    data = out.read_bytes()
+    if not _chromium_artifact_complete(kind, data):
+        raise RuntimeError(f"chromium artifact became incomplete: {out}")
+    result = {"kind": "screenshot" if kind == "png" else "pdf", "url": url, "path": str(out),
+              "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest(),
+              "executable": resolved, "argv": cmd}
+    if kind == "png":
+        actual_width, actual_height = png_dimensions(data)
+        result.update(width=actual_width, height=actual_height, viewport={"width": width, "height": height})
+    return result
+
+
 def chrome_screenshot(
     target: str,
     *,
@@ -4708,25 +4835,11 @@ def chrome_screenshot(
     executable: Path | None = None,
     no_sandbox: bool = False,
 ) -> dict:
-    """Capture one PNG screenshot via Chromium headless ``--screenshot`` without Playwright."""
-    if width < 1 or height < 1:
-        raise ValueError("width and height must be positive")
-    url = _chromium_target(target)
-    out_path = Path(out).resolve()
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    flags = [
-        *_chromium_base_flags(no_sandbox=no_sandbox),
-        f"--window-size={int(width)},{int(height)}",
-        f"--screenshot={out_path}",
-    ]
-    if budget_ms is not None:
-        flags.append(f"--virtual-time-budget={int(budget_ms)}")
-    flags.append(url)
-    resolved, proc = _run_chromium(flags, executable=executable, timeout_s=timeout_s)
-    if proc.returncode != 0 or not out_path.is_file() or out_path.stat().st_size == 0:
-        raise RuntimeError(proc.stderr.strip() or f"chromium --screenshot failed (exit {proc.returncode})")
-    return {**resolved, "target": url, "out": str(out_path), "bytes": out_path.stat().st_size,
-            "width": int(width), "height": int(height)}
+    """Capture a complete PNG with dimensions measured from the file."""
+    if type(width) is not int or type(height) is not int or min(width, height) < 1:
+        raise ValueError("width and height must be positive integers")
+    return _capture_chromium(target, out, kind="png", viewport=(width, height), budget_ms=budget_ms,
+                             timeout_s=timeout_s, executable=executable, no_sandbox=no_sandbox)
 
 
 def chrome_pdf(
@@ -4734,25 +4847,13 @@ def chrome_pdf(
     *,
     out: Path,
     budget_ms: int | None = None,
-    timeout_s: float = 30.0,
+    timeout_s: float = 45.0,
     executable: Path | None = None,
     no_sandbox: bool = False,
 ) -> dict:
-    """Render one PDF via Chromium headless ``--print-to-pdf`` without Playwright."""
-    url = _chromium_target(target)
-    out_path = Path(out).resolve()
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    flags = [
-        *_chromium_base_flags(no_sandbox=no_sandbox),
-        f"--print-to-pdf={out_path}",
-    ]
-    if budget_ms is not None:
-        flags.append(f"--virtual-time-budget={int(budget_ms)}")
-    flags.append(url)
-    resolved, proc = _run_chromium(flags, executable=executable, timeout_s=timeout_s)
-    if proc.returncode != 0 or not out_path.is_file() or out_path.stat().st_size == 0:
-        raise RuntimeError(proc.stderr.strip() or f"chromium --print-to-pdf failed (exit {proc.returncode})")
-    return {**resolved, "target": url, "out": str(out_path), "bytes": out_path.stat().st_size}
+    """Capture a complete PDF from Chromium's print path."""
+    return _capture_chromium(target, out, kind="pdf", budget_ms=budget_ms, timeout_s=timeout_s,
+                             executable=executable, no_sandbox=no_sandbox)
 
 
 class _CdpLiteClient:
@@ -4768,6 +4869,7 @@ class _CdpLiteClient:
         self._sock = socket.create_connection((host, port), timeout=timeout_s)
         self._sock.settimeout(timeout_s)
         self._buf = bytearray()
+        self._message_chunks: list[bytes] = []
         self._next_id = 0
         self.events: list[dict] = []
 
@@ -4803,15 +4905,12 @@ class _CdpLiteClient:
         with contextlib.suppress(OSError):
             self._sock.close()
 
-    def _read_exact(self, n: int) -> bytes:
+    def _fill(self, n: int) -> None:
         while len(self._buf) < n:
             chunk = self._sock.recv(max(4096, n - len(self._buf)))
             if not chunk:
                 raise RuntimeError("CDP WebSocket connection closed")
             self._buf.extend(chunk)
-        out = bytes(self._buf[:n])
-        del self._buf[:n]
-        return out
 
     def _send_frame(self, opcode: int, payload: bytes) -> None:
         length = len(payload)
@@ -4830,18 +4929,32 @@ class _CdpLiteClient:
         self._sock.sendall(bytes(header) + masked)
 
     def _recv_message(self) -> str:
-        chunks: list[bytes] = []
         while True:
-            b1, b2 = self._read_exact(2)
+            # A bounded event drain may time out in the middle of a frame.
+            # Consume nothing until the entire frame is buffered, and retain
+            # completed fragments across calls until FIN arrives.
+            self._fill(2)
+            b1, b2 = self._buf[:2]
             fin = bool(b1 & 0x80)
             opcode = b1 & 0x0F
             length = b2 & 0x7F
+            offset = 2
             if length == 126:
-                (length,) = struct.unpack("!H", self._read_exact(2))
+                offset += 2
+                self._fill(offset)
+                (length,) = struct.unpack("!H", self._buf[2:offset])
             elif length == 127:
-                (length,) = struct.unpack("!Q", self._read_exact(8))
-            mask = self._read_exact(4) if (b2 & 0x80) else None
-            data = self._read_exact(length)
+                offset += 8
+                self._fill(offset)
+                (length,) = struct.unpack("!Q", self._buf[2:offset])
+            mask = None
+            if b2 & 0x80:
+                self._fill(offset + 4)
+                mask = bytes(self._buf[offset:offset + 4])
+                offset += 4
+            self._fill(offset + length)
+            data = bytes(self._buf[offset:offset + length])
+            del self._buf[:offset + length]
             if mask is not None:
                 data = bytes(b ^ mask[i & 3] for i, b in enumerate(data))
             if opcode == 0x8:
@@ -4851,9 +4964,11 @@ class _CdpLiteClient:
                 continue
             if opcode == 0xA:
                 continue
-            chunks.append(data)
+            self._message_chunks.append(data)
             if fin:
-                return b"".join(chunks).decode("utf-8", errors="replace")
+                message = b"".join(self._message_chunks)
+                self._message_chunks.clear()
+                return message.decode("utf-8", errors="replace")
 
     def call(self, method: str, params: dict | None = None) -> dict:
         self._next_id += 1
@@ -4886,9 +5001,12 @@ class _CdpLiteClient:
         finally:
             self._sock.settimeout(prev_timeout)
 
-    def wait_for_event(self, event_name: str, *, timeout_s: float) -> dict | None:
+    def wait_for_event(self, event_name: str, *, timeout_s: float, predicate=None) -> dict | None:
+        def matches(ev):
+            return ev.get("method") == event_name and (predicate is None or predicate(ev.get("params", {})))
+
         for ev in self.events:
-            if ev.get("method") == event_name:
+            if matches(ev):
                 return ev
         deadline = time.monotonic() + timeout_s
         prev_timeout = self._sock.gettimeout()
@@ -4904,7 +5022,7 @@ class _CdpLiteClient:
                     return None
                 if "method" in msg:
                     self.events.append(msg)
-                    if msg.get("method") == event_name:
+                    if matches(msg):
                         return msg
         finally:
             self._sock.settimeout(prev_timeout)
@@ -4912,9 +5030,8 @@ class _CdpLiteClient:
 
 @contextlib.contextmanager
 def _open_cdp_page(*, executable: Path | None = None, no_sandbox: bool = False, timeout_s: float = 30.0):
-    resolved = _resolve_chromium(executable)
-    profile_dir = Path(tempfile.mkdtemp(prefix="btk-cdp-"))
-    try:
+    resolved = resolve_chromium(executable)
+    with _chromium_profile() as profile_dir:
         cmd = [
             resolved["path"],
             *_chromium_base_flags(no_sandbox=no_sandbox),
@@ -4923,7 +5040,8 @@ def _open_cdp_page(*, executable: Path | None = None, no_sandbox: bool = False, 
             "about:blank",
         ]
         with tempfile.TemporaryFile(mode="w+", encoding="utf-8", errors="replace") as stderr:
-            proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=stderr, text=True, errors="replace")
+            proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=stderr, text=True, errors="replace",
+                                    start_new_session=os.name == "posix")
             client = None
             try:
                 port_file = Path(profile_dir) / "DevToolsActivePort"
@@ -4960,35 +5078,50 @@ def _open_cdp_page(*, executable: Path | None = None, no_sandbox: bool = False, 
             finally:
                 if client is not None:
                     client.close()
-                if proc.poll() is None:
-                    proc.terminate()
-                    try:
-                        proc.wait(timeout=3.0)
-                    except subprocess.TimeoutExpired:
-                        proc.kill()
-                        proc.wait(timeout=3.0)
-    finally:
-        # Chromium helpers can briefly keep profile files alive after the
-        # browser parent exits. Retry the stdlib-only cleanup rather than
-        # leaking the profile or masking a successful CDP operation.
-        for attempt in range(10):
-            try:
-                shutil.rmtree(profile_dir)
-                break
-            except FileNotFoundError:
-                break
-            except OSError:
-                if attempt == 9:
-                    raise
-                time.sleep(0.05 * (attempt + 1))
+                _stop_chromium(proc)
 
 
-def _cdp_navigate(client: _CdpLiteClient, url: str, *, budget_ms: int | None = None, timeout_s: float = 30.0) -> None:
+def _cdp_navigate(client: _CdpLiteClient, url: str, *, budget_ms: int | None = None, timeout_s: float = 30.0) -> dict:
     client.call("Page.enable")
-    client.call("Page.navigate", {"url": url})
-    client.wait_for_event("Page.loadEventFired", timeout_s=min(timeout_s, 15.0))
+    client.call("Page.setLifecycleEventsEnabled", {"enabled": True})
+    # Exclude about:blank events replayed before the requested navigation.
+    client.events.clear()
+    navigation = client.call("Page.navigate", {"url": url})
+    if navigation.get("errorText"):
+        raise RuntimeError(f"Chromium navigation failed: {navigation['errorText']}")
+    if navigation.get("isDownload"):
+        raise RuntimeError("Chromium navigation started a download, not a document")
+    frame_id, loader_id = navigation.get("frameId"), navigation.get("loaderId")
+    if not frame_id:
+        raise RuntimeError("Chromium navigation returned no frame ID")
+    # A same-document navigation legitimately has no loaderId. For a new
+    # document, only its own main-frame load event establishes readiness.
+    if loader_id and client.wait_for_event(
+        "Page.lifecycleEvent", timeout_s=min(timeout_s, 15.0),
+        predicate=lambda params: (params.get("frameId") == frame_id
+                                  and params.get("loaderId") == loader_id
+                                  and params.get("name") == "load"),
+    ) is None:
+        raise RuntimeError("timed out waiting for Chromium document load")
     if budget_ms is not None and budget_ms > 0:
         client.drain_events(budget_ms / 1000.0)
+    return navigation
+
+
+def _cdp_viewport(client, width, height) -> None:
+    client.call("Emulation.setDeviceMetricsOverride", {
+        "width": int(width), "height": int(height), "deviceScaleFactor": 1, "mobile": False,
+    })
+
+
+def _cdp_png(client, out: Path) -> dict:
+    data = base64.b64decode(client.call("Page.captureScreenshot", {"format": "png"})["data"], validate=True)
+    width, height = png_dimensions(data)
+    out = Path(out).resolve()
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_bytes(data)
+    return {"path": str(out), "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest(),
+            "width": width, "height": height}
 
 
 def _observe_console(resolved, client, url) -> dict:
@@ -5054,43 +5187,59 @@ def _observe_net(resolved, client, url) -> dict:
             "requests": records, "errors": errors}
 
 
-def _observe_security(resolved, client, url) -> dict:
-    sec_state = "unknown"
-    cert: dict | None = None
+def _observe_security(resolved, client, url, navigation) -> dict:
+    visible_state = None
+    response = {}
+    frame_id = navigation.get("frameId")
+    loader_id = navigation.get("loaderId")
     for ev in client.events:
         method = ev.get("method")
         params = ev.get("params", {})
-        if method == "Security.securityStateChanged":
-            sec_state = params.get("securityState", sec_state)
-        elif method == "Network.responseReceived" and cert is None:
-            sd = params.get("response", {}).get("securityDetails")
-            if isinstance(sd, dict) and sd:
-                cert = {
-                    "protocol": sd.get("protocol", ""),
-                    "cipher": sd.get("cipher", ""),
-                    "subject": sd.get("subjectName", ""),
-                    "issuer": sd.get("issuer", ""),
-                    "san_list": sd.get("sanList", []),
-                    "valid_from": sd.get("validFrom"),
-                    "valid_to": sd.get("validTo"),
-                }
-    return {**resolved, "target": url, "security_state": sec_state, "certificate": cert}
+        if method == "Security.visibleSecurityStateChanged":
+            visible_state = params.get("visibleSecurityState", {}).get("securityState")
+        elif method == "Network.responseReceived" and params.get("type") == "Document":
+            candidate = params.get("response", {})
+            same_frame = params.get("frameId") == frame_id if frame_id else candidate.get("url") == url
+            if same_frame and (not loader_id or params.get("loaderId") == loader_id):
+                response = candidate
+    sd = response.get("securityDetails")
+    cert = None
+    if isinstance(sd, dict) and sd:
+        cert = {"protocol": sd.get("protocol", ""), "cipher": sd.get("cipher", ""),
+                "subject": sd.get("subjectName", ""), "issuer": sd.get("issuer", ""),
+                "san_list": sd.get("sanList", []), "valid_from": sd.get("validFrom"),
+                "valid_to": sd.get("validTo")}
+    # Modern Chromium sends visibleSecurityStateChanged; headless shell can
+    # instead expose only the document response's securityState. Do not use a
+    # subresource's certificate or equate a trustworthy loopback with TLS.
+    source = ("Security.visibleSecurityStateChanged" if visible_state and visible_state != "unknown"
+              else "Network.responseReceived" if response.get("securityState") else None)
+    state = visible_state if source == "Security.visibleSecurityStateChanged" else response.get("securityState", "unknown")
+    return {**resolved, "target": url, "security_state": state, "security_state_source": source,
+            "document_url": strip_userinfo(response["url"]) if response.get("url") else None, "certificate": cert}
 
 
-def _observe_layout(resolved, client, url, width, height) -> dict:
+def _cdp_geometry(client, width, height) -> dict:
     layout = client.call("Page.getLayoutMetrics")
-    perf = {m["name"]: m["value"] for m in client.call("Performance.getMetrics").get("metrics", [])}
     content = layout.get("cssContentSize") or layout.get("contentSize", {})
     viewport = layout.get("cssLayoutViewport") or layout.get("layoutViewport", {})
     content_w = float(content.get("width", 0.0))
     content_h = float(content.get("height", 0.0))
     client_w = float(viewport.get("clientWidth", width))
     return {
-        **resolved,
-        "target": url,
         "viewport": {"width": int(width), "height": int(height)},
         "content_size": {"width": content_w, "height": content_h},
         "horizontal_overflow": content_w > client_w,
+    }
+
+
+def _observe_layout(resolved, client, url, width, height) -> dict:
+    geometry = _cdp_geometry(client, width, height)
+    perf = {m["name"]: m["value"] for m in client.call("Performance.getMetrics").get("metrics", [])}
+    return {
+        **resolved,
+        "target": url,
+        **geometry,
         "nodes": int(perf.get("Nodes", 0)),
         "js_heap_used_bytes": int(perf.get("JSHeapUsedSize", 0)),
     }
@@ -5118,7 +5267,18 @@ def _observe_a11y(resolved, client, url, role_filter, limit) -> dict:
 
 
 def _observe_storage(resolved, client, url) -> dict:
-    raw_cookies = client.call("Network.getCookies", {"urls": [url]}).get("cookies", [])
+    js = (
+        "(() => {"
+        "const safe = (fn) => { try { return fn(); } catch (e) { return { error: String(e) }; } };"
+        "return {"
+        "  url: location.href,"
+        "  localStorage: safe(() => Object.keys(window.localStorage)),"
+        "  sessionStorage: safe(() => Object.keys(window.sessionStorage))"
+        "}; })()"
+    )
+    storage_val = _cdp_eval(client, js) or {}
+    document_url = storage_val.get("url", url)
+    raw_cookies = client.call("Network.getCookies", {"urls": [document_url]}).get("cookies", [])
     cookies = [
         {
             "name": c.get("name", ""),
@@ -5131,19 +5291,10 @@ def _observe_storage(resolved, client, url) -> dict:
         }
         for c in raw_cookies
     ]
-    js = (
-        "(() => {"
-        "const safe = (fn) => { try { return fn(); } catch (e) { return { error: String(e) }; } };"
-        "return {"
-        "  localStorage: safe(() => Object.keys(window.localStorage)),"
-        "  sessionStorage: safe(() => Object.keys(window.sessionStorage))"
-        "}; })()"
-    )
-    eval_res = client.call("Runtime.evaluate", {"expression": js, "returnByValue": True})
-    storage_val = eval_res.get("result", {}).get("value") or {}
     return {
         **resolved,
         "target": url,
+        "document_url": document_url,
         "cookie_count": len(cookies),
         "cookies": cookies,
         "local_storage_keys": storage_val.get("localStorage", []),
@@ -5151,7 +5302,7 @@ def _observe_storage(resolved, client, url) -> dict:
     }
 
 
-def _observe_eval(resolved, client, url, expression) -> dict:
+def _cdp_eval(client, expression):
     res = client.call("Runtime.evaluate", {
         "expression": expression,
         "returnByValue": True,
@@ -5160,11 +5311,32 @@ def _observe_eval(resolved, client, url, expression) -> dict:
     if "exceptionDetails" in res:
         desc = res["exceptionDetails"].get("exception", {}).get("description") or res["exceptionDetails"].get("text")
         raise RuntimeError(f"JS exception: {desc}")
-    return {**resolved, "target": url, "expression": expression, "value": res.get("result", {}).get("value")}
+    return res.get("result", {}).get("value")
+
+
+def _observe_eval(resolved, client, url, expression) -> dict:
+    return {**resolved, "target": url, "expression": expression, "value": _cdp_eval(client, expression)}
+
+
+def _observe_frames(resolved, client, url) -> dict:
+    """Use the existing observe frame-row projection without entering documents."""
+    tree = client.call("Page.getFrameTree")["frameTree"]
+    frame = tree["frame"]
+    items, truncated = frame_rows(tree)
+    return {
+        **resolved,
+        "target": url,
+        "document_url": strip_userinfo(frame["url"]),
+        "child_frames": max(0, _frame_count(tree) - 1),
+        "contents": "not_entered",
+        "items": items,
+        "truncated": truncated,
+    }
 
 
 # Passive event views precede CDP queries, and arbitrary JavaScript is always last.
-_CHROME_CHECKS = ("console", "net", "security", "layout", "a11y", "storage", "eval")
+_CHROME_DEFAULT_CHECKS = ("console", "net", "security", "layout", "a11y", "storage")
+_CHROME_CHECKS = (*_CHROME_DEFAULT_CHECKS, "frames", "eval")
 _CHROME_DOMAINS = {
     "console": ("Runtime", "Log"),
     "net": ("Network",),
@@ -5172,6 +5344,7 @@ _CHROME_DOMAINS = {
     "layout": ("Performance",),
     "a11y": ("Accessibility",),
     "storage": ("Network", "Runtime"),
+    "frames": (),  # Page is enabled by _cdp_navigate.
     "eval": ("Runtime",),
 }
 
@@ -5184,6 +5357,10 @@ def _chrome_observations(target, checks, *, viewport=None, expression=None, role
         raise ValueError("checks must be a nonempty selection of distinct Chromium observations")
     if ("eval" in checks) != (expression is not None):
         raise ValueError("eval requires an expression and an expression requires eval")
+    if not math.isfinite(timeout_s) or timeout_s <= 0:
+        raise ValueError("timeout-s must be finite and positive")
+    if budget_ms is not None and budget_ms < 0:
+        raise ValueError("budget-ms must be nonnegative")
     if "a11y" in checks and limit < 1:
         raise ValueError("limit must be positive")
     if viewport is not None and min(viewport) < 1:
@@ -5194,18 +5371,16 @@ def _chrome_observations(target, checks, *, viewport=None, expression=None, role
     with _open_cdp_page(executable=executable, no_sandbox=no_sandbox, timeout_s=timeout_s) as (resolved, client):
         if viewport is not None:
             width, height = viewport
-            client.call("Emulation.setDeviceMetricsOverride", {
-                "width": int(width), "height": int(height), "deviceScaleFactor": 1, "mobile": False,
-            })
+            _cdp_viewport(client, width, height)
         for domain in dict.fromkeys(domain for name in selected for domain in _CHROME_DOMAINS[name]):
             client.call(f"{domain}.enable")
-        _cdp_navigate(client, url, budget_ms=budget_ms, timeout_s=timeout_s)
+        navigation = _cdp_navigate(client, url, budget_ms=budget_ms, timeout_s=timeout_s)
         observers = {
             "console": _observe_console, "net": _observe_net, "security": _observe_security,
             "layout": _observe_layout, "a11y": _observe_a11y, "storage": _observe_storage,
-            "eval": _observe_eval,
+            "frames": _observe_frames, "eval": _observe_eval,
         }
-        extra = {"layout": viewport, "a11y": (role.strip().casefold(), limit), "eval": (expression,)}
+        extra = {"security": (navigation,), "layout": viewport, "a11y": (role.strip().casefold(), limit), "eval": (expression,)}
         result = {name: observers[name](resolved, client, url, *(extra.get(name) or ())) for name in selected}
         return result
 
@@ -5226,12 +5401,13 @@ def chrome_inspect(
 ) -> dict:
     """Observe one document at one viewport and budget, evaluating optional JS last.
 
-    Default: all passive checks, plus eval when an expression is supplied.
+    Default: console, net, security, layout, a11y and storage, plus optional eval.
+    Select frames explicitly for the currently attached page frame tree.
     Use independent calls for different URLs, viewports or observation budgets.
     Heap and timing counters describe the chosen measurement, and may vary by domain.
     """
     if checks is None:
-        checks = _CHROME_CHECKS if expression is not None else _CHROME_CHECKS[:-1]
+        checks = (*_CHROME_DEFAULT_CHECKS, "eval") if expression is not None else _CHROME_DEFAULT_CHECKS
     return _chrome_observations(target, checks, viewport=(width, height), expression=expression,
                                 role=role, limit=limit, budget_ms=budget_ms, timeout_s=timeout_s,
                                 executable=executable, no_sandbox=no_sandbox)
@@ -5458,40 +5634,18 @@ def chrome_patch(
         "})()"
     )
     with _open_cdp_page(executable=executable, no_sandbox=no_sandbox, timeout_s=timeout_s) as (resolved, client):
-        client.call("Emulation.setDeviceMetricsOverride", {
-            "width": int(width),
-            "height": int(height),
-            "deviceScaleFactor": 1,
-            "mobile": False,
-        })
+        _cdp_viewport(client, width, height)
         client.call("Runtime.enable")
         _cdp_navigate(client, url, budget_ms=budget_ms, timeout_s=timeout_s)
-        res = client.call("Runtime.evaluate", {"expression": js, "returnByValue": True})
-        if "exceptionDetails" in res:
-            desc = res["exceptionDetails"].get("exception", {}).get("description") or res["exceptionDetails"].get("text")
-            raise RuntimeError(f"JS exception: {desc}")
-        val = res.get("result", {}).get("value") or {}
-        layout = client.call("Page.getLayoutMetrics")
-        content = layout.get("cssContentSize") or layout.get("contentSize", {})
-        viewport = layout.get("cssLayoutViewport") or layout.get("layoutViewport", {})
-        content_w = float(content.get("width", 0.0))
-        content_h = float(content.get("height", 0.0))
-        client_w = float(viewport.get("clientWidth", width))
-        out_info: dict | None = None
-        if shot is not None:
-            shot_path = Path(shot).resolve()
-            shot_path.parent.mkdir(parents=True, exist_ok=True)
-            cap = client.call("Page.captureScreenshot", {"format": "png"})
-            shot_path.write_bytes(base64.b64decode(cap["data"]))
-            out_info = {"path": str(shot_path), "bytes": shot_path.stat().st_size}
+        val = _cdp_eval(client, js) or {}
+        geometry = _cdp_geometry(client, width, height)
+        out_info = _cdp_png(client, shot) if shot is not None else None
         return {
             **resolved,
             "target": url,
             "selector": selector,
             "matched": int(val.get("matched", 0)),
-            "viewport": {"width": int(width), "height": int(height)},
-            "content_size": {"width": content_w, "height": content_h},
-            "horizontal_overflow": content_w > client_w,
+            **geometry,
             "screenshot": out_info,
             "html": val.get("html", ""),
         }
@@ -5525,42 +5679,20 @@ def chrome_preview(
         resolved, client = stack.enter_context(
             _open_cdp_page(executable=executable, no_sandbox=no_sandbox, timeout_s=timeout_s)
         )
-        client.call("Emulation.setDeviceMetricsOverride", {
-            "width": int(width),
-            "height": int(height),
-            "deviceScaleFactor": 1,
-            "mobile": False,
-        })
+        _cdp_viewport(client, width, height)
         client.call("Runtime.enable")
+        client.call("Log.enable")
         _cdp_navigate(client, url, budget_ms=budget_ms, timeout_s=timeout_s)
-        title = client.call("Runtime.evaluate", {"expression": "document.title", "returnByValue": True}).get("result", {}).get("value", "")
-        layout = client.call("Page.getLayoutMetrics")
-        content = layout.get("cssContentSize") or layout.get("contentSize", {})
-        viewport = layout.get("cssLayoutViewport") or layout.get("layoutViewport", {})
-        content_w = float(content.get("width", 0.0))
-        content_h = float(content.get("height", 0.0))
-        client_w = float(viewport.get("clientWidth", width))
-        errors = [
-            ev.get("params", {}).get("exceptionDetails", {}).get("text", "error")
-            for ev in client.events
-            if ev.get("method") == "Runtime.exceptionThrown"
-            or (ev.get("method") == "Runtime.consoleAPICalled" and ev.get("params", {}).get("type") == "error")
-        ]
-        shot_info: dict | None = None
-        if out is not None:
-            out_path = Path(out).resolve()
-            out_path.parent.mkdir(parents=True, exist_ok=True)
-            cap = client.call("Page.captureScreenshot", {"format": "png"})
-            out_path.write_bytes(base64.b64decode(cap["data"]))
-            shot_info = {"path": str(out_path), "bytes": out_path.stat().st_size}
+        console = _observe_console(resolved, client, url)
+        title = _cdp_eval(client, "document.title")
+        geometry = _cdp_geometry(client, width, height)
+        shot_info = _cdp_png(client, out) if out is not None else None
         return {
             **resolved,
             "target": url,
             "title": str(title),
-            "viewport": {"width": int(width), "height": int(height)},
-            "content_size": {"width": content_w, "height": content_h},
-            "horizontal_overflow": content_w > client_w,
-            "error_count": len(errors),
+            **geometry,
+            "error_count": console["error_count"],
             "screenshot": shot_info,
         }
 
@@ -5822,7 +5954,7 @@ def chrome_cli(argv: list[str]) -> int:
         if args.json:
             print(json.dumps(info, ensure_ascii=False, indent=2))
         else:
-            print(f"{info['out']} ({info['bytes']} B)")
+            print(f"{info['path']} ({info['bytes']} B)")
         return 0
     except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as exc:
         sys.stderr.write(f"btk.py chrome: {exc}\n")

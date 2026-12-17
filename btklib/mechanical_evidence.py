@@ -24,6 +24,7 @@ import argparse
 import base64
 import hashlib
 import json
+import os
 import re
 import shutil
 import sys
@@ -31,7 +32,7 @@ import tempfile
 from pathlib import Path
 
 import btk
-from btklib import chromium_cli, route_trail
+from btklib import route_trail
 from btklib.image_backend import load_backend
 from btklib.vendor_sources import cli_args
 
@@ -262,9 +263,9 @@ def record(
         if pdf_out is not None:
             if paged_source_url is None:
                 raise ValueError("--pdf needs the original paged HTML url")
-            chromium_cli.print_pdf(
+            btk.chrome_pdf(
                 _absolute_url(paged_source_url, origin),
-                pdf_out,
+                out=pdf_out,
                 executable=executable,
                 no_sandbox=no_sandbox,
             )
@@ -272,12 +273,15 @@ def record(
             width, height = shot["viewport"]
             label = shot["label"]
             url = _absolute_url(shot["url"], origin)
-            png_path = (stills / f"{index + 1:02d}-{_safe(label)}-{width}x{height}.png") if stills else Path(
-                tempfile.mkstemp(prefix="btk-shot-", suffix=".png")[1]
-            )
+            if stills:
+                png_path = stills / f"{index + 1:02d}-{_safe(label)}-{width}x{height}.png"
+            else:
+                fd, filename = tempfile.mkstemp(prefix="btk-shot-", suffix=".png")
+                os.close(fd)
+                png_path = Path(filename)
             try:
-                meta = chromium_cli.screenshot(
-                    url, png_path, width=width, height=height, executable=executable,
+                meta = btk.chrome_screenshot(
+                    url, out=png_path, width=width, height=height, executable=executable,
                     no_sandbox=no_sandbox,
                 )
                 png = Path(meta["path"]).read_bytes()
@@ -313,7 +317,7 @@ def record(
         comment=f"BrowserTestKit mechanical_evidence {sha or 'unspecified'}",
     )
     out_gif.write_bytes(gif_bytes)
-    chromium = chromium_cli.resolve_chromium(executable)
+    chromium = btk.resolve_chromium(executable)
     receipt = {
         "schema": SCHEMA,
         "gif": out_gif.name,

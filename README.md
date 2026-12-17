@@ -69,18 +69,40 @@ python -m btklib.mechanical_evidence docs/evidence/mechanical.gif --serve . \
   --shot '🏠 fixture|/fixtures/index.html|800x600' --force
 ```
 
+Both the standalone `btk.py chrome shot/pdf` commands and mechanical GIF
+recording use the same Chromium capture implementation, a fresh temporary
+profile, structural artifact validation and actual PNG dimensions. The JSON
+capture receipt includes the file path, SHA-256 and executable identity.
+Sandbox disabling is explicit through `--no-sandbox` or
+`BTK_CHROMIUM_NO_SANDBOX=1`.
+
 For CDP observations of the same page, reuse a fresh Chromium session and one
 navigation via the standalone CLI. The JSON contains the selected observation
 records; console, network and security use the events captured before the other
 queries. Optional JavaScript evaluation runs last, so its side effects cannot
-change the earlier records. Use separate invocations for different viewports,
+change the earlier records. Security evidence identifies page-level state or the main document response;
+TLS metadata comes from that document response. Storage reports the final
+document URL and redacted cookies and storage keys.
+Use separate invocations for different viewports,
 URLs or settling budgets. Timing and heap counters may differ from isolated
-runs because enabled CDP domains have overhead.
+runs because enabled CDP domains have overhead. A new-document load is matched
+to the navigation's frame and loader IDs (not a preceding blank page or iframe).
+A failed navigation, download or missing load event fails the observation
+instead of returning an apparently successful inspection of the wrong document.
 
 ```bash
 python btk.py chrome inspect fixtures/index.html --width 390 --height 844 \
-  --checks console net layout a11y eval --expression 'document.title'
+  --checks console net layout a11y frames eval --expression 'document.title'
 ```
+
+The opt-in `frames` check uses the same bounded `frame_rows` projection
+as `btk observe`: actual document URL, child frame count, ordered frame
+addresses, names, evidence URLs (credentials, query and fragment omitted),
+origins, and truncation status. It omits transient
+Chromium IDs and does not enter child documents or enumerate out-of-process
+frames that are not visible to the attached page target. This is a browser
+observation, not static iframe parsing or a cross-origin interaction API.
+The default six passive checks are unchanged.
 
 `btklib/evidence_gif.py` is the shared recorder the other repositories use for their README GIFs: page × viewport × steps (⏺ `record` bursts, 🔍 `zoom` from one capture, 🔲 `frame` marks in a colour and shape, with callouts, numbers and a spotlight; 🎬 `overlay` shows PySaiyanWeBoo's capture overlay — ● LIVE, step n/m, elapsed time, detection, 🎲 seed and 2x2 views the kit shoots — hidden for every still; 📸 `--stills` PNGs for slides), captioned in Meiryo, in Chromium, Firefox or WebKit. Only screenshots cross the socket (identical ones skipped, ⏺ `clip` sends just the element); PySaiyanWeBoo's `gif.js` does palette, delta frames and LZW in the browser — no Pillow — under `--colors` / `--max-bytes` / `--max-frames`. Network refused and listed (`external`), pinned CDN assets answered locally with `--map PREFIX=DIR`. See [docs/screenshot-evidence.md](docs/screenshot-evidence.md#readme-gif-evidence-toolsevidence_gifpy).
 
