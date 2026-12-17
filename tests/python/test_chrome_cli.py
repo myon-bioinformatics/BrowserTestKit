@@ -941,3 +941,65 @@ def test_preview_batch_final_html_and_geometry(tmp_path, monkeypatch):
     assert result["pixels"]["same_size"] and result["pixels"]["differs"]
     assert Path(result["geometry_overlay"]).is_file()
     assert 'opacity="0.5"' in Path(result["pixel_overlay"]).read_text(encoding="utf-8")
+
+
+@pytest.mark.browser
+def test_preview_batch_matches_independent_and_disposes_contexts(tmp_path, monkeypatch, capsys):
+    """Same-origin documents must not share storage, DOM, error events or navigation order."""
+    (tmp_path / "write.html").write_text("""<!doctype html><meta charset=utf-8>
+<title>write</title><style>body { margin: 0 } #wide { width: 900px; height: 40px }</style>
+<script>
+if (localStorage.getItem('previous') || sessionStorage.getItem('previous') ||
+    document.cookie.includes('previous=')) console.error('contamination');
+localStorage.setItem('previous', 'x'); sessionStorage.setItem('previous', 'x');
+document.cookie = 'previous=x; path=/'; console.error('expected');
+</script><div id="wide">write</div>""", encoding="utf-8")
+    (tmp_path / "read.html").write_text("""<!doctype html><meta charset=utf-8><title>read</title>
+<script>
+if (localStorage.getItem('previous') || sessionStorage.getItem('previous') ||
+    document.cookie.includes('previous=')) { document.title = 'contaminated'; console.error('leak'); }
+</script>""", encoding="utf-8")
+    processes, clients, disposed = [], [], []
+    original_popen, original_client = btk.subprocess.Popen, btk._CdpLiteClient
+
+    def popen(cmd, *args, **kwargs):
+        proc = original_popen(cmd, *args, **kwargs)
+        if "--remote-debugging-port=0" in cmd:
+            processes.append(proc)
+        return proc
+
+    class TrackedClient(original_client):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            clients.append(self)
+
+        def call(self, method, params=None):
+            result = super().call(method, params)
+            if method == "Target.disposeBrowserContext":
+                disposed.append(params["browserContextId"])
+            return result
+
+    monkeypatch.setattr(btk.subprocess, "Popen", popen)
+    monkeypatch.setattr(btk, "_CdpLiteClient", TrackedClient)
+    with btk.serve_static(tmp_path) as base:
+        targets = [base + "/write.html", base + "/read.html", base + "/write.html"]
+        options = dict(width=390, height=844, budget_ms=50)
+        independent = [btk.chrome_preview(target, **options) for target in targets]
+        assert len(processes) == 3
+        batch = btk.chrome_preview_batch(targets, **options)
+        assert batch == independent
+        assert len(processes) == 4
+        assert [row["title"] for row in batch] == ["write", "read", "write"]
+        assert [row["error_count"] for row in batch] == [1, 0, 1]
+        assert [row["horizontal_overflow"] for row in batch] == [True, False, True]
+        assert len(disposed) == len(set(disposed)) == 3
+        with pytest.raises(RuntimeError, match="navigation failed"):
+            btk.chrome_preview_batch([targets[0], (tmp_path / "absent.html").as_uri(), targets[1]], **options)
+        assert len(processes) == 5 and len(disposed) == 5
+        # Invalid batch inputs are rejected before creating a browser.
+        with pytest.raises(ValueError, match="stdin"):
+            btk.chrome_preview_batch(["-", targets[0]])
+        assert len(processes) == 5
+
+    assert all(proc.poll() is not None for proc in processes)
+    assert all(client._sock.fileno() == -1 for client in clients)
