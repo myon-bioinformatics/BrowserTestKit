@@ -415,6 +415,19 @@ def side_by_side_svg(image_a, image_b, *, left_label: str = "前", right_label: 
     )
 
 
+def overlay_svg(image_a, image_b) -> str:
+    """Aligned 1:1 preview images; the candidate is rendered at 50% opacity."""
+    if image_a.size != image_b.size or min(image_a.size) <= 0:
+        raise ValueError("overlay requires equal positive image dimensions")
+    width, height = map(_svg_number, image_a.size)
+    first = image_a.to_base64(data_uri=True)
+    second = image_b.to_base64(data_uri=True)
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" '
+            f'viewBox="0 0 {width} {height}">'
+            f'<image href="{first}" width="{width}" height="{height}"/>'
+            f'<image href="{second}" width="{width}" height="{height}" opacity="0.5"/></svg>')
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("a")

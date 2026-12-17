@@ -50,6 +50,29 @@ def _positive_box(box) -> bool:
             and box["width"] > 0 and box["height"] > 0)
 
 
+def _box_intersection(a, b):
+    x, y = max(a["x"], b["x"]), max(a["y"], b["y"])
+    return {"x": x, "y": y, "width": max(0, min(a["x"] + a["width"], b["x"] + b["width"]) - x),
+            "height": max(0, min(a["y"] + a["height"], b["y"] + b["height"]) - y)}
+
+
+def rectangle_agreement(reference, candidate):
+    """Raw CSS-box agreement; absent or zero-area rectangles remain unknown."""
+    if not (_positive_box(reference) and _positive_box(candidate)):
+        return {"status": "unobserved", "iou": None, "reference_coverage": None,
+                "candidate_coverage": None, "max_edge_delta": None}
+    intersection = _box_intersection(reference, candidate)
+    area = intersection["width"] * intersection["height"]
+    a = reference["width"] * reference["height"]
+    b = candidate["width"] * candidate["height"]
+    if not all(math.isfinite(n) and n > 0 for n in (a, b, a + b - area)):
+        raise ValueError("box areas must be finite and positive")
+    edges = lambda r: (r["x"], r["y"], r["x"] + r["width"], r["y"] + r["height"])
+    return {"status": "observed", "iou": area / (a + b - area),
+            "reference_coverage": area / a, "candidate_coverage": area / b,
+            "max_edge_delta": max(abs(x - y) for x, y in zip(edges(reference), edges(candidate)))}
+
+
 def contains_box(outer: dict, inner: dict, *, tolerance: float = .5) -> bool:
     """Test positive finite screen-space rectangles with an explicit edge tolerance."""
     if not math.isfinite(tolerance) or tolerance < 0:
@@ -461,13 +484,10 @@ def _overlap_matches_event(witness, event):
         if len(matches) != 1 or not _positive_box(matches[0]):
             return False
         pair.append(matches[0])
-    a, b = pair
-    x, y = max(a["x"], b["x"]), max(a["y"], b["y"])
-    width = min(a["x"] + a["width"], b["x"] + b["width"]) - x
-    height = min(a["y"] + a["height"], b["y"] + b["height"]) - y
-    return (width > .5 and height > .5
+    intersection = _box_intersection(*pair)
+    return (intersection["width"] > .5 and intersection["height"] > .5
             and all(math.isclose(witness[key], value, rel_tol=0, abs_tol=1e-6)
-                    for key, value in (("x", x), ("y", y), ("width", width), ("height", height))))
+                    for key, value in intersection.items()))
 
 
 def evaluate_layout_checkpoint(receipt, *, allow_overlap=False, within=None, local_scroll=None) -> dict:
@@ -854,12 +874,90 @@ def click_check(page, config: dict, touch: bool) -> dict:
             'before': before, 'after': after, 'input': 'touch' if touch else 'mouse', 'point': [x, y]}
 
 
+def preview_agreement(reference, candidate, selectors, *, site_roots=None, width=1280, height=720,
+                      budget_ms=200, timeout_s=30, executable=None, no_sandbox=False, output_dir=None,
+                      pixels=False):
+    """Compare named final-HTML regions, with separate CSS selectors per document.
+
+    Geometry is observational, not a clickability or content-equivalence verdict.
+    Optional screenshot evidence and pixel comparison reuse existing BTK providers.
+    """
+    import btk
+    if (not isinstance(selectors, dict) or not selectors or
+            any(not isinstance(k, str) or not k.strip() or not isinstance(v, (list, tuple))
+                or len(v) != 2 or not all(isinstance(x, str) and x.strip() for x in v)
+                for k, v in selectors.items())):
+        raise ValueError("selectors must map semantic names to [reference CSS, candidate CSS]")
+    if pixels and output_dir is None:
+        raise ValueError("pixel comparison requires an evidence directory")
+    expressions = []
+    for i in range(2):
+        css = list(dict.fromkeys(v[i] for v in selectors.values()))
+        cfg = {"elements": css, "targets": []}
+        expressions.append(f"({LAYOUT_JS})({json.dumps(cfg)})")
+    before, after = btk.chrome_preview_batch(
+        [reference, candidate], site_roots=site_roots, width=width, height=height,
+        budget_ms=budget_ms, timeout_s=timeout_s, executable=executable, no_sandbox=no_sandbox,
+        output_dir=output_dir if pixels else None, expressions=expressions)
+    def observed_box(receipt, selector):
+        result = receipt["observation"]
+        if f"invisible:{selector}" in result["failed"]:
+            return None
+        boxes = [box for box in result["boxes"] if box["selector"] == selector]
+        return boxes[0] if len(boxes) == 1 else None
+    rows = []
+    for name, (a, b) in selectors.items():
+        first, second = observed_box(before, a), observed_box(after, b)
+        rows.append({"name": name, "reference": first, "candidate": second,
+                     **rectangle_agreement(first, second)})
+    result = {"coordinate_space": "viewport CSS pixels", "viewport": {"width": width, "height": height},
+              "reference": before, "candidate": after, "regions": rows}
+    if output_dir is not None:
+        from btklib.element_overlay import check_mark, mark_svg
+        out = Path(output_dir)
+        out.mkdir(parents=True, exist_ok=True)
+        marks = []
+        for field, color in (("reference", "#2563eb"), ("candidate", "#dc2626")):
+            for row in rows:
+                if _positive_box(row[field]):
+                    marks.append({"box": row[field], **check_mark({"color": color, "width": 4 if field == "reference" else 2, "pad": 0})})
+        overlay = out / "geometry-overlay.svg"
+        overlay.write_text(mark_svg(marks, (width, height)), encoding="utf-8")
+        result["geometry_overlay"] = str(overlay)
+    if pixels:
+        from btklib.image_diff import compare, load, overlay_svg
+        first, second = load(before["screenshot"]["path"]), load(after["screenshot"]["path"])
+        result["pixels"] = compare(first, second)
+        if result["pixels"]["same_size"]:
+            overlay = Path(output_dir) / "pixel-overlay.svg"
+            overlay.write_text(overlay_svg(first, second), encoding="utf-8")
+            result["pixel_overlay"] = str(overlay)
+    return result
+
+
 def main(argv=None):
     import argparse
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('adapter', nargs='?', help='validate a btk-platform-adapter/1 JSON file')
+    parser.add_argument('--preview', nargs=2, metavar=('BEFORE', 'AFTER'), help='compare built HTML')
+    parser.add_argument('--selectors', type=Path, help='JSON mapping names to pairs of CSS selectors')
+    parser.add_argument('--site-roots', nargs=2, type=Path, metavar=('BEFORE_ROOT', 'AFTER_ROOT'))
+    parser.add_argument('--output-dir', type=Path)
+    parser.add_argument('--width', type=int, default=1280)
+    parser.add_argument('--height', type=int, default=720)
+    parser.add_argument('--pixels', action='store_true')
+    parser.add_argument('--executable', type=Path)
+    parser.add_argument('--no-sandbox', action='store_true')
     args = parser.parse_args(argv)
-    if args.adapter:
+    if args.preview:
+        if not args.selectors or args.adapter:
+            parser.error('--preview requires --selectors and no adapter')
+        result = preview_agreement(*args.preview, json.loads(args.selectors.read_text(encoding='utf-8')),
+                                   site_roots=args.site_roots, width=args.width, height=args.height,
+                                   output_dir=args.output_dir, pixels=args.pixels, executable=args.executable,
+                                   no_sandbox=args.no_sandbox)
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+    elif args.adapter:
         config = load_adapter(args.adapter)
         print(config['id'])
     return 0

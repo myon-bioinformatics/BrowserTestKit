@@ -4861,6 +4861,7 @@ class _CdpLiteClient:
 
     def __init__(self, ws_url: str, *, timeout_s: float = 30.0) -> None:
         parsed = urllib.parse.urlparse(ws_url)
+        self.ws_url = ws_url
         host = parsed.hostname or "127.0.0.1"
         port = parsed.port or 80
         path = parsed.path or "/"
@@ -5029,7 +5030,8 @@ class _CdpLiteClient:
 
 
 @contextlib.contextmanager
-def _open_cdp_page(*, executable: Path | None = None, no_sandbox: bool = False, timeout_s: float = 30.0):
+def _open_cdp_page(*, executable: Path | None = None, no_sandbox: bool = False, timeout_s: float = 30.0,
+                   browser: bool = False):
     resolved = resolve_chromium(executable)
     with _chromium_profile() as profile_dir:
         cmd = [
@@ -5063,12 +5065,16 @@ def _open_cdp_page(*, executable: Path | None = None, no_sandbox: bool = False, 
                 ws_url = None
                 while time.monotonic() < deadline and ws_url is None:
                     with contextlib.suppress(OSError):
-                        with urllib.request.urlopen(f"http://127.0.0.1:{port}/json/list", timeout=2.0) as resp:
+                        endpoint = "version" if browser else "list"
+                        with urllib.request.urlopen(f"http://127.0.0.1:{port}/json/{endpoint}", timeout=2.0) as resp:
                             targets = json.loads(resp.read().decode("utf-8"))
-                            for item in targets:
-                                if item.get("type") == "page" and item.get("webSocketDebuggerUrl"):
-                                    ws_url = item["webSocketDebuggerUrl"]
-                                    break
+                            if browser:
+                                ws_url = targets.get("webSocketDebuggerUrl")
+                            else:
+                                for item in targets:
+                                    if item.get("type") == "page" and item.get("webSocketDebuggerUrl"):
+                                        ws_url = item["webSocketDebuggerUrl"]
+                                        break
                     if ws_url is None:
                         time.sleep(0.05)
                 if ws_url is None:
@@ -5679,22 +5685,101 @@ def chrome_preview(
         resolved, client = stack.enter_context(
             _open_cdp_page(executable=executable, no_sandbox=no_sandbox, timeout_s=timeout_s)
         )
-        _cdp_viewport(client, width, height)
-        client.call("Runtime.enable")
-        client.call("Log.enable")
-        _cdp_navigate(client, url, budget_ms=budget_ms, timeout_s=timeout_s)
-        console = _observe_console(resolved, client, url)
-        title = _cdp_eval(client, "document.title")
-        geometry = _cdp_geometry(client, width, height)
-        shot_info = _cdp_png(client, out) if out is not None else None
-        return {
-            **resolved,
-            "target": url,
-            "title": str(title),
-            **geometry,
-            "error_count": console["error_count"],
-            "screenshot": shot_info,
-        }
+        return _preview_document(resolved, client, url, out=out, width=width, height=height,
+                                 budget_ms=budget_ms, timeout_s=timeout_s)
+
+
+def _preview_document(resolved, client, url, *, out, width, height, budget_ms, timeout_s,
+                      expression=None):
+    _cdp_viewport(client, width, height)
+    client.call("Runtime.enable")
+    client.call("Log.enable")
+    _cdp_navigate(client, url, budget_ms=budget_ms, timeout_s=timeout_s)
+    # Font loading is not necessarily complete at the load event.
+    _cdp_eval(client, "document.fonts.ready.then(() => true)")
+    title = _cdp_eval(client, "document.title")
+    geometry = _cdp_geometry(client, width, height)
+    shot_info = _cdp_png(client, out) if out is not None else None
+    console = _observe_console(resolved, client, url)
+    result = {**resolved, "target": url, "title": str(title), **geometry,
+              "error_count": console["error_count"], "screenshot": shot_info}
+    if expression is not None:
+        result["observation"] = _cdp_eval(client, expression)
+    return result
+
+
+@contextlib.contextmanager
+def _isolated_preview_page(browser, *, timeout_s):
+    """A fresh browser context per input, without launching another Chromium."""
+    context_id = browser.call("Target.createBrowserContext")["browserContextId"]
+    try:
+        target = browser.call("Target.createTarget", {
+            "url": "about:blank", "browserContextId": context_id,
+        })["targetId"]
+        origin = urllib.parse.urlsplit(browser.ws_url)
+        endpoint = urllib.parse.urlunsplit((origin.scheme, origin.netloc,
+                                            "/devtools/page/" + target, "", ""))
+        with contextlib.closing(_CdpLiteClient(endpoint, timeout_s=timeout_s)) as client:
+            yield client
+    finally:
+        browser.call("Target.disposeBrowserContext", {"browserContextId": context_id})
+
+
+def chrome_preview_batch(targets, *, site_root=None, site_roots=None, output_dir=None, width=1280, height=720,
+                         budget_ms=200, timeout_s=30.0, executable=None, no_sandbox=False,
+                         expressions=None):
+    """Preview final HTML files/URLs in one Chromium, isolated per document.
+
+    With site_root, serve unmodified build outputs over loopback so relative
+    paths, modules, and root-relative assets resolve as in publication.
+    Optional expressions run last; observation failures are not passed through
+    as successful empty results. Screenshots are opt-in.
+    """
+    if isinstance(targets, (str, bytes)) or not isinstance(targets, (list, tuple)) or not targets:
+        raise ValueError("provide a nonempty sequence of HTML files or URLs")
+    if type(width) is not int or type(height) is not int or min(width, height) < 1:
+        raise ValueError("width and height must be positive integers")
+    if expressions is not None and (not isinstance(expressions, (tuple, list))
+                                    or len(expressions) != len(targets)
+                                    or any(e is not None and not isinstance(e, str) for e in expressions)):
+        raise ValueError("expressions must align with targets")
+    if site_roots is not None and (site_root is not None or not isinstance(site_roots, (list, tuple))
+                                   or len(site_roots) != len(targets)):
+        raise ValueError("site_roots must align with targets and replace site_root")
+    prepared = []
+    for i, target in enumerate(targets):
+        if str(target) == "-":
+            raise ValueError("batch inputs must be final files or URLs, not stdin")
+        directory = site_roots[i] if site_roots is not None else site_root
+        root = Path(directory).resolve(strict=True) if directory is not None else None
+        if root is None:
+            prepared.append((None, _chromium_target(str(target)), None))
+        else:
+            path = Path(target).resolve(strict=True)
+            if not path.is_file():
+                raise ValueError("preview target must be a regular file")
+            prepared.append((root, urllib.parse.quote(path.relative_to(root).as_posix(), safe="/"), path))
+    with contextlib.ExitStack() as stack:
+        bases = {root: stack.enter_context(serve_static(root)) for root in dict.fromkeys(
+            root for root, _, _ in prepared if root is not None)}
+        resolved, browser = stack.enter_context(_open_cdp_page(
+            executable=executable, no_sandbox=no_sandbox, timeout_s=timeout_s, browser=True))
+        rows = []
+        for i, (root, target, local_file) in enumerate(prepared):
+            url = bases[root] + "/" + target if root is not None else target
+            out = Path(output_dir) / f"{i:04d}.png" if output_dir is not None else None
+            digest = hashlib.sha256(local_file.read_bytes()).hexdigest() if local_file is not None else None
+            with _isolated_preview_page(browser, timeout_s=timeout_s) as client:
+                row = _preview_document(
+                    resolved, client, url, out=out, width=width, height=height,
+                    budget_ms=budget_ms, timeout_s=timeout_s,
+                    expression=expressions[i] if expressions is not None else None)
+            if local_file is not None:
+                if digest != hashlib.sha256(local_file.read_bytes()).hexdigest():
+                    raise RuntimeError("preview input changed during observation")
+                row.update(html_sha256=digest, html_path=str(local_file))
+            rows.append(row)
+        return rows
 
 
 _DEFAULT_STYLE_PROPS = (
@@ -6274,8 +6359,10 @@ def chrome_cli(argv: list[str]) -> int:
     p_patch.add_argument("--json", action="store_true")
 
     p_prev = sub.add_parser("preview", help="preview a URL, HTML file, or stdin snippet (-) with layout, errors, and PNG")
-    p_prev.add_argument("target", help="URL, local HTML file path, or '-' for stdin HTML snippet")
-    p_prev.add_argument("--out", type=Path, help="optional PNG screenshot output path")
+    p_prev.add_argument("target", nargs="+", help="URLs or local HTML files; '-' for single stdin HTML")
+    p_prev.add_argument("--out", type=Path, help="optional PNG screenshot output path (single preview)")
+    p_prev.add_argument("--site-root", type=Path, help="serve finished HTML files from this publication root in batch mode")
+    p_prev.add_argument("--output-dir", type=Path, help="optional directory for numbered batch PNGs")
     p_prev.add_argument("--width", type=int, default=1280)
     p_prev.add_argument("--height", type=int, default=720)
     p_prev.add_argument("--budget-ms", type=int, default=200)
@@ -6474,7 +6561,21 @@ def chrome_cli(argv: list[str]) -> int:
                 print(f"matched={info['matched']} {cs['width']}x{cs['height']} overflow={info['horizontal_overflow']}")
             return 0
         if args.action == "preview":
-            info = chrome_preview(args.target, out=args.out, width=args.width, height=args.height,
+            if len(args.target) > 1 or args.site_root is not None or args.output_dir is not None:
+                if args.out is not None:
+                    raise ValueError("batch preview uses --output-dir, not --out")
+                rows = chrome_preview_batch(args.target, site_root=args.site_root, output_dir=args.output_dir,
+                                            width=args.width, height=args.height, budget_ms=args.budget_ms,
+                                            timeout_s=args.timeout_s, executable=args.executable,
+                                            no_sandbox=args.no_sandbox)
+                if args.json:
+                    print(json.dumps(rows, ensure_ascii=False, indent=2))
+                else:
+                    for row in rows:
+                        cs = row["content_size"]
+                        print(f"{row['target']} title={row['title']!r} {cs['width']}x{cs['height']} overflow={row['horizontal_overflow']} errors={row['error_count']}")
+                return 0
+            info = chrome_preview(args.target[0], out=args.out, width=args.width, height=args.height,
                                   budget_ms=args.budget_ms, timeout_s=args.timeout_s,
                                   executable=args.executable, no_sandbox=args.no_sandbox)
             if args.json:
