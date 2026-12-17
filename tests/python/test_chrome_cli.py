@@ -847,3 +847,97 @@ def test_cdp_frames_storage_isolation_and_failure_cleanup(tmp_path, monkeypatch)
     assert all(not profile.exists() for profile in profiles)
     assert all(proc.poll() is not None for proc in processes)
     assert all(client._sock.fileno() == -1 for client in clients)
+
+
+def test_preview_batch_reuses_browser_and_releases_context_on_failure(tmp_path, monkeypatch):
+    from unittest.mock import patch
+    first = tmp_path / "first.html"
+    second = tmp_path / "second.html"
+    first.write_text("<title>first</title>", encoding="utf-8")
+    second.write_text("<title>second</title>", encoding="utf-8")
+    events = []
+
+    class Browser:
+        ws_url = "ws://localhost:123/devtools/browser/test"
+        count = 0
+
+        def call(self, method, params=None):
+            if method == "Target.createBrowserContext":
+                self.count += 1
+                events.append(("context", self.count))
+                return {"browserContextId": str(self.count)}
+            if method == "Target.createTarget":
+                return {"targetId": params["browserContextId"]}
+            assert method == "Target.disposeBrowserContext"
+            events.append(("dispose", int(params["browserContextId"])))
+            return {}
+
+    class Client:
+        def __init__(self, endpoint, **kwargs):
+            self.id = int(endpoint.rsplit("/", 1)[1])
+            events.append(("page", self.id))
+
+        def close(self):
+            events.append(("close", self.id))
+
+    @contextlib.contextmanager
+    def open_browser(**kwargs):
+        assert kwargs["browser"] is True
+        events.append(("launch",))
+        try:
+            yield {}, Browser()
+        finally:
+            events.append(("stop",))
+
+    def preview(resolved, client, url, **kwargs):
+        assert url.endswith(("first.html", "second.html"))
+        if client.id == 2:
+            raise RuntimeError("second document failed")
+        return {"observation": "first"}
+
+    with patch.object(btk, "_open_cdp_page", open_browser), patch.object(btk, "_CdpLiteClient", Client):
+        monkeypatch.setattr(btk, "_preview_document", preview)
+        with pytest.raises(RuntimeError, match="second document failed"):
+            btk.chrome_preview_batch([first, second], site_root=tmp_path)
+    assert events == [("launch",), ("context", 1), ("page", 1), ("close", 1), ("dispose", 1),
+                      ("context", 2), ("page", 2), ("close", 2), ("dispose", 2), ("stop",)]
+
+
+def test_rectangle_agreement_contact_containment_missing_and_displacement():
+    from btklib.platform_adapter import rectangle_agreement
+    box = {"x": 0, "y": 0, "width": 10, "height": 10}
+    assert rectangle_agreement(box, box)["iou"] == 1
+    assert rectangle_agreement(box, {**box, "x": 10})["iou"] == 0
+    covered = rectangle_agreement(box, {**box, "width": 2, "height": 2})
+    assert covered["iou"] == covered["reference_coverage"] == .04
+    assert covered["candidate_coverage"] == 1
+    assert rectangle_agreement(box, {**box, "x": 1})["max_edge_delta"] == 1
+    for other in (None, {**box, "width": 0}, {**box, "x": float("nan")}):
+        assert rectangle_agreement(box, other)["iou"] is None
+
+
+@pytest.mark.browser
+def test_preview_batch_final_html_and_geometry(tmp_path, monkeypatch):
+    from unittest.mock import patch
+    from btklib.platform_adapter import preview_agreement
+    a = tmp_path / "before.html"
+    b = tmp_path / "after.html"
+    (tmp_path / "style.css").write_text("body{margin:0} .region{width:100px;height:50px}", encoding="utf-8")
+    shared = '<!doctype html><link rel="icon" href="data:,"><link rel="stylesheet" href="/style.css">'
+    a.write_text(shared + '<section id="old" class="region">A</section>'
+                 '<script>localStorage.setItem("previous","1")</script>', encoding="utf-8")
+    b.write_text(shared + '<article id="new" class="region">B</article>', encoding="utf-8")
+    with patch.object(btk, "_open_cdp_page", wraps=btk._open_cdp_page) as launch:
+        rows = btk.chrome_preview_batch([a, b], site_root=tmp_path,
+                                        expressions=['localStorage.getItem("previous")'] * 2)
+        assert launch.call_count == 1
+    assert [row["observation"] for row in rows] == ["1", None]
+    assert rows[0]["html_sha256"] == btk.hashlib.sha256(a.read_bytes()).hexdigest()
+    result = preview_agreement(a, b, {"display": ["#old", "#new"], "missing": ["#none", "#none"]},
+                               site_roots=[tmp_path, tmp_path], output_dir=tmp_path / "evidence", pixels=True)
+    assert result["regions"][0]["iou"] == 1
+    assert result["regions"][0]["reference"]["width"] == 100
+    assert result["regions"][1]["iou"] is None
+    assert result["pixels"]["same_size"] and result["pixels"]["differs"]
+    assert Path(result["geometry_overlay"]).is_file()
+    assert 'opacity="0.5"' in Path(result["pixel_overlay"]).read_text(encoding="utf-8")

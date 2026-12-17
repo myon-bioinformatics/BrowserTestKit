@@ -126,3 +126,39 @@ Output data adheres to schema `btk-element-overlay/1`:
   Band labels are ordered by mark x and packed within 12 px side margins. A long label wraps inside its own
   block. When the next block cannot fit beside the others, it starts a new row. The strip grows above the
   viewport to keep all label text and the marks visible.
+
+
+## Compare final HTML previews (one Chromium launch)
+
+Preview complete generated documents unchanged. The batch API
+`btk.chrome_preview_batch` takes local files or URLs; use `site_root` for one
+publication tree or `site_roots` to preserve separate build roots. Each input
+has a fresh Chromium browser context, even when both share the same origin.
+For loopback-served files, the receipt identifies the source path and SHA-256.
+
+For semantic regions, JSON maps a name to its selector in each document,
+e.g. `{"display":["#old-preview","#new-preview"]}`.
+
+```sh
+python -S -m btklib.platform_adapter --preview before/index.html after/index.html \
+  --site-roots before after --selectors regions.json --width 320 --height 800 \
+  --output-dir evidence
+```
+
+Use `--pixels` only when needed: it captures both PNGs, runs the existing
+image-diff backend and writes the 50%-opacity pixel overlay. Without it, the
+optional evidence directory contains only the viewport-aligned rectangle
+overlay (blue reference, red candidate). Same-sized rectangles can still
+contain different text or pixels, and IoU alone cannot prove clickability.
+The caller declares any required IoU/edge/coverage thresholds and retains
+interaction, clipping and transient-frame contracts. Missing, ambiguous,
+invisible and zero-area regions are not a successful match. The normal
+layout observation preserves its own overlap/visibility findings.
+This is a point observation after navigation and font readiness, not
+a guarantee that all asynchronous app work or animation has completed.
+The source must be trusted HTML; this is not a hardened isolation sandbox.
+
+Do not add a browser build dependency to a repository solely to satisfy a
+fleet count. Build or render with its existing provider, compare the final
+output under the same viewport/theme/state, and retain static/terminal
+checks where they are the correct boundary.
