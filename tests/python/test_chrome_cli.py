@@ -79,6 +79,9 @@ def test_chrome_cdp_slices_eval_console_layout(tmp_path: Path, monkeypatch: pyte
     page = tmp_path / "page.html"
     page.write_text("<p>hi</p>", encoding="utf-8")
 
+    calls = []
+    lifecycles = []
+
     class FakeCdp:
         def __init__(self):
             self.events = [
@@ -87,6 +90,9 @@ def test_chrome_cdp_slices_eval_console_layout(tmp_path: Path, monkeypatch: pyte
             ]
 
         def call(self, method: str, params: dict | None = None) -> dict:
+            calls.append(method)
+            if method == "Runtime.evaluate" and params["expression"] == "throw":
+                return {"exceptionDetails": {"text": "failure"}}
             if method == "Runtime.evaluate":
                 return {"result": {"value": 43}}
             if method == "Page.getLayoutMetrics":
@@ -103,7 +109,11 @@ def test_chrome_cdp_slices_eval_console_layout(tmp_path: Path, monkeypatch: pyte
 
     @contextlib.contextmanager
     def fake_open(**kwargs):
-        yield {"source": "system", "path": "/fake/chrome"}, FakeCdp()
+        lifecycles.append("open")
+        try:
+            yield {"source": "system", "path": "/fake/chrome"}, FakeCdp()
+        finally:
+            lifecycles.append("close")
 
     monkeypatch.setattr(btk, "_open_cdp_page", fake_open)
 
@@ -117,6 +127,30 @@ def test_chrome_cdp_slices_eval_console_layout(tmp_path: Path, monkeypatch: pyte
     assert btk.main(["chrome", "layout", str(page), "--width", "390", "--height", "844", "--json"]) == 0
     lay = json.loads(capsys.readouterr().out)
     assert lay["horizontal_overflow"] is True and lay["nodes"] == 12 and lay["js_heap_used_bytes"] == 1024
+
+    calls.clear()
+    lifecycles.clear()
+    assert btk.main(["chrome", "inspect", str(page), "--checks", "eval", "layout", "console",
+                     "--width", "390", "--height", "844", "--expression", "42 + 1",
+                     "--fail-on-error"]) == 1
+    result = json.loads(capsys.readouterr().out)
+    assert list(result) == ["console", "layout", "eval"]
+    assert result["console"] == con and result["layout"] == lay and result["eval"]["value"] == 43
+    assert lifecycles == ["open", "close"]
+    assert calls.count("Runtime.enable") == calls.count("Page.navigate") == 1
+    assert calls.index("Emulation.setDeviceMetricsOverride") < calls.index("Page.navigate")
+    assert calls[-1] == "Runtime.evaluate"
+    with pytest.raises(RuntimeError, match="JS exception"):
+        btk.chrome_inspect(str(page), checks=("console", "eval"), expression="throw")
+    assert lifecycles == ["open", "close", "open", "close"]
+
+    # Reject incompatible selections before opening any browser.
+    for options in ({"checks": ()}, {"checks": ("console", "console")}, {"checks": ("unknown",)},
+                    {"checks": ("eval",)}, {"checks": ("layout",), "expression": "1"},
+                    {"width": 0}, {"limit": 0}):
+        with pytest.raises(ValueError):
+            btk.chrome_inspect(str(page), **options)
+    assert lifecycles == ["open", "close", "open", "close"]
 
 
 def test_chrome_cdp_slices_a11y_and_net(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
@@ -219,28 +253,81 @@ def test_chrome_security_storage_and_ext(tmp_path: Path, monkeypatch: pytest.Mon
 
 
 @pytest.mark.browser
-def test_chrome_cdp_slices_with_real_chromium(tmp_path: Path) -> None:
-    """Exercise the stdlib WebSocket/CDP path, not the FakeCdp unit seam."""
+def test_chrome_cdp_slices_with_real_chromium(tmp_path: Path, capsys) -> None:
+    """Compare the same fixture, viewport and budget in isolated measured commands."""
+    import sys
+
     page = tmp_path / "cdp.html"
     page.write_text(
         """<!doctype html>
 <meta charset="utf-8">
 <style>html, body { margin: 0 } #wide { width: 900px; height: 40px }</style>
-<div id="wide">ready</div>
+<div id="wide">ready</div><button>Go</button>
+<img src="missing.png" alt="missing">
 <script>console.log("ready-log"); console.error("expected-error")</script>
 """,
         encoding="utf-8",
     )
+    # Both modes use the same observation functions and explicitly identical parameters.
+    # The arbitrary eval changes the page after all passive observations.
+    script = """
+import json, sys
+from unittest.mock import patch
+import btk
+checks = ("console", "net", "layout", "a11y", "eval")
+expression = '(() => { const el = document.querySelector("#wide"); const value = el.textContent; el.remove(); console.error("eval-only"); return value })()'
+def observe(selected):
+    return btk.chrome_inspect(sys.argv[1], checks=selected, width=390, height=844,
+                              budget_ms=300, role="button",
+                              expression=expression if "eval" in selected else None)
+with patch("btk._open_cdp_page", wraps=btk._open_cdp_page) as launch:
+    if sys.argv[2] == "independent":
+        result = {}
+        for check in checks:
+            result.update(observe((check,)))
+    else:
+        result = observe(checks)
+    print(json.dumps({"launches": launch.call_count, "result": result}))
+"""
+    evidence = {}
+    for mode in ("independent", "shared"):
+        report = tmp_path / f"{mode}.json"
+        completed = subprocess.run(
+            [sys.executable, "-m", "btklib.nano_resources", str(report), "--",
+             sys.executable, "-c", script, str(page), mode],
+            check=True, capture_output=True, text=True, timeout=180,
+        )
+        data = json.loads(completed.stdout)
+        evidence[mode] = {**json.loads(report.read_text(encoding="utf-8")), **data}
+    independent, shared = (evidence[name]["result"] for name in ("independent", "shared"))
+    assert evidence["independent"]["launches"] == 5
+    assert evidence["shared"]["launches"] == 1
+    for result in (independent, shared):
+        assert result["eval"]["value"] == "ready"
+        assert any(msg["text"] == "ready-log" for msg in result["console"]["messages"])
+        assert any("expected-error" in msg["text"] for msg in result["console"]["errors"])
+        assert not any("eval-only" in msg["text"] for msg in result["console"]["messages"])
+        assert result["layout"]["horizontal_overflow"] is True
+        assert result["layout"]["content_size"]["width"] >= 900
+        assert result["layout"]["nodes"] > 0
+        assert result["layout"]["js_heap_used_bytes"] > 0
+        assert result["a11y"]["nodes"] == [{"role": "button", "name": "Go"}]
+        assert any(r["url"].endswith("missing.png") and r["failed"] for r in result["net"]["requests"])
+    for key in ("viewport", "content_size", "horizontal_overflow"):
+        assert independent["layout"][key] == shared["layout"][key]
+    assert independent["eval"]["value"] == shared["eval"]["value"]
+    assert independent["a11y"]["nodes"] == shared["a11y"]["nodes"]
+    for key in ("messages", "errors"):
+        assert sorted(json.dumps(x, sort_keys=True) for x in independent["console"][key]) == sorted(
+            json.dumps(x, sort_keys=True) for x in shared["console"][key])
+    for key in ("requests", "errors"):
+        assert sorted(json.dumps(x, sort_keys=True) for x in independent["net"][key]) == sorted(
+            json.dumps(x, sort_keys=True) for x in shared["net"][key])
 
-    evaluated = btk.chrome_eval(str(page), "document.querySelector('#wide').textContent")
-    assert evaluated["value"] == "ready"
-
-    console = btk.chrome_console(str(page), budget_ms=300)
-    assert any(msg["text"] == "ready-log" for msg in console["messages"])
-    assert any("expected-error" in msg["text"] for msg in console["errors"])
-
-    layout = btk.chrome_layout(str(page), width=390, height=844)
-    assert layout["horizontal_overflow"] is True
-    assert layout["content_size"]["width"] >= 900
-    assert layout["nodes"] > 0
-    assert layout["js_heap_used_bytes"] > 0
+    # Existing nano_resources uses the locked yourself provider. CPU and RSS
+    # retain its measurement scope; timing and heap are observed, not equality gates.
+    receipt = {mode: {key: row[key] for key in ("launches", "wall_seconds", "cpu_seconds",
+                                               "peak_process_rss_bytes", "scope")}
+               for mode, row in evidence.items()}
+    with capsys.disabled():
+        print("CDP_COMPARISON " + json.dumps(receipt, sort_keys=True))

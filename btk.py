@@ -4771,26 +4771,31 @@ class _CdpLiteClient:
         self._next_id = 0
         self.events: list[dict] = []
 
-        key = base64.b64encode(os.urandom(16)).decode("ascii")
-        req = (
-            f"GET {path} HTTP/1.1\r\n"
-            f"Host: {host}:{port}\r\n"
-            "Upgrade: websocket\r\n"
-            "Connection: Upgrade\r\n"
-            f"Sec-WebSocket-Key: {key}\r\n"
-            "Sec-WebSocket-Version: 13\r\n\r\n"
-        ).encode("ascii")
-        self._sock.sendall(req)
-        while b"\r\n\r\n" not in self._buf:
-            chunk = self._sock.recv(4096)
-            if not chunk:
-                raise RuntimeError("CDP WebSocket handshake closed unexpectedly")
-            self._buf.extend(chunk)
-        header_end = self._buf.index(b"\r\n\r\n") + 4
-        header = bytes(self._buf[:header_end]).decode("latin-1")
-        del self._buf[:header_end]
-        if "101" not in header.splitlines()[0]:
-            raise RuntimeError(f"CDP WebSocket handshake failed: {header.splitlines()[0]}")
+        try:
+            key = base64.b64encode(os.urandom(16)).decode("ascii")
+            req = (
+                f"GET {path} HTTP/1.1\r\n"
+                f"Host: {host}:{port}\r\n"
+                "Upgrade: websocket\r\n"
+                "Connection: Upgrade\r\n"
+                f"Sec-WebSocket-Key: {key}\r\n"
+                "Sec-WebSocket-Version: 13\r\n\r\n"
+            ).encode("ascii")
+            self._sock.sendall(req)
+            while b"\r\n\r\n" not in self._buf:
+                chunk = self._sock.recv(4096)
+                if not chunk:
+                    raise RuntimeError("CDP WebSocket handshake closed unexpectedly")
+                self._buf.extend(chunk)
+            header_end = self._buf.index(b"\r\n\r\n") + 4
+            header = bytes(self._buf[:header_end]).decode("latin-1")
+            del self._buf[:header_end]
+            if "101" not in header.splitlines()[0]:
+                raise RuntimeError(f"CDP WebSocket handshake failed: {header.splitlines()[0]}")
+
+        except BaseException:
+            self._sock.close()
+            raise
 
     def close(self) -> None:
         with contextlib.suppress(OSError):
@@ -4917,51 +4922,51 @@ def _open_cdp_page(*, executable: Path | None = None, no_sandbox: bool = False, 
             f"--user-data-dir={profile_dir}",
             "about:blank",
         ]
-        proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, errors="replace")
-        client = None
-        try:
-            port_file = Path(profile_dir) / "DevToolsActivePort"
-            deadline = time.monotonic() + min(timeout_s, 15.0)
-            port = None
-            while time.monotonic() < deadline:
-                if proc.poll() is not None:
-                    err = proc.stderr.read() if proc.stderr else ""
-                    raise RuntimeError(err.strip() or f"chromium exited early ({proc.returncode})")
-                if port_file.is_file():
-                    lines = port_file.read_text(encoding="utf-8", errors="replace").splitlines()
-                    if lines and lines[0].strip().isdigit():
-                        port = int(lines[0].strip())
-                        break
-                time.sleep(0.05)
-            if port is None:
-                raise RuntimeError("timed out waiting for Chromium DevToolsActivePort")
-            ws_url = None
-            while time.monotonic() < deadline and ws_url is None:
-                with contextlib.suppress(OSError):
-                    with urllib.request.urlopen(f"http://127.0.0.1:{port}/json/list", timeout=2.0) as resp:
-                        targets = json.loads(resp.read().decode("utf-8"))
-                        for item in targets:
-                            if item.get("type") == "page" and item.get("webSocketDebuggerUrl"):
-                                ws_url = item["webSocketDebuggerUrl"]
-                                break
-                if ws_url is None:
+        with tempfile.TemporaryFile(mode="w+", encoding="utf-8", errors="replace") as stderr:
+            proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=stderr, text=True, errors="replace")
+            client = None
+            try:
+                port_file = Path(profile_dir) / "DevToolsActivePort"
+                deadline = time.monotonic() + min(timeout_s, 15.0)
+                port = None
+                while time.monotonic() < deadline:
+                    if proc.poll() is not None:
+                        stderr.seek(0)
+                        err = stderr.read()
+                        raise RuntimeError(err.strip() or f"chromium exited early ({proc.returncode})")
+                    if port_file.is_file():
+                        lines = port_file.read_text(encoding="utf-8", errors="replace").splitlines()
+                        if lines and lines[0].strip().isdigit():
+                            port = int(lines[0].strip())
+                            break
                     time.sleep(0.05)
-            if ws_url is None:
-                raise RuntimeError("no page target found on Chromium DevTools endpoint")
-            client = _CdpLiteClient(ws_url, timeout_s=timeout_s)
-            yield resolved, client
-        finally:
-            if client is not None:
-                client.close()
-            if proc.poll() is None:
-                proc.terminate()
-                try:
-                    proc.wait(timeout=3.0)
-                except subprocess.TimeoutExpired:
-                    proc.kill()
-                    proc.wait(timeout=3.0)
-            if proc.stderr is not None:
-                proc.stderr.close()
+                if port is None:
+                    raise RuntimeError("timed out waiting for Chromium DevToolsActivePort")
+                ws_url = None
+                while time.monotonic() < deadline and ws_url is None:
+                    with contextlib.suppress(OSError):
+                        with urllib.request.urlopen(f"http://127.0.0.1:{port}/json/list", timeout=2.0) as resp:
+                            targets = json.loads(resp.read().decode("utf-8"))
+                            for item in targets:
+                                if item.get("type") == "page" and item.get("webSocketDebuggerUrl"):
+                                    ws_url = item["webSocketDebuggerUrl"]
+                                    break
+                    if ws_url is None:
+                        time.sleep(0.05)
+                if ws_url is None:
+                    raise RuntimeError("no page target found on Chromium DevTools endpoint")
+                client = _CdpLiteClient(ws_url, timeout_s=timeout_s)
+                yield resolved, client
+            finally:
+                if client is not None:
+                    client.close()
+                if proc.poll() is None:
+                    proc.terminate()
+                    try:
+                        proc.wait(timeout=3.0)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+                        proc.wait(timeout=3.0)
     finally:
         # Chromium helpers can briefly keep profile files alive after the
         # browser parent exits. Retry the stdlib-only cleanup rather than
@@ -4986,29 +4991,250 @@ def _cdp_navigate(client: _CdpLiteClient, url: str, *, budget_ms: int | None = N
         client.drain_events(budget_ms / 1000.0)
 
 
-def chrome_eval(
+def _observe_console(resolved, client, url) -> dict:
+    messages: list[dict] = []
+    errors: list[dict] = []
+    for ev in client.events:
+        method = ev.get("method")
+        params = ev.get("params", {})
+        if method == "Runtime.consoleAPICalled":
+            args = [a.get("value", a.get("description", "")) for a in params.get("args", [])]
+            entry = {"level": params.get("type", "log"), "text": " ".join(str(x) for x in args)}
+            messages.append(entry)
+            if entry["level"] == "error":
+                errors.append(entry)
+        elif method == "Runtime.exceptionThrown":
+            details = params.get("exceptionDetails", {})
+            desc = details.get("exception", {}).get("description") or details.get("text", "uncaught exception")
+            entry = {"level": "exception", "text": str(desc)}
+            messages.append(entry)
+            errors.append(entry)
+        elif method == "Log.entryAdded":
+            log_entry = params.get("entry", {})
+            entry = {"level": log_entry.get("level", "info"), "text": log_entry.get("text", ""),
+                     "source": log_entry.get("source", "")}
+            messages.append(entry)
+            if entry["level"] == "error":
+                errors.append(entry)
+    return {**resolved, "target": url, "messages": messages, "errors": errors, "error_count": len(errors)}
+
+
+def _observe_net(resolved, client, url) -> dict:
+    by_id: dict[str, dict] = {}
+    order: list[str] = []
+    for ev in client.events:
+        method = ev.get("method")
+        params = ev.get("params", {})
+        req_id = params.get("requestId")
+        if not req_id:
+            continue
+        if method == "Network.requestWillBeSent":
+            req = params.get("request", {})
+            if req_id not in by_id:
+                order.append(req_id)
+            by_id[req_id] = {
+                "url": req.get("url", ""),
+                "method": req.get("method", "GET"),
+                "type": params.get("type", ""),
+                "status": None,
+                "mime_type": "",
+                "failed": False,
+                "error": "",
+            }
+        elif method == "Network.responseReceived" and req_id in by_id:
+            resp = params.get("response", {})
+            by_id[req_id]["status"] = resp.get("status")
+            by_id[req_id]["mime_type"] = resp.get("mimeType", "")
+        elif method == "Network.loadingFailed" and req_id in by_id:
+            by_id[req_id]["failed"] = True
+            by_id[req_id]["error"] = params.get("errorText", "failed")
+    records = [by_id[rid] for rid in order]
+    errors = [r for r in records if r["failed"] or (isinstance(r["status"], int) and r["status"] >= 400)]
+    return {**resolved, "target": url, "request_count": len(records), "error_count": len(errors),
+            "requests": records, "errors": errors}
+
+
+def _observe_security(resolved, client, url) -> dict:
+    sec_state = "unknown"
+    cert: dict | None = None
+    for ev in client.events:
+        method = ev.get("method")
+        params = ev.get("params", {})
+        if method == "Security.securityStateChanged":
+            sec_state = params.get("securityState", sec_state)
+        elif method == "Network.responseReceived" and cert is None:
+            sd = params.get("response", {}).get("securityDetails")
+            if isinstance(sd, dict) and sd:
+                cert = {
+                    "protocol": sd.get("protocol", ""),
+                    "cipher": sd.get("cipher", ""),
+                    "subject": sd.get("subjectName", ""),
+                    "issuer": sd.get("issuer", ""),
+                    "san_list": sd.get("sanList", []),
+                    "valid_from": sd.get("validFrom"),
+                    "valid_to": sd.get("validTo"),
+                }
+    return {**resolved, "target": url, "security_state": sec_state, "certificate": cert}
+
+
+def _observe_layout(resolved, client, url, width, height) -> dict:
+    layout = client.call("Page.getLayoutMetrics")
+    perf = {m["name"]: m["value"] for m in client.call("Performance.getMetrics").get("metrics", [])}
+    content = layout.get("cssContentSize") or layout.get("contentSize", {})
+    viewport = layout.get("cssLayoutViewport") or layout.get("layoutViewport", {})
+    content_w = float(content.get("width", 0.0))
+    content_h = float(content.get("height", 0.0))
+    client_w = float(viewport.get("clientWidth", width))
+    return {
+        **resolved,
+        "target": url,
+        "viewport": {"width": int(width), "height": int(height)},
+        "content_size": {"width": content_w, "height": content_h},
+        "horizontal_overflow": content_w > client_w,
+        "nodes": int(perf.get("Nodes", 0)),
+        "js_heap_used_bytes": int(perf.get("JSHeapUsedSize", 0)),
+    }
+
+
+def _observe_a11y(resolved, client, url, role_filter, limit) -> dict:
+    raw_nodes = client.call("Accessibility.getFullAXTree").get("nodes", [])
+    items: list[dict] = []
+    for node in raw_nodes:
+        if node.get("ignored"):
+            continue
+        node_role = str(node.get("role", {}).get("value", ""))
+        name = str(node.get("name", {}).get("value", "")).strip()
+        if not node_role or node_role in ("none", "generic", "StaticText", "InlineTextBox"):
+            continue
+        if role_filter and node_role.casefold() != role_filter:
+            continue
+        if not name and node_role != "RootWebArea":
+            continue
+        entry: dict = {"role": node_role, "name": name}
+        if "value" in node and "value" in node["value"]:
+            entry["value"] = node["value"]["value"]
+        items.append(entry)
+    return {**resolved, "target": url, "total_nodes": len(raw_nodes), "count": len(items), "nodes": items[:limit]}
+
+
+def _observe_storage(resolved, client, url) -> dict:
+    raw_cookies = client.call("Network.getCookies", {"urls": [url]}).get("cookies", [])
+    cookies = [
+        {
+            "name": c.get("name", ""),
+            "domain": c.get("domain", ""),
+            "path": c.get("path", ""),
+            "http_only": bool(c.get("httpOnly")),
+            "secure": bool(c.get("secure")),
+            "same_site": c.get("sameSite", ""),
+            "value_bytes": len(str(c.get("value", "")).encode("utf-8")),
+        }
+        for c in raw_cookies
+    ]
+    js = (
+        "(() => {"
+        "const safe = (fn) => { try { return fn(); } catch (e) { return { error: String(e) }; } };"
+        "return {"
+        "  localStorage: safe(() => Object.keys(window.localStorage)),"
+        "  sessionStorage: safe(() => Object.keys(window.sessionStorage))"
+        "}; })()"
+    )
+    eval_res = client.call("Runtime.evaluate", {"expression": js, "returnByValue": True})
+    storage_val = eval_res.get("result", {}).get("value") or {}
+    return {
+        **resolved,
+        "target": url,
+        "cookie_count": len(cookies),
+        "cookies": cookies,
+        "local_storage_keys": storage_val.get("localStorage", []),
+        "session_storage_keys": storage_val.get("sessionStorage", []),
+    }
+
+
+def _observe_eval(resolved, client, url, expression) -> dict:
+    res = client.call("Runtime.evaluate", {
+        "expression": expression,
+        "returnByValue": True,
+        "awaitPromise": True,
+    })
+    if "exceptionDetails" in res:
+        desc = res["exceptionDetails"].get("exception", {}).get("description") or res["exceptionDetails"].get("text")
+        raise RuntimeError(f"JS exception: {desc}")
+    return {**resolved, "target": url, "expression": expression, "value": res.get("result", {}).get("value")}
+
+
+# Passive event views precede CDP queries, and arbitrary JavaScript is always last.
+_CHROME_CHECKS = ("console", "net", "security", "layout", "a11y", "storage", "eval")
+_CHROME_DOMAINS = {
+    "console": ("Runtime", "Log"),
+    "net": ("Network",),
+    "security": ("Security", "Network"),
+    "layout": ("Performance",),
+    "a11y": ("Accessibility",),
+    "storage": ("Network", "Runtime"),
+    "eval": ("Runtime",),
+}
+
+
+def _chrome_observations(target, checks, *, viewport=None, expression=None, role="", limit=200,
+                         budget_ms=None, timeout_s=30.0, executable=None, no_sandbox=False) -> dict:
+    """One fresh profile, page and navigation for all selected observations."""
+    checks = tuple(checks)
+    if not checks or len(set(checks)) != len(checks) or set(checks) - set(_CHROME_CHECKS):
+        raise ValueError("checks must be a nonempty selection of distinct Chromium observations")
+    if ("eval" in checks) != (expression is not None):
+        raise ValueError("eval requires an expression and an expression requires eval")
+    if "a11y" in checks and limit < 1:
+        raise ValueError("limit must be positive")
+    if viewport is not None and min(viewport) < 1:
+        raise ValueError("width and height must be positive")
+
+    url = _chromium_target(target)
+    selected = [name for name in _CHROME_CHECKS if name in checks]
+    with _open_cdp_page(executable=executable, no_sandbox=no_sandbox, timeout_s=timeout_s) as (resolved, client):
+        if viewport is not None:
+            width, height = viewport
+            client.call("Emulation.setDeviceMetricsOverride", {
+                "width": int(width), "height": int(height), "deviceScaleFactor": 1, "mobile": False,
+            })
+        for domain in dict.fromkeys(domain for name in selected for domain in _CHROME_DOMAINS[name]):
+            client.call(f"{domain}.enable")
+        _cdp_navigate(client, url, budget_ms=budget_ms, timeout_s=timeout_s)
+        observers = {
+            "console": _observe_console, "net": _observe_net, "security": _observe_security,
+            "layout": _observe_layout, "a11y": _observe_a11y, "storage": _observe_storage,
+            "eval": _observe_eval,
+        }
+        extra = {"layout": viewport, "a11y": (role.strip().casefold(), limit), "eval": (expression,)}
+        result = {name: observers[name](resolved, client, url, *(extra.get(name) or ())) for name in selected}
+        return result
+
+
+def chrome_inspect(
     target: str,
-    expression: str,
     *,
-    budget_ms: int | None = None,
+    checks: tuple[str, ...] | None = None,
+    expression: str | None = None,
+    width: int = 1280,
+    height: int = 720,
+    role: str = "",
+    limit: int = 200,
+    budget_ms: int = 200,
     timeout_s: float = 30.0,
     executable: Path | None = None,
     no_sandbox: bool = False,
 ) -> dict:
-    """Navigate to ``target`` and evaluate one JS expression via CDP ``Runtime.evaluate``."""
-    url = _chromium_target(target)
-    with _open_cdp_page(executable=executable, no_sandbox=no_sandbox, timeout_s=timeout_s) as (resolved, client):
-        client.call("Runtime.enable")
-        _cdp_navigate(client, url, budget_ms=budget_ms, timeout_s=timeout_s)
-        res = client.call("Runtime.evaluate", {
-            "expression": expression,
-            "returnByValue": True,
-            "awaitPromise": True,
-        })
-        if "exceptionDetails" in res:
-            desc = res["exceptionDetails"].get("exception", {}).get("description") or res["exceptionDetails"].get("text")
-            raise RuntimeError(f"JS exception: {desc}")
-        return {**resolved, "target": url, "expression": expression, "value": res.get("result", {}).get("value")}
+    """Observe one document at one viewport and budget, evaluating optional JS last.
+
+    Default: all passive checks, plus eval when an expression is supplied.
+    Use independent calls for different URLs, viewports or observation budgets.
+    Heap and timing counters describe the chosen measurement, and may vary by domain.
+    """
+    if checks is None:
+        checks = _CHROME_CHECKS if expression is not None else _CHROME_CHECKS[:-1]
+    return _chrome_observations(target, checks, viewport=(width, height), expression=expression,
+                                role=role, limit=limit, budget_ms=budget_ms, timeout_s=timeout_s,
+                                executable=executable, no_sandbox=no_sandbox)
 
 
 def chrome_console(
@@ -5020,36 +5246,34 @@ def chrome_console(
     no_sandbox: bool = False,
 ) -> dict:
     """Collect ``console.*`` calls, browser log entries, and uncaught JS exceptions via CDP."""
-    url = _chromium_target(target)
-    with _open_cdp_page(executable=executable, no_sandbox=no_sandbox, timeout_s=timeout_s) as (resolved, client):
-        client.call("Runtime.enable")
-        client.call("Log.enable")
-        _cdp_navigate(client, url, budget_ms=budget_ms, timeout_s=timeout_s)
-        messages: list[dict] = []
-        errors: list[dict] = []
-        for ev in client.events:
-            method = ev.get("method")
-            params = ev.get("params", {})
-            if method == "Runtime.consoleAPICalled":
-                args = [a.get("value", a.get("description", "")) for a in params.get("args", [])]
-                entry = {"level": params.get("type", "log"), "text": " ".join(str(x) for x in args)}
-                messages.append(entry)
-                if entry["level"] == "error":
-                    errors.append(entry)
-            elif method == "Runtime.exceptionThrown":
-                details = params.get("exceptionDetails", {})
-                desc = details.get("exception", {}).get("description") or details.get("text", "uncaught exception")
-                entry = {"level": "exception", "text": str(desc)}
-                messages.append(entry)
-                errors.append(entry)
-            elif method == "Log.entryAdded":
-                log_entry = params.get("entry", {})
-                entry = {"level": log_entry.get("level", "info"), "text": log_entry.get("text", ""),
-                         "source": log_entry.get("source", "")}
-                messages.append(entry)
-                if entry["level"] == "error":
-                    errors.append(entry)
-        return {**resolved, "target": url, "messages": messages, "errors": errors, "error_count": len(errors)}
+    return _chrome_observations(target, ("console",), budget_ms=budget_ms, timeout_s=timeout_s,
+                                executable=executable, no_sandbox=no_sandbox)["console"]
+
+
+def chrome_net(
+    target: str,
+    *,
+    budget_ms: int = 200,
+    timeout_s: float = 30.0,
+    executable: Path | None = None,
+    no_sandbox: bool = False,
+) -> dict:
+    """Inspect network requests, HTTP statuses, and failed loads via CDP ``Network``."""
+    return _chrome_observations(target, ("net",), budget_ms=budget_ms, timeout_s=timeout_s,
+                                executable=executable, no_sandbox=no_sandbox)["net"]
+
+
+def chrome_security(
+    target: str,
+    *,
+    budget_ms: int | None = None,
+    timeout_s: float = 30.0,
+    executable: Path | None = None,
+    no_sandbox: bool = False,
+) -> dict:
+    """Inspect TLS certificate details and browser SecurityState via CDP without Playwright."""
+    return _chrome_observations(target, ("security",), budget_ms=budget_ms, timeout_s=timeout_s,
+                                executable=executable, no_sandbox=no_sandbox)["security"]
 
 
 def chrome_layout(
@@ -5063,34 +5287,8 @@ def chrome_layout(
     no_sandbox: bool = False,
 ) -> dict:
     """Inspect viewport, content size, horizontal overflow, and Performance metrics via CDP."""
-    if width < 1 or height < 1:
-        raise ValueError("width and height must be positive")
-    url = _chromium_target(target)
-    with _open_cdp_page(executable=executable, no_sandbox=no_sandbox, timeout_s=timeout_s) as (resolved, client):
-        client.call("Emulation.setDeviceMetricsOverride", {
-            "width": int(width),
-            "height": int(height),
-            "deviceScaleFactor": 1,
-            "mobile": False,
-        })
-        client.call("Performance.enable")
-        _cdp_navigate(client, url, budget_ms=budget_ms, timeout_s=timeout_s)
-        layout = client.call("Page.getLayoutMetrics")
-        perf = {m["name"]: m["value"] for m in client.call("Performance.getMetrics").get("metrics", [])}
-        content = layout.get("cssContentSize") or layout.get("contentSize", {})
-        viewport = layout.get("cssLayoutViewport") or layout.get("layoutViewport", {})
-        content_w = float(content.get("width", 0.0))
-        content_h = float(content.get("height", 0.0))
-        client_w = float(viewport.get("clientWidth", width))
-        return {
-            **resolved,
-            "target": url,
-            "viewport": {"width": int(width), "height": int(height)},
-            "content_size": {"width": content_w, "height": content_h},
-            "horizontal_overflow": content_w > client_w,
-            "nodes": int(perf.get("Nodes", 0)),
-            "js_heap_used_bytes": int(perf.get("JSHeapUsedSize", 0)),
-        }
+    return _chrome_observations(target, ("layout",), budget_ms=budget_ms, timeout_s=timeout_s,
+                                executable=executable, no_sandbox=no_sandbox, viewport=(width, height))["layout"]
 
 
 def chrome_a11y(
@@ -5104,114 +5302,8 @@ def chrome_a11y(
     no_sandbox: bool = False,
 ) -> dict:
     """Extract named accessibility tree nodes via CDP ``Accessibility.getFullAXTree``."""
-    if limit < 1:
-        raise ValueError("limit must be positive")
-    url = _chromium_target(target)
-    role_filter = role.strip().casefold()
-    with _open_cdp_page(executable=executable, no_sandbox=no_sandbox, timeout_s=timeout_s) as (resolved, client):
-        client.call("Accessibility.enable")
-        _cdp_navigate(client, url, budget_ms=budget_ms, timeout_s=timeout_s)
-        raw_nodes = client.call("Accessibility.getFullAXTree").get("nodes", [])
-        items: list[dict] = []
-        for node in raw_nodes:
-            if node.get("ignored"):
-                continue
-            node_role = str(node.get("role", {}).get("value", ""))
-            name = str(node.get("name", {}).get("value", "")).strip()
-            if not node_role or node_role in ("none", "generic", "StaticText", "InlineTextBox"):
-                continue
-            if role_filter and node_role.casefold() != role_filter:
-                continue
-            if not name and node_role != "RootWebArea":
-                continue
-            entry: dict = {"role": node_role, "name": name}
-            if "value" in node and "value" in node["value"]:
-                entry["value"] = node["value"]["value"]
-            items.append(entry)
-        return {**resolved, "target": url, "total_nodes": len(raw_nodes), "count": len(items), "nodes": items[:limit]}
-
-
-def chrome_net(
-    target: str,
-    *,
-    budget_ms: int = 200,
-    timeout_s: float = 30.0,
-    executable: Path | None = None,
-    no_sandbox: bool = False,
-) -> dict:
-    """Inspect network requests, HTTP statuses, and failed loads via CDP ``Network``."""
-    url = _chromium_target(target)
-    with _open_cdp_page(executable=executable, no_sandbox=no_sandbox, timeout_s=timeout_s) as (resolved, client):
-        client.call("Network.enable")
-        _cdp_navigate(client, url, budget_ms=budget_ms, timeout_s=timeout_s)
-        by_id: dict[str, dict] = {}
-        order: list[str] = []
-        for ev in client.events:
-            method = ev.get("method")
-            params = ev.get("params", {})
-            req_id = params.get("requestId")
-            if not req_id:
-                continue
-            if method == "Network.requestWillBeSent":
-                req = params.get("request", {})
-                if req_id not in by_id:
-                    order.append(req_id)
-                by_id[req_id] = {
-                    "url": req.get("url", ""),
-                    "method": req.get("method", "GET"),
-                    "type": params.get("type", ""),
-                    "status": None,
-                    "mime_type": "",
-                    "failed": False,
-                    "error": "",
-                }
-            elif method == "Network.responseReceived" and req_id in by_id:
-                resp = params.get("response", {})
-                by_id[req_id]["status"] = resp.get("status")
-                by_id[req_id]["mime_type"] = resp.get("mimeType", "")
-            elif method == "Network.loadingFailed" and req_id in by_id:
-                by_id[req_id]["failed"] = True
-                by_id[req_id]["error"] = params.get("errorText", "failed")
-        records = [by_id[rid] for rid in order]
-        errors = [r for r in records if r["failed"] or (isinstance(r["status"], int) and r["status"] >= 400)]
-        return {**resolved, "target": url, "request_count": len(records), "error_count": len(errors),
-                "requests": records, "errors": errors}
-
-
-def chrome_security(
-    target: str,
-    *,
-    budget_ms: int | None = None,
-    timeout_s: float = 30.0,
-    executable: Path | None = None,
-    no_sandbox: bool = False,
-) -> dict:
-    """Inspect TLS certificate details and browser SecurityState via CDP without Playwright."""
-    url = _chromium_target(target)
-    with _open_cdp_page(executable=executable, no_sandbox=no_sandbox, timeout_s=timeout_s) as (resolved, client):
-        client.call("Security.enable")
-        client.call("Network.enable")
-        _cdp_navigate(client, url, budget_ms=budget_ms, timeout_s=timeout_s)
-        sec_state = "unknown"
-        cert: dict | None = None
-        for ev in client.events:
-            method = ev.get("method")
-            params = ev.get("params", {})
-            if method == "Security.securityStateChanged":
-                sec_state = params.get("securityState", sec_state)
-            elif method == "Network.responseReceived" and cert is None:
-                sd = params.get("response", {}).get("securityDetails")
-                if isinstance(sd, dict) and sd:
-                    cert = {
-                        "protocol": sd.get("protocol", ""),
-                        "cipher": sd.get("cipher", ""),
-                        "subject": sd.get("subjectName", ""),
-                        "issuer": sd.get("issuer", ""),
-                        "san_list": sd.get("sanList", []),
-                        "valid_from": sd.get("validFrom"),
-                        "valid_to": sd.get("validTo"),
-                    }
-        return {**resolved, "target": url, "security_state": sec_state, "certificate": cert}
+    return _chrome_observations(target, ("a11y",), budget_ms=budget_ms, timeout_s=timeout_s,
+                                executable=executable, no_sandbox=no_sandbox, role=role, limit=limit)["a11y"]
 
 
 def chrome_storage(
@@ -5223,42 +5315,22 @@ def chrome_storage(
     no_sandbox: bool = False,
 ) -> dict:
     """Inspect cookie metadata (values redacted) and localStorage/sessionStorage keys via CDP."""
-    url = _chromium_target(target)
-    with _open_cdp_page(executable=executable, no_sandbox=no_sandbox, timeout_s=timeout_s) as (resolved, client):
-        client.call("Network.enable")
-        client.call("Runtime.enable")
-        _cdp_navigate(client, url, budget_ms=budget_ms, timeout_s=timeout_s)
-        raw_cookies = client.call("Network.getCookies", {"urls": [url]}).get("cookies", [])
-        cookies = [
-            {
-                "name": c.get("name", ""),
-                "domain": c.get("domain", ""),
-                "path": c.get("path", ""),
-                "http_only": bool(c.get("httpOnly")),
-                "secure": bool(c.get("secure")),
-                "same_site": c.get("sameSite", ""),
-                "value_bytes": len(str(c.get("value", "")).encode("utf-8")),
-            }
-            for c in raw_cookies
-        ]
-        js = (
-            "(() => {"
-            "const safe = (fn) => { try { return fn(); } catch (e) { return { error: String(e) }; } };"
-            "return {"
-            "  localStorage: safe(() => Object.keys(window.localStorage)),"
-            "  sessionStorage: safe(() => Object.keys(window.sessionStorage))"
-            "}; })()"
-        )
-        eval_res = client.call("Runtime.evaluate", {"expression": js, "returnByValue": True})
-        storage_val = eval_res.get("result", {}).get("value") or {}
-        return {
-            **resolved,
-            "target": url,
-            "cookie_count": len(cookies),
-            "cookies": cookies,
-            "local_storage_keys": storage_val.get("localStorage", []),
-            "session_storage_keys": storage_val.get("sessionStorage", []),
-        }
+    return _chrome_observations(target, ("storage",), budget_ms=budget_ms, timeout_s=timeout_s,
+                                executable=executable, no_sandbox=no_sandbox)["storage"]
+
+
+def chrome_eval(
+    target: str,
+    expression: str,
+    *,
+    budget_ms: int | None = None,
+    timeout_s: float = 30.0,
+    executable: Path | None = None,
+    no_sandbox: bool = False,
+) -> dict:
+    """Navigate to ``target`` and evaluate one JS expression via CDP ``Runtime.evaluate``."""
+    return _chrome_observations(target, ("eval",), budget_ms=budget_ms, timeout_s=timeout_s,
+                                executable=executable, no_sandbox=no_sandbox, expression=expression)["eval"]
 
 
 def chrome_ext(path: Path) -> dict:
@@ -5319,7 +5391,7 @@ def chrome_ext(path: Path) -> dict:
 
 
 def chrome_cli(argv: list[str]) -> int:
-    parser = argparse.ArgumentParser(prog="btk.py chrome", description="Headless Chromium single-purpose slices (no Playwright)")
+    parser = argparse.ArgumentParser(prog="btk.py chrome", description="Headless Chromium observations (no Playwright)")
     sub = parser.add_subparsers(dest="action", required=True)
 
     p_which = sub.add_parser("which", help="locate Chromium / chrome-headless-shell and print its version")
@@ -5403,6 +5475,20 @@ def chrome_cli(argv: list[str]) -> int:
     p_stg.add_argument("--no-sandbox", action="store_true")
     p_stg.add_argument("--json", action="store_true")
 
+    p_inspect = sub.add_parser("inspect", help="share one Chromium navigation across selected CDP observations")
+    p_inspect.add_argument("target", help="URL or local HTML file path")
+    p_inspect.add_argument("--checks", nargs="+", choices=_CHROME_CHECKS)
+    p_inspect.add_argument("--expression", help="JavaScript expression (evaluated last)")
+    p_inspect.add_argument("--width", type=int, default=1280)
+    p_inspect.add_argument("--height", type=int, default=720)
+    p_inspect.add_argument("--role", default="")
+    p_inspect.add_argument("--limit", type=int, default=200)
+    p_inspect.add_argument("--budget-ms", type=int, default=200)
+    p_inspect.add_argument("--timeout-s", type=float, default=30.0)
+    p_inspect.add_argument("--executable", type=Path)
+    p_inspect.add_argument("--no-sandbox", action="store_true")
+    p_inspect.add_argument("--fail-on-error", action="store_true", help="fail on observed console or network errors")
+
     p_ext = sub.add_parser("ext", help="validate a Chrome extension manifest.json and referenced files")
     p_ext.add_argument("path", type=Path, help="extension directory or manifest.json path")
     p_ext.add_argument("--json", action="store_true")
@@ -5424,6 +5510,14 @@ def chrome_cli(argv: list[str]) -> int:
             else:
                 print(f"{args.out} ({info['bytes']} B)")
             return 0
+        if args.action == "inspect":
+            info = chrome_inspect(args.target, checks=tuple(args.checks) if args.checks is not None else None, expression=args.expression,
+                                  width=args.width, height=args.height, role=args.role, limit=args.limit,
+                                  budget_ms=args.budget_ms, timeout_s=args.timeout_s,
+                                  executable=args.executable, no_sandbox=args.no_sandbox)
+            print(json.dumps(info, ensure_ascii=False, indent=2))
+            return int(args.fail_on_error and any(info.get(name, {}).get("error_count", 0)
+                                                 for name in ("console", "net")))
         if args.action == "eval":
             info = chrome_eval(args.target, args.expression, budget_ms=args.budget_ms,
                                timeout_s=args.timeout_s, executable=args.executable, no_sandbox=args.no_sandbox)

@@ -69,6 +69,19 @@ python -m btklib.mechanical_evidence docs/evidence/mechanical.gif --serve . \
   --shot '🏠 fixture|/fixtures/index.html|800x600' --force
 ```
 
+For CDP observations of the same page, reuse a fresh Chromium session and one
+navigation via the standalone CLI. The JSON contains the selected observation
+records; console, network and security use the events captured before the other
+queries. Optional JavaScript evaluation runs last, so its side effects cannot
+change the earlier records. Use separate invocations for different viewports,
+URLs or settling budgets. Timing and heap counters may differ from isolated
+runs because enabled CDP domains have overhead.
+
+```bash
+python btk.py chrome inspect fixtures/index.html --width 390 --height 844 \
+  --checks console net layout a11y eval --expression 'document.title'
+```
+
 `btklib/evidence_gif.py` is the shared recorder the other repositories use for their README GIFs: page × viewport × steps (⏺ `record` bursts, 🔍 `zoom` from one capture, 🔲 `frame` marks in a colour and shape, with callouts, numbers and a spotlight; 🎬 `overlay` shows PySaiyanWeBoo's capture overlay — ● LIVE, step n/m, elapsed time, detection, 🎲 seed and 2x2 views the kit shoots — hidden for every still; 📸 `--stills` PNGs for slides), captioned in Meiryo, in Chromium, Firefox or WebKit. Only screenshots cross the socket (identical ones skipped, ⏺ `clip` sends just the element); PySaiyanWeBoo's `gif.js` does palette, delta frames and LZW in the browser — no Pillow — under `--colors` / `--max-bytes` / `--max-frames`. Network refused and listed (`external`), pinned CDN assets answered locally with `--map PREFIX=DIR`. See [docs/screenshot-evidence.md](docs/screenshot-evidence.md#readme-gif-evidence-toolsevidence_gifpy).
 
 A recording plan can include a layout checkpoint such as `{"layout":["#save","#cancel"]}`. Choose controls expected to be visible and separate in the viewport. Each checkpoint checks six hit points per control on every animation frame for 250 ms, retaining transient occlusions, disappearance, overlaps and movements. Its caption and the shot's JSON `layout_checks` record the outcome, first/last failure frames and measured geometry. The GIF and optional layout PNGs mark the recorded failure positions on the final checkpoint screenshot, even after recovery. A failed check fails the shot and recording continues. See [continuous layout checkpoints](docs/screenshot-evidence.md#continuous-layout-checkpoints) for configurable plans, Python calls and observation limits. Generated guide tours check the footer selector and HTML size together on desktop and mobile. The Chromium CI artifact `python-browser-evidence` contains `layout-demo/` with the GIF, JSON receipt, HTML fixture and replay plan. Run `evidence-gif replay.gif --serve layout-demo --plan layout-demo/plan.json` to reproduce the intentional failure and the passing checkpoint that follows.
