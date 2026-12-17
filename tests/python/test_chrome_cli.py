@@ -724,6 +724,52 @@ def test_chrome_query_style_and_perf(tmp_path: Path, monkeypatch: pytest.MonkeyP
     assert pf["metrics"]["Nodes"] == 42 and pf["resource_count"] == 2 and pf["navigation"]["load_event_ms"] == 35.0
 
 
+def test_chrome_links_forms_and_meta(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    import contextlib
+    page = tmp_path / "page.html"
+    page.write_text("<html lang='ja'><title>Demo</title><form><input name='q'></form><a href='https://example.com'>Ex</a></html>", encoding="utf-8")
+
+    class FakeCdp:
+        def __init__(self):
+            self.events = []
+
+        def call(self, method: str, params: dict | None = None) -> dict:
+            if method == "Page.navigate":
+                return {"frameId": "main", "loaderId": "loader"}
+            if method == "Runtime.evaluate":
+                expr = (params or {}).get("expression", "")
+                if "querySelectorAll('form')" in expr:
+                    return {"result": {"value": {"form_count": 1, "forms": [{"index": 0, "id": "", "action": "", "method": "get", "fields": []}], "field_count": 1, "fields": [{"tag": "input", "type": "text", "id": "", "name": "q", "placeholder": "", "label": "", "required": False, "disabled": False, "missing_label": True, "missing_placeholder": True}], "missing_label_count": 1, "missing_placeholder_count": 1}}}
+                if "document.title" in expr:
+                    return {"result": {"value": {"title": "Demo", "lang": "ja", "charset": "UTF-8", "canonical": "", "icon": "", "metas": {"description": "Hi"}, "headings": [{"level": 1, "text": "Top"}]}}}
+                return {"result": {"value": {"total": 1, "items": [{"kind": "a", "url": "https://example.com/", "label": "Ex", "external": True}]}}}
+            return {}
+
+        def wait_for_event(self, event_name: str, *, timeout_s: float, predicate=None) -> dict | None:
+            return {"method": event_name}
+
+        def drain_events(self, wait_s: float) -> None:
+            return None
+
+    @contextlib.contextmanager
+    def fake_open(**kwargs):
+        yield {"source": "system", "path": "/fake/chrome"}, FakeCdp()
+
+    monkeypatch.setattr(btk, "_open_cdp_page", fake_open)
+
+    assert btk.main(["chrome", "links", str(page), "--kind", "a", "--json"]) == 0
+    lk = json.loads(capsys.readouterr().out)
+    assert lk["total"] == 1 and lk["external_count"] == 1 and lk["items"][0]["kind"] == "a"
+
+    assert btk.main(["chrome", "forms", str(page), "--json"]) == 0
+    fm = json.loads(capsys.readouterr().out)
+    assert fm["form_count"] == 1 and fm["missing_label_count"] == 1 and fm["missing_placeholder_count"] == 1
+
+    assert btk.main(["chrome", "meta", str(page), "--json"]) == 0
+    mt = json.loads(capsys.readouterr().out)
+    assert mt["title"] == "Demo" and mt["lang"] == "ja" and mt["headings"][0]["level"] == 1
+
+
 @pytest.mark.browser
 def test_chrome_cdp_slices_with_real_chromium(tmp_path: Path, capsys) -> None:
     """Compare the same fixture, viewport and budget in isolated measured commands."""

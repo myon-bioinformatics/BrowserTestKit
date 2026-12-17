@@ -5869,6 +5869,158 @@ def chrome_perf(
         }
 
 
+def chrome_links(
+    target: str,
+    *,
+    kind: str = "all",
+    limit: int = 200,
+    budget_ms: int | None = None,
+    timeout_s: float = 30.0,
+    executable: Path | None = None,
+    no_sandbox: bool = False,
+) -> dict:
+    """Extract links and asset URLs (a, link, script, img) via CDP without Playwright."""
+    if kind not in ("all", "a", "link", "script", "img"):
+        raise ValueError("kind must be one of: all, a, link, script, img")
+    if limit < 1:
+        raise ValueError("limit must be positive")
+    url = _chromium_target(target)
+    js = (
+        "(function(kind, lim){"
+        " const origin = window.location.origin;"
+        " const specs = ["
+        "  ['a', 'a[href]', el => el.href || el.getAttribute('href') || '', el => (el.textContent || '').trim().slice(0, 120)],"
+        "  ['link', 'link[href]', el => el.href || el.getAttribute('href') || '', el => el.rel || ''],"
+        "  ['script', 'script[src]', el => el.src || el.getAttribute('src') || '', el => el.type || ''],"
+        "  ['img', 'img[src]', el => el.src || el.getAttribute('src') || '', el => (el.alt || '').trim().slice(0, 120)]"
+        " ];"
+        " const items = [];"
+        " for (const [k, sel, getUrl, getLabel] of specs) {"
+        "  if (kind !== 'all' && kind !== k) continue;"
+        "  for (const el of Array.from(document.querySelectorAll(sel))) {"
+        "   const resolved = getUrl(el);"
+        "   let external = false;"
+        "   try { external = origin !== 'null' && resolved.startsWith('http') && new URL(resolved).origin !== origin; } catch (e) {}"
+        "   items.push({kind: k, url: resolved, label: getLabel(el), external});"
+        "  }"
+        " }"
+        " return {total: items.length, items: items.slice(0, lim)};"
+        f"}})({json.dumps(kind)}, {int(limit)})"
+    )
+    with _open_cdp_page(executable=executable, no_sandbox=no_sandbox, timeout_s=timeout_s) as (resolved, client):
+        client.call("Runtime.enable")
+        _cdp_navigate(client, url, budget_ms=budget_ms, timeout_s=timeout_s)
+        res = client.call("Runtime.evaluate", {"expression": js, "returnByValue": True})
+        if "exceptionDetails" in res:
+            desc = res["exceptionDetails"].get("exception", {}).get("description") or res["exceptionDetails"].get("text")
+            raise RuntimeError(f"links failed: {desc}")
+        val = res.get("result", {}).get("value") or {}
+        items = val.get("items", [])
+        return {
+            **resolved,
+            "target": url,
+            "kind": kind,
+            "total": int(val.get("total", len(items))),
+            "external_count": sum(1 for item in items if item.get("external")),
+            "items": items,
+        }
+
+
+def chrome_forms(
+    target: str,
+    *,
+    budget_ms: int | None = None,
+    timeout_s: float = 30.0,
+    executable: Path | None = None,
+    no_sandbox: bool = False,
+) -> dict:
+    """Inspect forms and input controls (labels, placeholders, required, disabled) via CDP."""
+    url = _chromium_target(target)
+    js = (
+        "(function(){"
+        " const labelFor = {};"
+        " for (const lb of Array.from(document.querySelectorAll('label[for]'))) {"
+        "  labelFor[lb.getAttribute('for')] = (lb.textContent || '').trim();"
+        " }"
+        " const fieldInfo = el => {"
+        "  const tag = el.tagName.toLowerCase();"
+        "  const id = el.id || '';"
+        "  const wrapLabel = el.closest('label');"
+        "  const label = (el.getAttribute('aria-label') || (id && labelFor[id]) || (wrapLabel ? wrapLabel.textContent : '') || '').trim();"
+        "  const type = tag === 'input' ? (el.getAttribute('type') || 'text') : tag;"
+        "  const placeholder = el.getAttribute('placeholder') || '';"
+        "  return {"
+        "   tag, type, id, name: el.getAttribute('name') || '',"
+        "   placeholder, label, required: !!el.required, disabled: !!el.disabled,"
+        "   missing_label: !label && !['hidden', 'submit', 'button', 'reset'].includes(type),"
+        "   missing_placeholder: ['text', 'search', 'email', 'url', 'tel', 'password', 'number', 'textarea'].includes(type) && !placeholder"
+        "  };"
+        " };"
+        " const forms = Array.from(document.querySelectorAll('form')).map((f, index) => ({"
+        "  index, id: f.id || '', action: f.getAttribute('action') || '', method: (f.getAttribute('method') || 'get').toLowerCase(),"
+        "  fields: Array.from(f.querySelectorAll('input, select, textarea, button')).map(fieldInfo)"
+        " }));"
+        " const allFields = Array.from(document.querySelectorAll('input, select, textarea, button')).map(fieldInfo);"
+        " return {"
+        "  form_count: forms.length, forms,"
+        "  field_count: allFields.length, fields: allFields,"
+        "  missing_label_count: allFields.filter(x => x.missing_label).length,"
+        "  missing_placeholder_count: allFields.filter(x => x.missing_placeholder).length"
+        " };"
+        "})()"
+    )
+    with _open_cdp_page(executable=executable, no_sandbox=no_sandbox, timeout_s=timeout_s) as (resolved, client):
+        client.call("Runtime.enable")
+        _cdp_navigate(client, url, budget_ms=budget_ms, timeout_s=timeout_s)
+        res = client.call("Runtime.evaluate", {"expression": js, "returnByValue": True})
+        if "exceptionDetails" in res:
+            desc = res["exceptionDetails"].get("exception", {}).get("description") or res["exceptionDetails"].get("text")
+            raise RuntimeError(f"forms failed: {desc}")
+        val = res.get("result", {}).get("value") or {}
+        return {**resolved, "target": url, **val}
+
+
+def chrome_meta(
+    target: str,
+    *,
+    budget_ms: int | None = None,
+    timeout_s: float = 30.0,
+    executable: Path | None = None,
+    no_sandbox: bool = False,
+) -> dict:
+    """Inspect document metadata (title, lang, meta tags, canonical, icon, heading outline) via CDP."""
+    url = _chromium_target(target)
+    js = (
+        "(function(){"
+        " const metas = {};"
+        " for (const m of Array.from(document.querySelectorAll('meta'))) {"
+        "  const k = m.getAttribute('name') || m.getAttribute('property') || m.getAttribute('http-equiv');"
+        "  if (k) metas[k] = m.getAttribute('content') || '';"
+        " }"
+        " const canonical = (document.querySelector('link[rel=\"canonical\"]') || {}).href || '';"
+        " const icon = (document.querySelector('link[rel~=\"icon\"]') || {}).href || '';"
+        " const headings = Array.from(document.querySelectorAll('h1,h2,h3,h4,h5,h6')).slice(0, 100).map(h => ({"
+        "  level: Number(h.tagName.slice(1)), text: (h.textContent || '').trim().slice(0, 160)"
+        " }));"
+        " return {"
+        "  title: document.title || '',"
+        "  lang: document.documentElement ? (document.documentElement.getAttribute('lang') || '') : '',"
+        "  charset: document.characterSet || '',"
+        "  canonical, icon, metas, headings"
+        " };"
+        "})()"
+    )
+    with _open_cdp_page(executable=executable, no_sandbox=no_sandbox, timeout_s=timeout_s) as (resolved, client):
+        client.call("Runtime.enable")
+        _cdp_navigate(client, url, budget_ms=budget_ms, timeout_s=timeout_s)
+        res = client.call("Runtime.evaluate", {"expression": js, "returnByValue": True})
+        if "exceptionDetails" in res:
+            desc = res["exceptionDetails"].get("exception", {}).get("description") or res["exceptionDetails"].get("text")
+            raise RuntimeError(f"meta failed: {desc}")
+        val = res.get("result", {}).get("value") or {}
+        return {**resolved, "target": url, **val}
+
+
 def chrome_cli(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="btk.py chrome", description="Headless Chromium observations (no Playwright)")
     sub = parser.add_subparsers(dest="action", required=True)
@@ -6034,6 +6186,32 @@ def chrome_cli(argv: list[str]) -> int:
     p_perf.add_argument("--no-sandbox", action="store_true")
     p_perf.add_argument("--json", action="store_true")
 
+    p_links = sub.add_parser("links", help="extract links and asset URLs (a, link, script, img) via CDP")
+    p_links.add_argument("target", help="URL or local HTML file path")
+    p_links.add_argument("--kind", choices=("all", "a", "link", "script", "img"), default="all")
+    p_links.add_argument("--limit", type=int, default=200)
+    p_links.add_argument("--budget-ms", type=int)
+    p_links.add_argument("--timeout-s", type=float, default=30.0)
+    p_links.add_argument("--executable", type=Path)
+    p_links.add_argument("--no-sandbox", action="store_true")
+    p_links.add_argument("--json", action="store_true")
+
+    p_forms = sub.add_parser("forms", help="inspect forms and input controls (labels, placeholders, required) via CDP")
+    p_forms.add_argument("target", help="URL or local HTML file path")
+    p_forms.add_argument("--budget-ms", type=int)
+    p_forms.add_argument("--timeout-s", type=float, default=30.0)
+    p_forms.add_argument("--executable", type=Path)
+    p_forms.add_argument("--no-sandbox", action="store_true")
+    p_forms.add_argument("--json", action="store_true")
+
+    p_meta = sub.add_parser("meta", help="inspect document metadata (title, lang, meta tags, canonical, headings) via CDP")
+    p_meta.add_argument("target", help="URL or local HTML file path")
+    p_meta.add_argument("--budget-ms", type=int)
+    p_meta.add_argument("--timeout-s", type=float, default=30.0)
+    p_meta.add_argument("--executable", type=Path)
+    p_meta.add_argument("--no-sandbox", action="store_true")
+    p_meta.add_argument("--json", action="store_true")
+
     args = parser.parse_args(argv)
     try:
         if args.action == "which":
@@ -6182,6 +6360,32 @@ def chrome_cli(argv: list[str]) -> int:
             else:
                 nav = info.get("navigation") or {}
                 print(f"dcl={nav.get('dom_content_loaded_ms')}ms load={nav.get('load_event_ms')}ms resources={info['resource_count']} nodes={info['metrics'].get('Nodes')}")
+            return 0
+        if args.action == "links":
+            info = chrome_links(args.target, kind=args.kind, limit=args.limit, budget_ms=args.budget_ms,
+                                timeout_s=args.timeout_s, executable=args.executable, no_sandbox=args.no_sandbox)
+            if args.json:
+                print(json.dumps(info, ensure_ascii=False, indent=2))
+            else:
+                print(f"total={info['total']} external={info['external_count']}")
+                for it in info["items"]:
+                    print(f"[{it['kind']}] {it['url']} ({it['label']})")
+            return 0
+        if args.action == "forms":
+            info = chrome_forms(args.target, budget_ms=args.budget_ms, timeout_s=args.timeout_s,
+                                executable=args.executable, no_sandbox=args.no_sandbox)
+            if args.json:
+                print(json.dumps(info, ensure_ascii=False, indent=2))
+            else:
+                print(f"forms={info['form_count']} fields={info['field_count']} missing_label={info['missing_label_count']} missing_placeholder={info['missing_placeholder_count']}")
+            return 0
+        if args.action == "meta":
+            info = chrome_meta(args.target, budget_ms=args.budget_ms, timeout_s=args.timeout_s,
+                               executable=args.executable, no_sandbox=args.no_sandbox)
+            if args.json:
+                print(json.dumps(info, ensure_ascii=False, indent=2))
+            else:
+                print(f"title={info['title']!r} lang={info['lang']!r} metas={len(info['metas'])} headings={len(info['headings'])}")
             return 0
         if args.action == "shot":
             info = chrome_screenshot(args.target, out=args.out, width=args.width, height=args.height,
