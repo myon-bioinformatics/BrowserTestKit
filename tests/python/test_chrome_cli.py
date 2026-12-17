@@ -676,6 +676,54 @@ def test_chromium_cli_screenshot_and_pdf(tmp_path):
     assert pdf_meta["bytes"] > 0
 
 
+def test_chrome_query_style_and_perf(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    import contextlib
+    page = tmp_path / "page.html"
+    page.write_text("<button id='go' style='color:red'>Go</button>", encoding="utf-8")
+
+    class FakeCdp:
+        def __init__(self):
+            self.events = []
+
+        def call(self, method: str, params: dict | None = None) -> dict:
+            if method == "Page.navigate":
+                return {"frameId": "main", "loaderId": "loader"}
+            if method == "Performance.getMetrics":
+                return {"metrics": [{"name": "Nodes", "value": 42}, {"name": "JSHeapUsedSize", "value": 1024}]}
+            if method == "Runtime.evaluate":
+                expr = (params or {}).get("expression", "")
+                if "getComputedStyle" in expr:
+                    return {"result": {"value": {"matched": 1, "elements": [{"index": 0, "tag": "button", "id": "go", "classes": [], "inline_style": "color:red", "rect": {"x": 0, "y": 0, "width": 80, "height": 30}, "computed": {"display": "inline-block", "color": "rgb(255, 0, 0)"}}]}}}
+                if "querySelectorAll" in expr:
+                    return {"result": {"value": {"matched": 1, "elements": [{"index": 0, "tag": "button", "id": "go", "classes": [], "attrs": {"id": "go"}, "text": "Go", "visible": True, "rect": {"x": 0, "y": 0, "width": 80, "height": 30}}]}}}
+                return {"result": {"value": {"navigation": {"dom_interactive_ms": 12.5, "dom_content_loaded_ms": 20.0, "load_event_ms": 35.0, "transfer_size": 512}, "resource_count": 2}}}
+            return {}
+
+        def wait_for_event(self, event_name: str, *, timeout_s: float, predicate=None) -> dict | None:
+            return {"method": event_name}
+
+        def drain_events(self, wait_s: float) -> None:
+            return None
+
+    @contextlib.contextmanager
+    def fake_open(**kwargs):
+        yield {"source": "system", "path": "/fake/chrome"}, FakeCdp()
+
+    monkeypatch.setattr(btk, "_open_cdp_page", fake_open)
+
+    assert btk.main(["chrome", "query", str(page), "button", "--json"]) == 0
+    q = json.loads(capsys.readouterr().out)
+    assert q["matched"] == 1 and q["elements"][0]["tag"] == "button" and q["elements"][0]["visible"] is True
+
+    assert btk.main(["chrome", "style", str(page), "#go", "--prop", "display", "--prop", "color", "--json"]) == 0
+    st = json.loads(capsys.readouterr().out)
+    assert st["properties"] == ["display", "color"] and st["elements"][0]["computed"]["color"] == "rgb(255, 0, 0)"
+
+    assert btk.main(["chrome", "perf", str(page), "--json"]) == 0
+    pf = json.loads(capsys.readouterr().out)
+    assert pf["metrics"]["Nodes"] == 42 and pf["resource_count"] == 2 and pf["navigation"]["load_event_ms"] == 35.0
+
+
 @pytest.mark.browser
 def test_chrome_cdp_slices_with_real_chromium(tmp_path: Path, capsys) -> None:
     """Compare the same fixture, viewport and budget in isolated measured commands."""

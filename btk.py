@@ -5697,6 +5697,178 @@ def chrome_preview(
         }
 
 
+_DEFAULT_STYLE_PROPS = (
+    "display", "position", "width", "height", "margin", "padding",
+    "color", "backgroundColor", "fontSize", "fontFamily", "visibility", "opacity", "zIndex",
+)
+
+
+def chrome_query(
+    target: str,
+    selector: str,
+    *,
+    limit: int = 50,
+    width: int = 1280,
+    height: int = 720,
+    budget_ms: int | None = None,
+    timeout_s: float = 30.0,
+    executable: Path | None = None,
+    no_sandbox: bool = False,
+) -> dict:
+    """Query DOM elements matching ``selector`` via CDP with attributes, text, visibility, and rect."""
+    if limit < 1:
+        raise ValueError("limit must be positive")
+    if min(width, height) < 1:
+        raise ValueError("width and height must be positive")
+    url = _chromium_target(target)
+    js = (
+        "(function(sel, lim){"
+        " const all = Array.from(document.querySelectorAll(sel));"
+        " const elements = all.slice(0, lim).map((el, index) => {"
+        "  const r = el.getBoundingClientRect();"
+        "  const attrs = {};"
+        "  for (const a of Array.from(el.attributes)) { attrs[a.name] = a.value; }"
+        "  const visible = !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length);"
+        "  return {"
+        "   index,"
+        "   tag: el.tagName.toLowerCase(),"
+        "   id: el.id || '',"
+        "   classes: Array.from(el.classList || []),"
+        "   attrs,"
+        "   text: (el.textContent || '').trim().slice(0, 200),"
+        "   visible,"
+        "   rect: {x: r.x, y: r.y, width: r.width, height: r.height}"
+        "  };"
+        " });"
+        " return {matched: all.length, elements};"
+        f"}})({json.dumps(selector)}, {int(limit)})"
+    )
+    with _open_cdp_page(executable=executable, no_sandbox=no_sandbox, timeout_s=timeout_s) as (resolved, client):
+        client.call("Emulation.setDeviceMetricsOverride", {
+            "width": int(width), "height": int(height), "deviceScaleFactor": 1, "mobile": False,
+        })
+        client.call("Runtime.enable")
+        _cdp_navigate(client, url, budget_ms=budget_ms, timeout_s=timeout_s)
+        res = client.call("Runtime.evaluate", {"expression": js, "returnByValue": True})
+        if "exceptionDetails" in res:
+            desc = res["exceptionDetails"].get("exception", {}).get("description") or res["exceptionDetails"].get("text")
+            raise RuntimeError(f"query failed: {desc}")
+        val = res.get("result", {}).get("value") or {}
+        return {
+            **resolved,
+            "target": url,
+            "selector": selector,
+            "matched": int(val.get("matched", 0)),
+            "elements": val.get("elements", []),
+        }
+
+
+def chrome_style(
+    target: str,
+    selector: str,
+    *,
+    props: tuple[str, ...] | list[str] | None = None,
+    limit: int = 20,
+    width: int = 1280,
+    height: int = 720,
+    budget_ms: int | None = None,
+    timeout_s: float = 30.0,
+    executable: Path | None = None,
+    no_sandbox: bool = False,
+) -> dict:
+    """Inspect computed styles and bounding rects for elements matching ``selector`` via CDP."""
+    if limit < 1:
+        raise ValueError("limit must be positive")
+    if min(width, height) < 1:
+        raise ValueError("width and height must be positive")
+    prop_list = [p.strip() for p in (props or _DEFAULT_STYLE_PROPS) if p and p.strip()]
+    if not prop_list:
+        prop_list = list(_DEFAULT_STYLE_PROPS)
+    url = _chromium_target(target)
+    js = (
+        "(function(sel, propNames, lim){"
+        " const all = Array.from(document.querySelectorAll(sel));"
+        " const elements = all.slice(0, lim).map((el, index) => {"
+        "  const cs = window.getComputedStyle(el);"
+        "  const r = el.getBoundingClientRect();"
+        "  const computed = {};"
+        "  for (const p of propNames) { computed[p] = cs[p] !== undefined ? cs[p] : cs.getPropertyValue(p); }"
+        "  return {"
+        "   index,"
+        "   tag: el.tagName.toLowerCase(),"
+        "   id: el.id || '',"
+        "   classes: Array.from(el.classList || []),"
+        "   inline_style: el.getAttribute('style') || '',"
+        "   rect: {x: r.x, y: r.y, width: r.width, height: r.height},"
+        "   computed"
+        "  };"
+        " });"
+        " return {matched: all.length, elements};"
+        f"}})({json.dumps(selector)}, {json.dumps(prop_list)}, {int(limit)})"
+    )
+    with _open_cdp_page(executable=executable, no_sandbox=no_sandbox, timeout_s=timeout_s) as (resolved, client):
+        client.call("Emulation.setDeviceMetricsOverride", {
+            "width": int(width), "height": int(height), "deviceScaleFactor": 1, "mobile": False,
+        })
+        client.call("Runtime.enable")
+        _cdp_navigate(client, url, budget_ms=budget_ms, timeout_s=timeout_s)
+        res = client.call("Runtime.evaluate", {"expression": js, "returnByValue": True})
+        if "exceptionDetails" in res:
+            desc = res["exceptionDetails"].get("exception", {}).get("description") or res["exceptionDetails"].get("text")
+            raise RuntimeError(f"style failed: {desc}")
+        val = res.get("result", {}).get("value") or {}
+        return {
+            **resolved,
+            "target": url,
+            "selector": selector,
+            "properties": prop_list,
+            "matched": int(val.get("matched", 0)),
+            "elements": val.get("elements", []),
+        }
+
+
+def chrome_perf(
+    target: str,
+    *,
+    budget_ms: int | None = 200,
+    timeout_s: float = 30.0,
+    executable: Path | None = None,
+    no_sandbox: bool = False,
+) -> dict:
+    """Inspect CDP ``Performance.getMetrics`` and navigation/resource timing without Playwright."""
+    url = _chromium_target(target)
+    js = (
+        "(function(){"
+        " const nav = (performance.getEntriesByType('navigation') || [])[0];"
+        " const resources = performance.getEntriesByType('resource') || [];"
+        " return {"
+        "  navigation: nav ? {"
+        "   dom_interactive_ms: Math.round(nav.domInteractive * 100) / 100,"
+        "   dom_content_loaded_ms: Math.round(nav.domContentLoadedEventEnd * 100) / 100,"
+        "   load_event_ms: Math.round(nav.loadEventEnd * 100) / 100,"
+        "   transfer_size: nav.transferSize || 0"
+        "  } : null,"
+        "  resource_count: resources.length"
+        " };"
+        "})()"
+    )
+    with _open_cdp_page(executable=executable, no_sandbox=no_sandbox, timeout_s=timeout_s) as (resolved, client):
+        client.call("Performance.enable")
+        client.call("Runtime.enable")
+        _cdp_navigate(client, url, budget_ms=budget_ms, timeout_s=timeout_s)
+        metrics_raw = client.call("Performance.getMetrics").get("metrics", [])
+        metrics = {m["name"]: m["value"] for m in metrics_raw if "name" in m and "value" in m}
+        res = client.call("Runtime.evaluate", {"expression": js, "returnByValue": True})
+        timing = res.get("result", {}).get("value") or {}
+        return {
+            **resolved,
+            "target": url,
+            "metrics": metrics,
+            "navigation": timing.get("navigation"),
+            "resource_count": int(timing.get("resource_count", 0)),
+        }
+
+
 def chrome_cli(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="btk.py chrome", description="Headless Chromium observations (no Playwright)")
     sub = parser.add_subparsers(dest="action", required=True)
@@ -5829,6 +6001,39 @@ def chrome_cli(argv: list[str]) -> int:
     p_prev.add_argument("--no-sandbox", action="store_true")
     p_prev.add_argument("--json", action="store_true")
 
+    p_query = sub.add_parser("query", help="query DOM elements by CSS selector via CDP (tags, attrs, visibility, rect)")
+    p_query.add_argument("target", help="URL or local HTML file path")
+    p_query.add_argument("selector", help="CSS selector")
+    p_query.add_argument("--limit", type=int, default=50)
+    p_query.add_argument("--width", type=int, default=1280)
+    p_query.add_argument("--height", type=int, default=720)
+    p_query.add_argument("--budget-ms", type=int)
+    p_query.add_argument("--timeout-s", type=float, default=30.0)
+    p_query.add_argument("--executable", type=Path)
+    p_query.add_argument("--no-sandbox", action="store_true")
+    p_query.add_argument("--json", action="store_true")
+
+    p_style = sub.add_parser("style", help="inspect computed styles and bounding rects for a CSS selector via CDP")
+    p_style.add_argument("target", help="URL or local HTML file path")
+    p_style.add_argument("selector", help="CSS selector")
+    p_style.add_argument("--prop", action="append", default=[], help="CSS property name (repeatable)")
+    p_style.add_argument("--limit", type=int, default=20)
+    p_style.add_argument("--width", type=int, default=1280)
+    p_style.add_argument("--height", type=int, default=720)
+    p_style.add_argument("--budget-ms", type=int)
+    p_style.add_argument("--timeout-s", type=float, default=30.0)
+    p_style.add_argument("--executable", type=Path)
+    p_style.add_argument("--no-sandbox", action="store_true")
+    p_style.add_argument("--json", action="store_true")
+
+    p_perf = sub.add_parser("perf", help="inspect CDP Performance.getMetrics and navigation timing without Playwright")
+    p_perf.add_argument("target", help="URL or local HTML file path")
+    p_perf.add_argument("--budget-ms", type=int, default=200)
+    p_perf.add_argument("--timeout-s", type=float, default=30.0)
+    p_perf.add_argument("--executable", type=Path)
+    p_perf.add_argument("--no-sandbox", action="store_true")
+    p_perf.add_argument("--json", action="store_true")
+
     args = parser.parse_args(argv)
     try:
         if args.action == "which":
@@ -5943,6 +6148,40 @@ def chrome_cli(argv: list[str]) -> int:
             else:
                 cs = info["content_size"]
                 print(f"title={info['title']!r} {cs['width']}x{cs['height']} overflow={info['horizontal_overflow']} errors={info['error_count']}")
+            return 0
+        if args.action == "query":
+            info = chrome_query(args.target, args.selector, limit=args.limit, width=args.width, height=args.height,
+                                budget_ms=args.budget_ms, timeout_s=args.timeout_s,
+                                executable=args.executable, no_sandbox=args.no_sandbox)
+            if args.json:
+                print(json.dumps(info, ensure_ascii=False, indent=2))
+            else:
+                print(f"matched={info['matched']}")
+                for el in info["elements"]:
+                    ident = f"#{el['id']}" if el["id"] else ""
+                    print(f"[{el['index']}] <{el['tag']}{ident}> visible={el['visible']} {el['text']!r}")
+            return 0
+        if args.action == "style":
+            info = chrome_style(args.target, args.selector, props=args.prop or None, limit=args.limit,
+                                width=args.width, height=args.height, budget_ms=args.budget_ms,
+                                timeout_s=args.timeout_s, executable=args.executable, no_sandbox=args.no_sandbox)
+            if args.json:
+                print(json.dumps(info, ensure_ascii=False, indent=2))
+            else:
+                print(f"matched={info['matched']}")
+                for el in info["elements"]:
+                    ident = f"#{el['id']}" if el["id"] else ""
+                    props_str = " ".join(f"{k}={v}" for k, v in el["computed"].items())
+                    print(f"[{el['index']}] <{el['tag']}{ident}> {props_str}")
+            return 0
+        if args.action == "perf":
+            info = chrome_perf(args.target, budget_ms=args.budget_ms, timeout_s=args.timeout_s,
+                               executable=args.executable, no_sandbox=args.no_sandbox)
+            if args.json:
+                print(json.dumps(info, ensure_ascii=False, indent=2))
+            else:
+                nav = info.get("navigation") or {}
+                print(f"dcl={nav.get('dom_content_loaded_ms')}ms load={nav.get('load_event_ms')}ms resources={info['resource_count']} nodes={info['metrics'].get('Nodes')}")
             return 0
         if args.action == "shot":
             info = chrome_screenshot(args.target, out=args.out, width=args.width, height=args.height,
