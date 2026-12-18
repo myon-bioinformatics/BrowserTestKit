@@ -1,0 +1,271 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>midi pad keymap fixture</title>
+<style>
+:root {
+  --bg: #12151c;
+  --panel: #1b2130;
+  --ink: #e8eef8;
+  --muted: #93a0b8;
+  --pad: #2a3348;
+  --pad-lit: #7c4dff;
+  --accent: #35c2a0;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  min-height: 100vh;
+  font: 14px/1.4 "IBM Plex Sans", "Segoe UI", sans-serif;
+  color: var(--ink);
+  background:
+    radial-gradient(1200px 600px at 10% -10%, #24304a 0%, transparent 55%),
+    radial-gradient(900px 500px at 100% 0%, #1a3a36 0%, transparent 50%),
+    var(--bg);
+}
+header, #status {
+  max-width: 920px;
+  margin: 0 auto;
+  padding: 1rem 1rem 0;
+}
+h1 { font-size: 1.15rem; margin: 0 0 .35rem; font-weight: 650; }
+p { margin: 0; color: var(--muted); }
+#controls {
+  max-width: 920px;
+  margin: .75rem auto 0;
+  padding: 0 1rem;
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
+  align-items: center;
+}
+label { color: var(--muted); }
+select, button {
+  font: inherit;
+  border: 1px solid #3a4660;
+  background: var(--panel);
+  color: var(--ink);
+  border-radius: 6px;
+  padding: .35rem .6rem;
+}
+#grid {
+  max-width: 920px;
+  margin: 1rem auto;
+  padding: 1rem;
+  display: grid;
+  gap: 4px;
+  background: color-mix(in srgb, var(--panel) 88%, black);
+  border: 1px solid #2f3b55;
+  border-radius: 12px;
+}
+.pad {
+  aspect-ratio: 1;
+  border: 0;
+  border-radius: 999px;
+  background: radial-gradient(circle at 35% 30%, #3b4660, var(--pad));
+  color: #d7deec;
+  font-size: 10px;
+  padding: 2px;
+  cursor: pointer;
+  box-shadow: inset 0 0 0 2px transparent;
+}
+.pad[data-lit="1"] {
+  background: radial-gradient(circle at 35% 30%, #b388ff, var(--pad-lit));
+  box-shadow: inset 0 0 0 2px #d1c4ff, 0 0 12px #7c4dff88;
+}
+#log {
+  max-width: 920px;
+  margin: 0 auto 2rem;
+  padding: 0 1rem;
+  min-height: 3rem;
+  color: var(--accent);
+  font-family: "IBM Plex Mono", ui-monospace, monospace;
+  white-space: pre-wrap;
+}
+</style>
+</head>
+<body>
+<header>
+  <h1>MIDI pad keymap fixture</h1>
+  <p>BrowserTestKit assignment board: unique chords + procedural SFX for sizes 64–1024.</p>
+</header>
+<div id="controls">
+  <label for="size">size</label>
+  <select id="size" aria-label="pad size">
+    <option value="64" selected>64</option>
+    <option value="128">128</option>
+    <option value="256">256</option>
+    <option value="512">512</option>
+    <option value="1024">1024</option>
+  </select>
+  <button id="reload" type="button">reload map</button>
+  <span id="status">idle</span>
+</div>
+<div id="grid" role="grid" aria-label="midi pads"></div>
+<output id="log" aria-live="polite">ready</output>
+<script>
+// Embedded generator mirrors btklib.midi_pad_map (fixture stays standalone).
+const LAYOUTS = {64:[8,8],128:[8,16],256:[16,16],512:[16,32],1024:[32,32]};
+const BASE_KEYS = [
+  ..."ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+  ..."0123456789",
+  ...Array.from({length:12},(_,i)=>`F${i+1}`),
+  "Comma","Period","Slash","Semicolon","Quote","BracketLeft","BracketRight",
+  "Backslash","Minus","Equal","Backquote",
+  "ArrowUp","ArrowDown","ArrowLeft","ArrowRight",
+  "Home","End","PageUp","PageDown","Insert","Delete","Space","Tab",
+];
+const MOD_LAYERS = ["","Shift+","Control+","Alt+","Control+Shift+","Alt+Shift+","Control+Alt+","Control+Alt+Shift+"];
+const ACTIONS = [
+  ["save","Save","edit"],["undo","Undo","edit"],["redo","Redo","edit"],
+  ["copy","Copy","edit"],["paste","Paste","edit"],["find","Find","nav"],
+  ["zoom_in","Zoom In","view"],["run_test","Run Test","diagnostic"],
+  ["capture_evidence","Capture Evidence","diagnostic"],["play_stop","Play / Stop","music"],
+  ["mute_all","Mute All","music"],["tap_tempo","Tap Tempo","music"],
+];
+const SFX = [
+  ["kick",55,"sine",140,0.45],["snare",180,"triangle",110,0.35],
+  ["hat_closed",8000,"square",40,0.12],["clap",900,"sawtooth",90,0.22],
+  ["blip",880,"sine",50,0.2],["bass_c",65.41,"sine",220,0.4],
+  ["lead_e",329.63,"sawtooth",160,0.16],["ui_ok",660,"sine",70,0.18],
+  ["glitch",1600,"square",45,0.14],["coin",988,"square",90,0.15],
+];
+
+function chordFor(index){
+  const perBank = MOD_LAYERS.length * BASE_KEYS.length;
+  const bank = Math.floor(index / perBank);
+  const rem = index % perBank;
+  const layer = Math.floor(rem / BASE_KEYS.length);
+  const key = BASE_KEYS[rem % BASE_KEYS.length];
+  const prefix = MOD_LAYERS[layer];
+  const chord = bank === 0 ? `${prefix}${key}` : `Bank${bank}+${prefix}${key}`;
+  return {bank, layer, key, chord};
+}
+
+function buildMap(size){
+  const [rows, cols] = LAYOUTS[size];
+  const pads = [];
+  for(let i=0;i<size;i++){
+    const row = Math.floor(i / cols), col = i % cols;
+    const sc = chordFor(i);
+    const act = ACTIONS[i % ACTIONS.length];
+    const sx = SFX[i % SFX.length];
+    const wrap = Math.floor(i / SFX.length);
+    pads.push({
+      index:i, row, col,
+      midi_note: 36 + (i % 88),
+      shortcut: sc,
+      action: {id:act[0], label:act[1], kind:act[2]},
+      sfx: {id:sx[0], hz: +(sx[1]*(1+0.015*wrap)).toFixed(4), wave:sx[2], ms:sx[3]+(wrap%5)*8, gain:sx[4]},
+    });
+  }
+  return {size, rows, cols, pads};
+}
+
+let audioCtx = null;
+let current = null;
+const grid = document.getElementById('grid');
+const log = document.getElementById('log');
+const status = document.getElementById('status');
+const byChord = new Map();
+
+function ensureAudio(){
+  if(!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  if(audioCtx.state === 'suspended') audioCtx.resume();
+  return audioCtx;
+}
+
+function playSfx(sfx){
+  const ctx = ensureAudio();
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  osc.type = sfx.wave;
+  osc.frequency.value = sfx.hz;
+  gain.gain.value = sfx.gain;
+  osc.connect(gain); gain.connect(ctx.destination);
+  const now = ctx.currentTime;
+  gain.gain.setValueAtTime(sfx.gain, now);
+  gain.gain.exponentialRampToValueAtTime(0.0001, now + sfx.ms/1000);
+  osc.start(now); osc.stop(now + sfx.ms/1000 + 0.02);
+}
+
+function light(padEl){
+  padEl.dataset.lit = '1';
+  setTimeout(()=>{ padEl.dataset.lit = '0'; }, 120);
+}
+
+function trigger(pad, source){
+  const el = grid.querySelector(`[data-index="${pad.index}"]`);
+  if(el) light(el);
+  playSfx(pad.sfx);
+  log.textContent = `${source} #${pad.index} ${pad.shortcut.chord} → ${pad.action.label} / ${pad.sfx.id} @ ${pad.sfx.hz}Hz`;
+}
+
+function render(size){
+  current = buildMap(size);
+  byChord.clear();
+  for(const pad of current.pads) byChord.set(pad.shortcut.chord, pad);
+  grid.style.gridTemplateColumns = `repeat(${current.cols}, minmax(0, 1fr))`;
+  grid.replaceChildren();
+  for(const pad of current.pads){
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'pad';
+    btn.dataset.index = String(pad.index);
+    btn.dataset.chord = pad.shortcut.chord;
+    btn.title = `${pad.shortcut.chord} · ${pad.action.label} · ${pad.sfx.id}`;
+    btn.setAttribute('aria-label', `pad ${pad.index}`);
+    btn.textContent = String(pad.index);
+    btn.addEventListener('click', () => trigger(pad, 'pointer'));
+    grid.appendChild(btn);
+  }
+  status.textContent = `${current.size} pads · ${byChord.size} chords`;
+  log.textContent = `loaded size=${size}`;
+}
+
+function eventChord(e){
+  const parts = [];
+  if(e.ctrlKey || e.metaKey) parts.push('Control');
+  if(e.altKey) parts.push('Alt');
+  if(e.shiftKey) parts.push('Shift');
+  let key = e.key;
+  if(key === ' ') key = 'Space';
+  else if(key === ',') key = 'Comma';
+  else if(key === '.') key = 'Period';
+  else if(key === '/') key = 'Slash';
+  else if(key === ';') key = 'Semicolon';
+  else if(key === "'") key = 'Quote';
+  else if(key === '[') key = 'BracketLeft';
+  else if(key === ']') key = 'BracketRight';
+  else if(key === '\\') key = 'Backslash';
+  else if(key === '-') key = 'Minus';
+  else if(key === '=') key = 'Equal';
+  else if(key === '`') key = 'Backquote';
+  else if(key.length === 1) key = key.toUpperCase();
+  if(['Control','Shift','Alt','Meta'].includes(key)) return null;
+  parts.push(key);
+  return parts.join('+');
+}
+
+document.addEventListener('keydown', (e) => {
+  const chord = eventChord(e);
+  if(!chord || !current) return;
+  // Bank0 chords only in this fixture (BankN+… needs an explicit bank latch).
+  const pad = byChord.get(chord);
+  if(!pad) return;
+  e.preventDefault();
+  trigger(pad, 'key');
+});
+
+document.getElementById('reload').addEventListener('click', () => {
+  render(Number(document.getElementById('size').value));
+});
+document.getElementById('size').addEventListener('change', (e) => {
+  render(Number(e.target.value));
+});
+render(64);
+</script>
+</body>
+</html>
