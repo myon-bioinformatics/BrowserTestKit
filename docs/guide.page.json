@@ -96,6 +96,17 @@
                 },
                 {
                   "type": "card",
+                  "title": "🔎 描画後の SEO 項目",
+                  "text": "ブラウザがスクリプトを実行したあとの title、説明、canonical、見出し、画像の alt、href の無いリンクを記録し、ソース HTML と比べます。順位の点数ではありません。",
+                  "blocks": [
+                    {
+                      "type": "output",
+                      "text": "$ python -m btklib.seo_snapshot page fixtures/seo_snapshot.html --size 800x600"
+                    }
+                  ]
+                },
+                {
+                  "type": "card",
                   "title": "⭕ 四辺が円周に触れるか",
                   "text": "測った箱に内接する円または楕円を作り、上下左右の辺が円周に触れる中点を整数ピクセルで触ります。四隅は円の外なので、合格点には使いません。",
                   "blocks": [
