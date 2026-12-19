@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>block hide fixture</title>
+<style>
+html,body{margin:0;background:#fff;font-family:Meiryo,sans-serif}
+#cover{position:fixed;left:24px;top:24px;width:220px;height:72px;background:#c62828;color:#fff;padding:8px;z-index:2}
+#dup{margin:120px 24px 0;padding:8px;border:1px solid #888}
+main{margin:16px 24px}
+#save{position:absolute;left:40px;top:48px;width:96px;height:32px}
+#unique{margin-top:48px}
+footer{margin:24px;color:#444}
+</style></head>
+<body>
+<header id="cover" data-block="cover">重複ナビ 保存</header>
+<nav id="dup" data-block="dup">重複ナビ 保存</nav>
+<main data-block="main">
+<button id="save" type="button">保存</button>
+<section id="unique" data-block="unique"><h1>固有の本文</h1><p>この節だけが持つ説明です。</p></section>
+</main>
+<footer data-block="footer">フッタ</footer>
+</body></html>

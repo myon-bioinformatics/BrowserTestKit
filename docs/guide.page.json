@@ -82,6 +82,17 @@
                       "text": "$ python -m btklib.measure_tools open fixtures/measure_regions.html --headed --hold"
                     }
                   ]
+                },
+                {
+                  "type": "card",
+                  "title": "🧱 ブロックを一時的に外す",
+                  "text": "HTML ブロックを1つずつ外して戻し、残った領域の被り、同じ文言の重複、隠れている操作を切り分けます。外して見えた変化だけでは、クリックできることは決まりません。",
+                  "blocks": [
+                    {
+                      "type": "output",
+                      "text": "$ python -m btklib.block_hide open fixtures/block_hide.html --headed --hold"
+                    }
+                  ]
                 }
               ]
             }
