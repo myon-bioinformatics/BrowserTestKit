@@ -117,7 +117,7 @@ not prove clickability, computed style or runtime success.
 For live locale checks, observe the document language and visible DOM items once
 with `btklib.lang_leak.observe_locale_items(page, target_lang="en")`, then pass
 that list to `blueprobe.locale.filter_items(items)` from a trusted, pinned
-BlueProbe checkout (integration baseline `155fcb135aadb796c547c3c0b8eb00768fa186f5`).
+BlueProbe checkout (integration baseline `dc32d0d6ba0f2ad192ba14294b27b28eed65abb1`).
 The document language record is present even for a textless document; missing
 or malformed observations are not clean results. Reuse the same list for
 different allow patterns. BTK does not duplicate the classifier or require a
