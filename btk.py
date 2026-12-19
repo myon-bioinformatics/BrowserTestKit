@@ -1753,13 +1753,31 @@ def step_token(step: dict) -> str:
 
 def reduce_run(data: dict) -> dict:
     """Reduce a recorded observe run to the step tokens and log that can replay it."""
-    observations = data.get("observations") or []
+    steps = data.get("steps")
+    observations = data.get("observations")
+    comparisons = data.get("comparisons")
+    steps = steps if isinstance(steps, list) else []
+    observations = observations if isinstance(observations, list) else []
     first = observations[0] if observations and isinstance(observations[0], dict) else {}
     environment = first.get("environment") if isinstance(first.get("environment"), dict) else {}
     tokens: list[str] = []
     log: list[str] = []
     blocked: list[dict] = []
-    for step in data.get("steps") or []:
+    # build_run records one initial snapshot, one per step and one comparison per pair.
+    # Reducing tokens does not prove that the recorded run was complete.
+    if data.get("schema") != SCHEMA_RUN or data.get("ok") is not True:
+        blocked.append({"index": None, "action": None, "reason": "source run did not complete"})
+    if not steps:
+        blocked.append({"index": None, "action": None, "reason": "no recorded steps"})
+    if len(observations) != len(steps) + 1 or any(
+        not isinstance(item, dict) or item.get("schema") != SCHEMA_OBSERVE for item in observations
+    ):
+        blocked.append({"index": None, "action": None, "reason": "missing or invalid observations"})
+    if not isinstance(comparisons, list) or len(comparisons) != len(steps) or any(
+        not isinstance(item, dict) or item.get("schema") != SCHEMA_COMPARE for item in comparisons
+    ):
+        blocked.append({"index": None, "action": None, "reason": "missing or invalid comparisons"})
+    for position, step in enumerate(steps, start=1):
         index = step.get("index") if isinstance(step, dict) else None
         press = step.get("press") if isinstance(step, dict) else None
         point = ""
@@ -1768,6 +1786,11 @@ def reduce_run(data: dict) -> dict:
         elif isinstance(press, dict) and press.get("event"):
             point = f" press={press.get('event')}"
         try:
+            if isinstance(step, dict):
+                if type(index) is not int or index != position:
+                    raise InspectError("recorded step index is missing or out of order", "record the complete run again")
+                if step.get("status") != "done":
+                    raise InspectError("recorded step was not completed", "record the complete run again")
             token = step_token(step)
         except InspectError as exc:
             blocked.append({"index": index, "action": step.get("action") if isinstance(step, dict) else None, "reason": exc.error})
@@ -1776,12 +1799,9 @@ def reduce_run(data: dict) -> dict:
         tokens.append(token)
         status = step.get("status") if isinstance(step, dict) else "?"
         log.append(f"{index} {token} {status}{point}")
-    ok = not blocked and bool(tokens or not (data.get("steps") or []))
-    if data.get("steps") and not tokens and blocked:
-        ok = False
     payload = {
         "schema": SCHEMA_REPLAY,
-        "ok": ok and not blocked,
+        "ok": bool(tokens) and not blocked,
         "source_schema": SCHEMA_RUN,
         "url": first.get("url"),
         "browser": environment.get("browser"),
@@ -1795,12 +1815,10 @@ def reduce_run(data: dict) -> dict:
         "unreproducible": blocked,
         "hint": (
             "steps are the --step tokens reduced from the recorded run. "
-            "press keeps the event and integer point that was sent. "
+            "press describes the requested event and, when available, the estimated locator box centre. "
             "A redacted literal or file value is unreproducible and is not guessed"
         ),
     }
-    if blocked:
-        payload["ok"] = False
     return payload
 
 
@@ -4277,7 +4295,7 @@ def dispatch(args: argparse.Namespace) -> tuple[dict, str, int]:
         reduced["ok"] = bool(reduced["replay"]["ok"])
         reduced["hint"] = (
             "replay re-runs the reduced --step tokens. "
-            "steps_match compares action, locator, and status. "
+            "steps_match compares action, locator, and status; ok reports execution, not state equivalence. "
             "final_relation reuses compare and stays unknown when a section is missing"
         )
         return reduced, replay_text(reduced), 0 if reduced.get("ok") else 2
