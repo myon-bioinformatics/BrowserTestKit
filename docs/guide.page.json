@@ -71,6 +71,17 @@
                       "text": "$ python -S btk.py js-search project-a --shared-with project-b --shared-with project-c"
                     }
                   ]
+                },
+                {
+                  "type": "card",
+                  "title": "📏 領域を測る",
+                  "text": "定規・三角定規・コンパスを実ページに重ね、ドラッグして CSS ピクセルを読みます。透過した撮影から同じ色の領域もなぞります。長さや IoU だけではクリックできることは決まりません。",
+                  "blocks": [
+                    {
+                      "type": "output",
+                      "text": "$ python -m btklib.measure_tools open fixtures/measure_regions.html --headed --hold"
+                    }
+                  ]
                 }
               ]
             }
