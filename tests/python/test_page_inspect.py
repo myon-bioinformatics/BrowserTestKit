@@ -1392,6 +1392,34 @@ def test_reduce_rejects_incomplete_run(change, reason):
     assert reason in {item["reason"] for item in reduced["unreproducible"]}
 
 
+@pytest.mark.parametrize(("section", "index"), [
+    ("observations", 0), ("observations", 1), ("comparisons", 0),
+])
+@pytest.mark.parametrize("variant", ["false", "missing", "integer", "null"])
+def test_reduce_rejects_unsuccessful_child_evidence(section, index, variant):
+    run = _recorded_run()
+    item = run[section][index]
+    assert item["ok"] is True
+    if variant == "missing":
+        del item["ok"]
+    else:
+        item["ok"] = {"false": False, "integer": 1, "null": None}[variant]
+    reduced = btk_page_inspect.reduce_run(run)
+    assert reduced["ok"] is False
+    assert f"missing or invalid {section}" in {entry["reason"] for entry in reduced["unreproducible"]}
+
+
+def test_failed_child_cannot_reduce_or_replay(tmp_path):
+    run = _recorded_run()
+    run["observations"][1]["ok"] = False
+    path = tmp_path / "failed-child.json"
+    path.write_text(json.dumps(run), encoding="utf-8")
+    for command in ("reduce", "replay"):
+        done = run_btk([command, str(path), "--json"], python_options=("-S",), cwd=tmp_path, timeout=30)
+        assert done.returncode == 2, done.stderr
+        assert json.loads(done.stdout)["ok"] is False
+
+
 @pytest.mark.parametrize(("step_extra", "reason"), [
     ({"status": "unsupported"}, "recorded step was not completed"),
     ({"status": "error"}, "recorded step was not completed"),
