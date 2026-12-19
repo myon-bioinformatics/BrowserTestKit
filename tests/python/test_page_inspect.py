@@ -1308,6 +1308,128 @@ def test_cli_compare_round_trip_and_input_errors(tmp_path):
 def test_operations_lists_compare():
     names = [item["name"] for item in btk.operations()["items"]]
     assert "compare" in names
+    assert "reduce" in names
+    assert "replay" in names
+
+
+def _recorded_run(**step_extra):
+    step = {
+        "index": 1,
+        "action": "click",
+        "status": "done",
+        "locator": "id:save-draft",
+        "target": "id:save-draft",
+        "url_before": "http://127.0.0.1:9/page",
+        "url_after": "http://127.0.0.1:9/page",
+        "page_js_called": True,
+        "support": {},
+        "input": "mouse",
+        "press": {
+            "event": "click",
+            "key": None,
+            "locator": "id:save-draft",
+            "button": "left",
+            "x": 40,
+            "y": 18,
+            "point_source": "locator_box_center",
+        },
+    }
+    step.update(step_extra)
+    return {
+        "schema": "btk-page-observe-run/1",
+        "ok": True,
+        "dialog_policy": "dismiss",
+        "steps": [step],
+        "observations": [
+            {
+                "schema": "btk-page-observe/1",
+                "url": "http://127.0.0.1:9/page",
+                "environment": {
+                    "browser": "chromium",
+                    "profile": "desktop",
+                    "headless": True,
+                    "has_touch": False,
+                    "viewport": {"width": 1280, "height": 720},
+                    "viewport_source": "desktop_default",
+                },
+                "elements": [],
+            }
+        ],
+        "comparisons": [],
+    }
+
+
+def test_reduce_turns_a_recorded_click_into_a_replay_step(tmp_path):
+    path = tmp_path / "run.json"
+    path.write_text(json.dumps(_recorded_run()), encoding="utf-8")
+    reduced = btk_page_inspect.reduce_run(btk_page_inspect.read_run(str(path)))
+    assert reduced["schema"] == "btk-page-replay/1"
+    assert reduced["ok"] is True
+    assert reduced["steps"] == ["click:id:save-draft"]
+    assert "press=click@40,18" in reduced["log"][0]
+    done = run_btk(["reduce", str(path), "--json"], python_options=("-S",), cwd=tmp_path, timeout=30)
+    assert done.returncode == 0, done.stderr
+    assert json.loads(done.stdout)["steps"] == ["click:id:save-draft"]
+
+
+def test_reduce_refuses_a_redacted_literal_value(tmp_path):
+    run = _recorded_run(
+        action="type",
+        locator="id:search",
+        target="id:search",
+        input="keyboard",
+        value_recorded=False,
+        value_source="literal",
+    )
+    path = tmp_path / "secret.json"
+    path.write_text(json.dumps(run), encoding="utf-8")
+    reduced = btk_page_inspect.reduce_run(run)
+    assert reduced["ok"] is False
+    assert reduced["steps"] == []
+    assert reduced["unreproducible"][0]["action"] == "type"
+    done = run_btk(["reduce", str(path), "--json"], python_options=("-S",), cwd=tmp_path, timeout=30)
+    assert done.returncode == 2
+    assert json.loads(done.stdout)["ok"] is False
+
+
+@pytest.mark.browser
+def test_recorded_click_replays_from_the_reduced_log(tmp_path):
+    (tmp_path / "index.html").write_text(PAGE, encoding="utf-8")
+    run_path = tmp_path / "run.json"
+    with btk.serve_static(tmp_path) as origin:
+        url = f"{origin}/index.html"
+        recorded = run_btk([
+            "observe", url, "--browser", "chromium", "--step", "click:id:result-1",
+            "--out", str(run_path), "--json",
+        ])
+        assert recorded.returncode == 0, recorded.stderr
+        payload = json.loads(recorded.stdout)
+        press = payload["steps"][0]["press"]
+        assert press["event"] == "click"
+        assert type(press["x"]) is int and type(press["y"]) is int
+        reduced = run_btk(["reduce", str(run_path), "--json"], python_options=("-S",))
+        assert reduced.returncode == 0, reduced.stderr
+        assert json.loads(reduced.stdout)["steps"] == ["click:id:result-1"]
+        replayed = run_btk(["replay", str(run_path), url, "--json"])
+        assert replayed.returncode == 0, replayed.stderr
+        body = json.loads(replayed.stdout)
+        assert body["replay"]["steps_match"] is True
+        assert body["replay"]["run"]["steps"][0]["press"]["event"] == "click"
+
+
+def test_reduce_keeps_an_environment_value_as_env_name():
+    run = _recorded_run(
+        action="fill",
+        locator="id:search",
+        target="id:search",
+        input="keyboard",
+        value_recorded=False,
+        value_source="env",
+        value_name="SEARCH",
+    )
+    reduced = btk_page_inspect.reduce_run(run)
+    assert reduced["ok"] is True
+    assert reduced["steps"] == ["fill:id:search=env:SEARCH"]
 
 
 # ═══ · page inspect events ═══════════════════════════════════════════════════════════════════════════════
