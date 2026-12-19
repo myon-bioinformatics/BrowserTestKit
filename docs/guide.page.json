@@ -115,6 +115,17 @@
                       "text": "$ python -m btklib.ellipse_sides check fixtures/ellipse_sides.html --selector '#open'"
                     }
                   ]
+                },
+                {
+                  "type": "card",
+                  "title": "📜 描画後の script",
+                  "text": "ブラウザが実行したあとの script 要素を記録し、ソース側の本数と重複は BlueProbe の観測と比べます。使われていない script の判定ではありません。",
+                  "blocks": [
+                    {
+                      "type": "output",
+                      "text": "$ python -m btklib.script_snapshot rendered fixtures/script_snapshot.html"
+                    }
+                  ]
                 }
               ]
             }
