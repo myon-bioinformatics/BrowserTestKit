@@ -1597,7 +1597,7 @@ def publish_step(step: dict, outcome: dict, *, url_before: str, url_after: str, 
     if "quiet" in outcome:
         record["quiet"] = bool(outcome["quiet"])
     if step["action"] == "goto" and step.get("url"):
-        record["url"] = step["url"]
+        record["url"] = strip_userinfo(step["url"])
     if outcome.get("press"):
         record["press"] = outcome["press"]
     if step["action"] == "click" and outcome["status"] == "done":
