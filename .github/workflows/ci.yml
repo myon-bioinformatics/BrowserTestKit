@@ -308,7 +308,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: myon-bioinformatics/BlueProbe
-          ref: 155fcb135aadb796c547c3c0b8eb00768fa186f5
+          ref: dc32d0d6ba0f2ad192ba14294b27b28eed65abb1
           path: .ci-tools/blueprobe
           sparse-checkout: |
             blueprobe.py
@@ -429,7 +429,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: myon-bioinformatics/BlueProbe
-          ref: 155fcb135aadb796c547c3c0b8eb00768fa186f5
+          ref: dc32d0d6ba0f2ad192ba14294b27b28eed65abb1
           path: .ci-tools/blueprobe
           sparse-checkout: |
             blueprobe.py
