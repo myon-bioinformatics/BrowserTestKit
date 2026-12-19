@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Source title</title>
+<link rel="canonical" href="https://example.test/source">
+<meta name="robots" content="index,follow">
+<script type="application/ld+json">{"@type":"WebPage","name":"Source title"}</script>
+</head>
+<body>
+<h1>案内</h1>
+<p>描画前の本文です。</p>
+<img src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==" width="1" height="1">
+<a>hrefなし</a>
+<a href="/next">次へ</a>
+<script>
+document.title = "Rendered title";
+const meta = document.createElement("meta");
+meta.name = "description";
+meta.content = "描画後の説明";
+document.head.appendChild(meta);
+</script>
+</body></html>
