@@ -529,7 +529,7 @@ def guide_tour(html: str, url: str = "/index.html") -> list[dict]:
     shots = [{"label": f"🖥️ {name}", "url": url, "viewport": "1280x800", "steps": [{"click": f"label[for='{at}']"}, {"scroll": 360}]}
              for at, name in tabs] or [{"label": "🖥️ 📘", "url": url, "viewport": "1280x800"}]
     shots.append({"label": f"📱 {tabs[0][1] if tabs else '📘'}", "url": url, "viewport": "392x848"})
-    if '<div class="ui-door-foot">' in html:
+    if 'class="ui-door-foot"' in html:                                         # 🦶 <footer> (or the older <div>): matched by its class
         for shot in shots:
             shot.setdefault("steps", []).append({"layout": [".ui-door-foot select", ".ui-door-foot [data-page-size]"]})
     return shots

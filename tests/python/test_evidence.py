@@ -1145,6 +1145,9 @@ def test_guide_builds_the_pages_workflow_guide_and_the_plan_defaults_to_a_tour_o
     tour = eg.guide_tour(html, "/g/index.html")
     assert [s["label"] for s in tour] == ["🖥️ 🎞 GIF", "🖥️ 🧩 機能", "📱 🎞 GIF"] and tour[1]["steps"][0] == {"click": "label[for='ui-tabs-guide-1']"}
     assert [s["viewport"] for s in eg.guide_tour("<h1>no tabs</h1>")] == ["1280x800", "392x848"]
+    for foot in ('<footer class="ui-door-foot">', '<div class="ui-door-foot">'):                # 🦶 the door foot, either markup
+        assert all(s["steps"][-1] == {"layout": [".ui-door-foot select", ".ui-door-foot [data-page-size]"]} for s in eg.guide_tour(html + foot))
+    assert not any("layout" in step for s in tour for step in s.get("steps", []))
     subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
     subprocess.run(["git", "-C", str(tmp_path), "remote", "add", "origin", "git@github.com:o/r.git"], check=True)   # 🔗 cli_args reads it
     built = {}
