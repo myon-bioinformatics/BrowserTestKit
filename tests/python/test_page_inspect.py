@@ -1335,28 +1335,11 @@ def _recorded_run(**step_extra):
         },
     }
     step.update(step_extra)
-    return {
-        "schema": "btk-page-observe-run/1",
-        "ok": True,
-        "dialog_policy": "dismiss",
-        "steps": [step],
-        "observations": [
-            {
-                "schema": "btk-page-observe/1",
-                "url": "http://127.0.0.1:9/page",
-                "environment": {
-                    "browser": "chromium",
-                    "profile": "desktop",
-                    "headless": True,
-                    "has_touch": False,
-                    "viewport": {"width": 1280, "height": 720},
-                    "viewport_source": "desktop_default",
-                },
-                "elements": [],
-            }
-        ],
-        "comparisons": [],
-    }
+    before = snapshot_of(element("Save draft"))
+    after = snapshot_of(element("Saved"))
+    before["url"] = step["url_before"]
+    after["url"] = step["url_after"]
+    return btk_page_inspect.build_run([before, after], [step], dialog_policy="dismiss")
 
 
 def test_reduce_turns_a_recorded_click_into_a_replay_step(tmp_path):
@@ -1390,6 +1373,47 @@ def test_reduce_refuses_a_redacted_literal_value(tmp_path):
     done = run_btk(["reduce", str(path), "--json"], python_options=("-S",), cwd=tmp_path, timeout=30)
     assert done.returncode == 2
     assert json.loads(done.stdout)["ok"] is False
+
+
+@pytest.mark.parametrize(("change", "reason"), [
+    ({"ok": False}, "source run did not complete"),
+    ({"steps": []}, "no recorded steps"),
+    ({"observations": []}, "missing or invalid observations"),
+    ({"observations": [{"schema": "btk-page-observe/1"}]}, "missing or invalid observations"),
+    ({"observations": [{}, {}]}, "missing or invalid observations"),
+    ({"comparisons": []}, "missing or invalid comparisons"),
+    ({"comparisons": [{}]}, "missing or invalid comparisons"),
+])
+def test_reduce_rejects_incomplete_run(change, reason):
+    run = _recorded_run()
+    run.update(change)
+    reduced = btk_page_inspect.reduce_run(run)
+    assert reduced["ok"] is False
+    assert reason in {item["reason"] for item in reduced["unreproducible"]}
+
+
+@pytest.mark.parametrize(("step_extra", "reason"), [
+    ({"status": "unsupported"}, "recorded step was not completed"),
+    ({"status": "error"}, "recorded step was not completed"),
+    ({"index": 2}, "recorded step index is missing or out of order"),
+    ({"index": True}, "recorded step index is missing or out of order"),
+])
+def test_reduce_rejects_unperformed_or_misordered_steps(step_extra, reason):
+    reduced = btk_page_inspect.reduce_run(_recorded_run(**step_extra))
+    assert reduced["ok"] is False
+    assert reason in {item["reason"] for item in reduced["unreproducible"]}
+
+
+def test_empty_run_cannot_reduce_or_replay(tmp_path):
+    path = tmp_path / "empty.json"
+    path.write_text(json.dumps({
+        "schema": "btk-page-observe-run/1", "ok": True,
+        "steps": [], "observations": [], "comparisons": [],
+    }), encoding="utf-8")
+    for command in ("reduce", "replay"):
+        done = run_btk([command, str(path), "--json"], python_options=("-S",), cwd=tmp_path, timeout=30)
+        assert done.returncode == 2, done.stderr
+        assert json.loads(done.stdout)["ok"] is False
 
 
 @pytest.mark.browser
