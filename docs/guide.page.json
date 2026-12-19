@@ -93,6 +93,17 @@
                       "text": "$ python -m btklib.block_hide open fixtures/block_hide.html --headed --hold"
                     }
                   ]
+                },
+                {
+                  "type": "card",
+                  "title": "⭕ 四辺が円周に触れるか",
+                  "text": "測った箱に内接する円または楕円を作り、上下左右の辺が円周に触れる中点を整数ピクセルで触ります。四隅は円の外なので、合格点には使いません。",
+                  "blocks": [
+                    {
+                      "type": "output",
+                      "text": "$ python -m btklib.ellipse_sides check fixtures/ellipse_sides.html --selector '#open'"
+                    }
+                  ]
                 }
               ]
             }
