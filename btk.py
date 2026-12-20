@@ -1677,7 +1677,7 @@ def step_token(step: dict) -> str:
     if not isinstance(step, dict):
         raise InspectError("step is not an object", "pass a btk-page-observe-run/1 file")
     action = step.get("action")
-    if action not in STEP_ACTIONS:
+    if not isinstance(action, str) or action not in STEP_ACTIONS:
         raise InspectError(f"unknown recorded action {action}", "the run must come from observe --step")
     if action in {"back", "forward", "reload", "settle"}:
         return action
@@ -1687,7 +1687,9 @@ def step_token(step: dict) -> str:
             raise InspectError("goto step has no recorded URL", "re-run observe --step so the destination is stored")
         return f"goto:{url}"
     if action == "resize":
-        viewport = step.get("viewport") or {}
+        viewport = step.get("viewport")
+        if not isinstance(viewport, dict):
+            raise InspectError("resize step has no recorded viewport", "re-run observe --step so the destination is stored")
         width, height = viewport.get("width"), viewport.get("height")
         if type(width) is not int or type(height) is not int:
             raise InspectError("resize step has no recorded viewport", "re-run observe --step")
@@ -1698,7 +1700,9 @@ def step_token(step: dict) -> str:
             raise InspectError("scroll step has no recorded delta", "re-run observe --step")
         return f"scroll:{target}"
     if action == "wait":
-        wait = step.get("wait") or {}
+        wait = step.get("wait")
+        if not isinstance(wait, dict):
+            raise InspectError("wait step cannot be reduced", "re-run observe --step")
         kind = wait.get("kind")
         if kind == "timeout" and type(wait.get("timeout_ms")) is int:
             return f"wait:timeout:{wait['timeout_ms']}"
