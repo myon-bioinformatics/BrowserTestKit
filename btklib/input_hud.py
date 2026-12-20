@@ -135,7 +135,10 @@ KEYBOARD_ROWS: tuple[tuple[tuple[str, str, float], ...], ...] = (
 
 
 def _is_finite_number(value: Any) -> bool:
-    return type(value) in (int, float) and math.isfinite(value)
+    try:
+        return type(value) in (int, float) and math.isfinite(value)
+    except OverflowError:
+        return False  # JSON integers can exceed the finite float range.
 
 
 def normalize_key(key: str) -> str:
