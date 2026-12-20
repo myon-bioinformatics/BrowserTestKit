@@ -1,5 +1,6 @@
 """Repository contracts: workflows, vendor CI, btk fetch/plan and python -m entry points (lock bytes, action and parent pins: test_fleet.py)."""
 
+import ast
 import base64
 import hashlib
 import importlib.util
@@ -46,6 +47,12 @@ def test_python_compatibility_lanes_keep_their_executable_support_checks():
 # ═══ · browser pages dependencies ════════════════════════════════════════════════════════════════════════
 # Keep render dependencies in the locked, no-dev browser lanes.
 
+def _has_browser_mark(source):
+    return any(isinstance(node, ast.Attribute) and node.attr == "browser"
+               and isinstance(node.value, ast.Attribute) and node.value.attr == "mark"
+               for node in ast.walk(ast.parse(source)))
+
+
 def _assert_browser_groups(workflow):
     for name in ("python-browser", "python-browser-optional"):
         job = workflow["jobs"][name]
@@ -71,9 +78,10 @@ def _assert_browser_groups(workflow):
     shards = chromium["strategy"]["matrix"]["include"]
     assert [entry["shard"] for entry in shards] == [1, 2]
     shard_files = [entry["files"].split() for entry in shards]
+    assert all(len(files) == len(set(files)) for files in shard_files)
     assert not set(shard_files[0]) & set(shard_files[1])
     marked = {f"tests/python/{path.name}" for path in (ROOT / "tests/python").glob("test_*.py")
-              if "mark.browser" in path.read_text(encoding="utf-8")}
+              if _has_browser_mark(path.read_text(encoding="utf-8"))}
     assert set(shard_files[0]) | set(shard_files[1]) == marked
     assert {"tests/python/test_smoke.py", "tests/python/test_chrome_cli.py"} <= set(shard_files[0])
     gate = workflow["jobs"]["python-browser-gate"]
@@ -117,6 +125,8 @@ def test_browser_lanes_include_pinned_page_renderer():
 
 
 def test_browser_contract_rejects_missing_pages_or_masked_tests():
+    assert _has_browser_mark('@pytest.mark.browser\ndef test_example(): pass')
+    assert not _has_browser_mark('# pytest.mark.browser\nvalue = "pytest.mark.browser"')
     workflow = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
     _assert_browser_groups(workflow)
     for name in ("python-browser", "python-browser-optional"):
@@ -937,7 +947,10 @@ def test_scheduled_revision_is_shared_by_all_existing_ci_producers():
     for name in ("python", "vendor-locked", "python-browser", "python-browser-optional", "node-browserless", "node"):
         assert "needs.follow-main.outputs.result-commit-sha != github.sha" in jobs[name]["if"]
     for name in ("python-browser", "python-browser-optional", "node"):
+        assert set(jobs[name]["needs"]) == {"changes", "follow-main"}
         for prerequisite in ("python", "node-browserless", "vendor-locked"):
-            assert f"needs.{prerequisite}.result == 'success'" in jobs[name]["if"]
+            assert f"needs.{prerequisite}.result" not in jobs[name]["if"]
+        assert "needs.follow-main.result == 'success'" in jobs[name]["if"]
+        assert "needs.changes.result == 'success'" in jobs[name]["if"]
     assert jobs["follow-main"]["with"]["junit-report"] == "true"
     assert "--junitxml=" in jobs["follow-main"]["with"]["check"]
