@@ -1679,6 +1679,8 @@ def step_token(step: dict) -> str:
     action = step.get("action")
     if not isinstance(action, str) or action not in STEP_ACTIONS:
         raise InspectError(f"unknown recorded action {action}", "the run must come from observe --step")
+    if action not in VALUE_ACTIONS and step.get("locator") is not None and not isinstance(step["locator"], str):
+        raise InspectError("recorded locator is not text", "re-run observe --step")
     if action in {"back", "forward", "reload", "settle"}:
         return action
     if action == "goto":
@@ -1706,23 +1708,27 @@ def step_token(step: dict) -> str:
         kind = wait.get("kind")
         if kind == "timeout" and type(wait.get("timeout_ms")) is int:
             return f"wait:timeout:{wait['timeout_ms']}"
-        if kind == "load" and isinstance(wait.get("state"), str):
+        if kind == "load" and isinstance(wait.get("state"), str) and wait["state"] in PAGE_LOAD_STATES:
             return f"wait:{wait['state']}"
         if kind == "locator" and step.get("locator"):
-            state = wait.get("state") or "visible"
-            if state == "visible":
-                return f"wait:{step['locator']}"
-            return f"wait:{step['locator']}={state}"
+            state = wait.get("state")
+            if not isinstance(state, str) or state not in LOCATOR_STATES:
+                raise InspectError("wait step has no valid recorded state", "re-run observe --step")
+            locator = _require_locator(step["locator"])
+            # An attribute selector can contain "="; give the parser an explicit state.
+            if state == "visible" and "=" not in locator:
+                return f"wait:{locator}"
+            return f"wait:{locator}={state}"
         raise InspectError("wait step cannot be reduced", "re-run observe --step")
     if action in {"press", "shortcut"}:
-        key = step.get("key_requested") or step.get("key")
+        key = step.get("key_requested", step.get("key"))
         if not isinstance(key, str) or not key:
             raise InspectError(f"{action} step has no recorded key", "re-run observe --step")
         if step.get("locator"):
             return f"{action}:{step['locator']}={key}"
         return f"{action}:{key}"
     if action == "drag":
-        if not step.get("locator") or not step.get("to"):
+        if not step.get("locator") or not isinstance(step.get("to"), str) or not step["to"]:
             raise InspectError("drag step is missing a locator", "re-run observe --step")
         return f"drag:{step['locator']}={step['to']}"
     if action in VALUE_ACTIONS:
@@ -1756,9 +1762,9 @@ def step_token(step: dict) -> str:
     if action in TOUCH_GESTURES:
         if not step.get("locator"):
             raise InspectError(f"{action} step has no locator", "re-run observe --step")
-        if type(step.get("dx")) is int and type(step.get("dy")) is int:
-            return f"{action}:{step['locator']}={step['dx']},{step['dy']}"
-        return f"{action}:{step['locator']}"
+        if type(step.get("dx")) is not int or type(step.get("dy")) is not int:
+            raise InspectError(f"{action} step has no recorded delta", "re-run observe --step")
+        return f"{action}:{step['locator']}={step['dx']},{step['dy']}"
     if not step.get("locator"):
         raise InspectError(f"{action} step has no locator", "re-run observe --step")
     return f"{action}:{step['locator']}"
@@ -1807,6 +1813,10 @@ def reduce_run(data: dict) -> dict:
                 if step.get("status") != "done":
                     raise InspectError("recorded step was not completed", "record the complete run again")
             token = step_token(step)
+            # The ordinary grammar already validates non-value actions without I/O.
+            # Environment-backed actions were checked above without reading secrets.
+            if step["action"] not in VALUE_ACTIONS:
+                parse_step(token)
         except InspectError as exc:
             blocked.append({"index": index, "action": step.get("action") if isinstance(step, dict) else None, "reason": exc.error})
             log.append(f"{index} {(step.get('action') if isinstance(step, dict) else '?')} unreproducible: {exc.error}")

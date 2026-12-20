@@ -1511,6 +1511,64 @@ def test_reduce_preserves_env_reference_without_reading_value(monkeypatch, actio
     assert reduced["steps"] == [token]
 
 
+@pytest.mark.parametrize("change", [
+    {"action": "click", "locator": ["id:save"]},
+    {"action": "click", "locator": "h:1"},
+    {"action": "goto", "url": "https://example.invalid/path"},
+    {"action": "resize", "viewport": {"width": 0, "height": 800}},
+    {"action": "resize", "viewport": {"width": 8193, "height": 800}},
+    {"action": "scroll", "target": "x,1"},
+    {"action": "scroll", "target": "0,20001"},
+    {"action": "wait", "wait": {"kind": "timeout", "timeout_ms": 0}},
+    {"action": "wait", "wait": {"kind": "load", "state": "wrong"}},
+    {"action": "wait", "wait": {"kind": "load", "state": "id:save"}},
+    {"action": "wait", "wait": {"kind": "load", "state": "timeout:50"}},
+    {"action": "wait", "locator": "load", "wait": {"kind": "locator", "state": "visible"}},
+    {"action": "wait", "wait": {"kind": "locator"}},
+    {"action": "wait", "wait": {"kind": "locator", "state": ["visible"]}},
+    {"action": "press", "key_requested": "", "key": "Enter"},
+    {"action": "press", "key_requested": "Wrong+Enter"},
+    {"action": "drag", "to": ["id:drop"]},
+    {"action": "drag", "to": "h:2"},
+    {"action": "long-press", "duration_ms": 10},
+    {"action": "swipe", "dx": 10},
+    {"action": "touch-scroll", "dx": 0, "dy": 0},
+])
+def test_reduce_rejects_invalid_non_value_tokens(change):
+    reduced = btk_page_inspect.reduce_run(_recorded_run(**change))
+    assert reduced["ok"] is False
+    assert reduced["steps"] == []
+    assert reduced["unreproducible"]
+
+
+@pytest.mark.parametrize(("token", "expected"), [
+    ("click:id:save", "click:id:save"),
+    ("goto:http://127.0.0.1:9/path", "goto:http://127.0.0.1:9/path"),
+    ("resize:320x800", "resize:320x800"),
+    ("scroll:0,400", "scroll:0,400"),
+    ("wait:timeout:50", "wait:timeout:50"),
+    ("wait:load", "wait:load"),
+    ("wait:css:input[name=search]=visible", "wait:css:input[name=search]=visible"),
+    ("wait:frame:2>css:input[name=search]=visible", "wait:frame:2>css:input[name=search]=visible"),
+    ("press:id:search=Enter", "press:id:search=Enter"),
+    ("shortcut:Primary+k", "shortcut:Primary+k"),
+    ("drag:id:source=id:drop", "drag:id:source=id:drop"),
+    ("long-press:id:card=700", "long-press:id:card=700"),
+    ("swipe:id:card=100,0", "swipe:id:card=100,0"),
+    ("touch-scroll:id:card=0,400", "touch-scroll:id:card=0,400"),
+])
+def test_reduce_roundtrips_published_non_value_steps(token, expected):
+    parsed = btk_page_inspect.parse_step(token)
+    url = "http://127.0.0.1:9/page"
+    record = btk_page_inspect.publish_step(
+        parsed, {"status": "done"}, url_before=url, url_after=url, index=1,
+    )
+    reduced = btk_page_inspect.reduce_run(_recorded_run(**record))
+    assert reduced["ok"] is True, reduced
+    assert reduced["steps"] == [expected]
+    assert btk_page_inspect.parse_step(expected) == parsed
+
+
 def test_wrong_step_type_cannot_reduce_or_replay(tmp_path):
     run = _recorded_run()
     run["steps"][0].update(action="resize", viewport=[320, 800])
