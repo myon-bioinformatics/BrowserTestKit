@@ -271,12 +271,15 @@ def validate_state(raw: dict[str, Any]) -> dict[str, Any]:
         m = raw["mouse"]
         if not isinstance(m, dict):
             raise ValueError("mouse must be an object")
-        x = float(m.get("x", 0.0))
-        y = float(m.get("y", 0.0))
-        norm_x = float(m.get("norm_x", 0.5))
-        norm_y = float(m.get("norm_y", 0.5))
-        wheel_dx = float(m.get("wheel_dx", 0.0))
-        wheel_dy = float(m.get("wheel_dy", 0.0))
+        try:
+            x = float(m.get("x", 0.0))
+            y = float(m.get("y", 0.0))
+            norm_x = float(m.get("norm_x", 0.5))
+            norm_y = float(m.get("norm_y", 0.5))
+            wheel_dx = float(m.get("wheel_dx", 0.0))
+            wheel_dy = float(m.get("wheel_dy", 0.0))
+        except (TypeError, OverflowError) as exc:
+            raise ValueError("mouse coordinates and wheel offsets must be finite numbers") from exc
         for fname, val in (("x", x), ("y", y), ("norm_x", norm_x), ("norm_y", norm_y),
                            ("wheel_dx", wheel_dx), ("wheel_dy", wheel_dy)):
             if not _is_finite_number(val):
@@ -332,11 +335,15 @@ def validate_state(raw: dict[str, Any]) -> dict[str, Any]:
         for idx, pt in enumerate(pts):
             if not isinstance(pt, dict):
                 raise ValueError("each touch point must be an object")
-            px = float(pt.get("norm_x", 0.5))
-            py = float(pt.get("norm_y", 0.5))
+            try:
+                px = float(pt.get("norm_x", 0.5))
+                py = float(pt.get("norm_y", 0.5))
+                point_id = int(pt.get("id", idx))
+            except (TypeError, OverflowError) as exc:
+                raise ValueError("touch point coordinates and id must be numeric") from exc
             if not (_is_finite_number(px) and _is_finite_number(py) and 0.0 <= px <= 1.0 and 0.0 <= py <= 1.0):
                 raise ValueError("touch point norm_x/norm_y must be in [0, 1]")
-            clean_pts.append({"id": int(pt.get("id", idx)), "norm_x": px, "norm_y": py})
+            clean_pts.append({"id": point_id, "norm_x": px, "norm_y": py})
         state["touch"] = {"active": active, "gesture": gesture, "points": clean_pts}
 
     if "focus" in raw and raw["focus"] is not None:

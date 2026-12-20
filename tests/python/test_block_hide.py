@@ -63,6 +63,7 @@ def test_cli_help_and_overlay_source():
     assert "data-btk-block-host" in source and "restoreAll" in source
 
 
+@pytest.mark.browser
 @pytest.mark.skipif(not _have_chrome(), reason="needs Chromium")
 def test_scan_hides_cover_and_restores_save_hit():
     from btklib.block_hide import scan_page
