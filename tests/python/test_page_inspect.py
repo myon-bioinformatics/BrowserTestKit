@@ -1432,6 +1432,46 @@ def test_reduce_rejects_unperformed_or_misordered_steps(step_extra, reason):
     assert reason in {item["reason"] for item in reduced["unreproducible"]}
 
 
+@pytest.mark.parametrize(("step_extra", "reason"), [
+    ({"action": ["click"]}, "unknown recorded action"),
+    ({"action": {"name": "click"}}, "unknown recorded action"),
+    ({"action": "resize", "viewport": "320x800"}, "resize step has no recorded viewport"),
+    ({"action": "resize", "viewport": [320, 800]}, "resize step has no recorded viewport"),
+    ({"action": "wait", "wait": "load"}, "wait step cannot be reduced"),
+    ({"action": "wait", "wait": ["load"]}, "wait step cannot be reduced"),
+])
+def test_reduce_rejects_wrong_step_field_types(step_extra, reason):
+    run = _recorded_run()
+    run["steps"][0].update(step_extra)
+    reduced = btk_page_inspect.reduce_run(run)
+    assert reduced["ok"] is False
+    assert reduced["steps"] == []
+    assert any(entry["reason"].startswith(reason) for entry in reduced["unreproducible"])
+
+
+@pytest.mark.parametrize(("step_extra", "token"), [
+    ({"action": "resize", "viewport": {"width": 320, "height": 800}}, "resize:320x800"),
+    ({"action": "wait", "wait": {"kind": "timeout", "timeout_ms": 50}}, "wait:timeout:50"),
+])
+def test_reduce_keeps_valid_typed_step_fields(step_extra, token):
+    run = _recorded_run()
+    run["steps"][0].update(step_extra)
+    reduced = btk_page_inspect.reduce_run(run)
+    assert reduced["ok"] is True
+    assert reduced["steps"] == [token]
+
+
+def test_wrong_step_type_cannot_reduce_or_replay(tmp_path):
+    run = _recorded_run()
+    run["steps"][0].update(action="resize", viewport=[320, 800])
+    path = tmp_path / "wrong-step-type.json"
+    path.write_text(json.dumps(run), encoding="utf-8")
+    for command in ("reduce", "replay"):
+        done = run_btk([command, str(path), "--json"], python_options=("-S",), cwd=tmp_path, timeout=30)
+        assert done.returncode == 2, done.stderr
+        assert json.loads(done.stdout)["ok"] is False
+
+
 def test_empty_run_cannot_reduce_or_replay(tmp_path):
     path = tmp_path / "empty.json"
     path.write_text(json.dumps({
