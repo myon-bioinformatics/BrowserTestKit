@@ -303,6 +303,29 @@ def test_passive_hover_rejects_pressed_button_evidence():
         assert state["toast"]["status"] == "pending"
 
 
+@pytest.mark.parametrize("gesture,source,completion", [
+    ("hover", "mouse", "pointermove"), ("click", "mouse", "click"), ("tap", "touch", "pointerup"),
+])
+def test_pointer_rejects_coordinates_outside_float_range(gesture, source, completion):
+    pointer = {"selector": "#save", "action": gesture}
+    down = {"event": "pointerdown", "input": source, "target": "button", "pointer_id": 2, "buttons": 1}
+    end = {**down, "event": completion, "buttons": 0, "same_target": True,
+           "position": {"x": 0.1, "y": 0.2}, "client": {"x": 32, "y": 64}}
+    prefix = [] if gesture == "hover" else [down]
+    assert input_hud.pointer_event(gesture, [*prefix, end]) is end
+    for field in ("client", "position"):
+        for axis in ("x", "y"):
+            for value in (10**400, -10**400):
+                altered = {**end, field: {**end[field], axis: value}}
+                events = [*prefix, altered]
+                assert input_hud.pointer_event(gesture, events) is None
+                state = input_hud.state_from_gif_step(
+                    {"pointer": pointer}, ok=True,
+                    pointer_record={**pointer, "status": "observed", "events": events})
+                assert state["hit_test"]["status"] is None
+                assert state["toast"]["status"] == "pending"
+
+
 @pytest.mark.browser
 @pytest.mark.parametrize("browser_name", ["chromium", "firefox", "webkit"])
 def test_native_drag_is_not_passive_hover(browser_name):
