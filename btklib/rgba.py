@@ -56,6 +56,8 @@ def tile(width, height, rows, tile_w, tile_h):
     elif (not isinstance(rows, (list, tuple)) or len(rows) != height or
           any(not isinstance(row, (bytes, bytearray)) or len(row) != stride for row in rows)):
         raise ValueError('expected one full RGBA row per scanline')
+    if type(rows) is bytes and tile_w == width and tile_h == height:
+        return tile_w, tile_h, rows  # validated immutable packed data; no copy
     if tile_w == width:
         # No scaling: each sampled pixel is exactly the original pixel.
         copied = min(height, tile_h)
