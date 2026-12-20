@@ -55,16 +55,36 @@ def _assert_browser_groups(workflow):
         assert commands, name
         for command in commands:
             assert "--locked --no-dev --group browser-test --group pages python" in command
-        tests = [s for s in job["steps"] if "python -m pytest tests/python" in s.get("run", "")]
+        tests = [s for s in job["steps"] if "python -m pytest" in s.get("run", "")]
         assert len(tests) == 1
         step = tests[0]
         assert not job.get("continue-on-error") and not step.get("continue-on-error")
         assert not step.get("if")
-        suffix = ('-m browser --junitxml=test-results/junit/python-browser-3.15.xml'
+        target = "${{ matrix.files }}" if name == "python-browser" else "tests/python"
+        suffix = ('-m browser --junitxml=test-results/junit/python-browser-shard${{ matrix.shard }}-3.15.xml'
                   if name == "python-browser" else
                   '-m browser -k "firefox or webkit" --junitxml=test-results/junit/python-browser-${{ matrix.engine }}-3.15.xml')
         assert shlex.split(step["run"]) == shlex.split(
-            "uv run --locked --no-dev --group browser-test --group pages python -m pytest tests/python -q " + suffix)
+            "uv run --locked --no-dev --group browser-test --group pages python -m pytest " + target + " -q " + suffix)
+    chromium = workflow["jobs"]["python-browser"]
+    assert chromium["strategy"]["fail-fast"] is False
+    shards = chromium["strategy"]["matrix"]["include"]
+    assert [entry["shard"] for entry in shards] == [1, 2]
+    shard_files = [entry["files"].split() for entry in shards]
+    assert not set(shard_files[0]) & set(shard_files[1])
+    marked = {f"tests/python/{path.name}" for path in (ROOT / "tests/python").glob("test_*.py")
+              if "mark.browser" in path.read_text(encoding="utf-8")}
+    assert set(shard_files[0]) | set(shard_files[1]) == marked
+    assert {"tests/python/test_smoke.py", "tests/python/test_chrome_cli.py"} <= set(shard_files[0])
+    gate = workflow["jobs"]["python-browser-gate"]
+    assert gate["name"] == "Python browser integration (Chromium)"
+    assert gate["needs"] == "python-browser"
+    assert gate["if"] == "${{ !cancelled() && needs.python-browser.result != 'skipped' }}"
+    assert not gate.get("continue-on-error")
+    failure = _step(gate, "Reject incomplete Chromium shard matrix")
+    assert failure["if"] == "needs.python-browser.result != 'success'"
+    assert failure["run"] == "exit 1" and not failure.get("continue-on-error")
+    assert _step(gate, "Confirm both Chromium shards succeeded")["if"] == "needs.python-browser.result == 'success'"
     optional = workflow["jobs"]["python-browser-optional"]
     assert optional["strategy"] == {"fail-fast": False, "matrix": {"engine": ["firefox", "webkit"]}}
     run = _step(optional, "Run optional browser tests with JUnit")
@@ -103,7 +123,7 @@ def test_browser_contract_rejects_missing_pages_or_masked_tests():
         for mutation in ("missing-pages", "masked-failure", "skip"):
             broken = deepcopy(workflow)
             step = next(s for s in broken["jobs"][name]["steps"]
-                        if "python -m pytest tests/python" in s.get("run", ""))
+                        if "python -m pytest" in s.get("run", ""))
             if mutation == "missing-pages":
                 step["run"] = step["run"].replace(" --group pages", "")
             elif mutation == "masked-failure":
@@ -112,6 +132,17 @@ def test_browser_contract_rejects_missing_pages_or_masked_tests():
                 step["if"] = "false"
             with pytest.raises(AssertionError):
                 _assert_browser_groups(broken)
+    for mutation in ("cancel shard sibling", "drop shard file", "mask shard gate"):
+        broken = deepcopy(workflow)
+        if mutation == "cancel shard sibling":
+            broken["jobs"]["python-browser"]["strategy"]["fail-fast"] = True
+        elif mutation == "drop shard file":
+            entry = broken["jobs"]["python-browser"]["strategy"]["matrix"]["include"][1]
+            entry["files"] = " ".join(entry["files"].split()[1:])
+        else:
+            _step(broken["jobs"]["python-browser-gate"], "Reject incomplete Chromium shard matrix")["run"] = "exit 0"
+        with pytest.raises(AssertionError):
+            _assert_browser_groups(broken)
     for mutation in ("cancel sibling", "drop engine", "mask gate"):
         broken = deepcopy(workflow)
         if mutation == "cancel sibling":
@@ -175,7 +206,7 @@ def _assert_contract(workflow):
     collector = workflow["jobs"]["failure-identity"]
     assert collector["needs"] == [
         "changes", "python", "node-browserless", "node", "vendor-locked",
-        "python-browser", "python-browser-optional", "python-browser-optional-gate", "python-result-parity", "actionlint",
+        "python-browser", "python-browser-gate", "python-browser-optional", "python-browser-optional-gate", "python-result-parity", "actionlint",
         "stdlib", "development-floor", "follow-main",
     ]
     assert collector["if"] == "${{ !cancelled() && ((github.event_name == 'schedule' && needs.follow-main.result == 'success' && (needs.follow-main.outputs.result-commit-sha != github.sha || needs.follow-main.outputs.result-tree-sha == '')) || (github.event_name != 'schedule' && needs.changes.result == 'success' && needs.changes.outputs.product_changed == 'true') || (github.event_name == 'schedule' && needs.follow-main.outputs.tested-commit-sha != '') || contains(needs.*.result, 'failure')) }}"
@@ -196,12 +227,14 @@ def _assert_contract(workflow):
     scheduled, pr, full, follow, empty = groups
     assert "github.event_name == 'pull_request'" in expression
     assert pr == ["junit-python-3.15/python-3.15.xml", "junit-controlled-python-3.15/junit.xml",
-                  "junit-node-browserless/browserless-node.xml", "junit-python-browser-3.15/python-browser-3.15.xml"]
+                  "junit-node-browserless/browserless-node.xml",
+                  "junit-python-browser-shard1-3.15/python-browser-shard1-3.15.xml",
+                  "junit-python-browser-shard2-3.15/python-browser-shard2-3.15.xml"]
     assert full == pr + [f"junit-python-browser-{engine}-3.15/python-browser-{engine}-3.15.xml"
                          for engine in ("firefox", "webkit")]
     assert follow == ["junit-follow-main-{0}/follow-main-junit.xml"]
     assert scheduled == full + follow and empty == []
-    browser = _upload(workflow["jobs"]["python-browser"], "python-browser-evidence")
+    browser = _upload(workflow["jobs"]["python-browser"], "python-browser-evidence-shard${{ matrix.shard }}")
     assert browser["with"]["path"].splitlines() == [
         "test-results", "!test-results/junit/**",
         "!test-results/controlled-failure/**",
@@ -259,7 +292,7 @@ def test_failure_evidence_contract_rejects_unsafe_mutations():
             (name + " retains raw for 90 days", path + ("with", "retention-days"), 90),
         ])
     browser_job = workflow["jobs"]["python-browser"]
-    browser_index = browser_job["steps"].index(_upload(browser_job, "python-browser-evidence"))
+    browser_index = browser_job["steps"].index(_upload(browser_job, "python-browser-evidence-shard${{ matrix.shard }}"))
     mutations.extend([
         ("raw JUnit duplicated", ("jobs", "python-browser", "steps", browser_index, "with", "path"),
          "test-results\n!test-results/controlled-failure/**\n"),
