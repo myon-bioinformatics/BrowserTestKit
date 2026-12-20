@@ -474,6 +474,8 @@ def test_auxiliary_evidence_cannot_disappear_from_only_one_receipt_view(reason, 
 @pytest.mark.parametrize("marker", ["targets", "hit_regions", "elapsed_ms", "sampled_ms",
                                     "first_frame_ms", "max_frame_gap_ms"])
 def test_native_layout_markers_require_all_auxiliary_projections(marker):
+    from copy import deepcopy
+
     value = [] if marker == "targets" else {} if marker == "hit_regions" else 1
     receipt = {"selectors": ["#a"], "frames": 2, "boxes": [BOX], "final_boxes": [BOX],
                "complete": True, "ok": True, "failed": [], "events": [], "overlaps": [],
