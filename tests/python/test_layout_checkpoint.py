@@ -471,6 +471,27 @@ def test_auxiliary_evidence_cannot_disappear_from_only_one_receipt_view(reason, 
     assert receipt[field] == [witness] and receipt["events"] == [event]
 
 
+@pytest.mark.parametrize("marker", ["targets", "hit_regions", "elapsed_ms", "sampled_ms",
+                                    "first_frame_ms", "max_frame_gap_ms"])
+def test_native_layout_markers_require_all_auxiliary_projections(marker):
+    from copy import deepcopy
+
+    value = [] if marker == "targets" else {} if marker == "hit_regions" else 1
+    receipt = {"selectors": ["#a"], "frames": 2, "boxes": [BOX], "final_boxes": [BOX],
+               "complete": True, "ok": True, "failed": [], "events": [], "overlaps": [],
+               "occlusions": [], "shifts": [], "unmatched": [], marker: value}
+    # hit_regions validation also requires the native targets declaration.
+    if marker == "hit_regions":
+        receipt["targets"] = []
+    original = deepcopy(receipt)
+    assert pa.evaluate_layout_checkpoint(receipt)["ok"]
+    for field in ("occlusions", "shifts", "unmatched"):
+        altered = {key: item for key, item in receipt.items() if key != field}
+        with pytest.raises(ValueError, match=f"inconsistent layout checkpoint {field} evidence"):
+            pa.evaluate_layout_checkpoint(altered, allow_overlap=True)
+    assert receipt == original
+
+
 def test_overlap_policy_never_passes_incomplete_or_inconsistent_receipts():
     sample = {"selectors": ["#a"], "frames": 2, "boxes": [BOX], "final_boxes": [BOX],
               "complete": True, "ok": True, "failed": [], "events": [], "overlaps": []}
@@ -574,6 +595,21 @@ def test_selected_overlap_pairs_do_not_waive_other_pairs_or_blocked_input(checkp
             pa.evaluate_layout_checkpoint(erased, allow_overlap=allow)
         with pytest.raises(ValueError, match="inconsistent layout checkpoint occlusions event reason"):
             pa.evaluate_layout_checkpoint(moved, allow_overlap=allow)
+    # Losing the duration marker must not downgrade a native receipt to
+    # a synthetic partial receipt. Other native timing/target fields survive.
+    for fields in (("occlusions",), ("shifts",), ("unmatched",),
+                   ("occlusions", "shifts", "unmatched")):
+        stripped = {key: value for key, value in altered.items()
+                    if key not in (*fields, "duration_ms")}
+        stripped["events"] = [{key: value for key, value in e.items() if key not in fields}
+                              for e in kept]
+        # Isolate the projection removal: retain consistent surviving aggregates.
+        for field in ("occlusions", "shifts", "unmatched"):
+            if field not in fields:
+                stripped[field] = [w for e in stripped["events"] for w in e[field]]
+        for allow in (False, True, policy):
+            with pytest.raises(ValueError, match=f"inconsistent layout checkpoint {fields[0]} evidence"):
+                pa.evaluate_layout_checkpoint(stripped, allow_overlap=allow)
     assert blocked == original_blocked
     page.mouse.click(128, 56)
     assert page.evaluate("window.clicked") == ["a", "b", "c", "b"]

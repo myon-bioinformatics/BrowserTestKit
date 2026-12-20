@@ -230,8 +230,16 @@ def _assert_contract(workflow):
     assert collector.get("continue-on-error", False) is False
     assert collector["uses"] == COLLECTOR
     expression = collector["with"]["expected-reports"]
+    cross_engine = ("needs.changes.outputs.run_all == 'true' || "
+                    "contains(fromJSON(needs.changes.outputs.selected_suites || '[]'), 'layout-cross-engine')")
+    # The optional jobs and the collector must agree on layout/full-selection PRs.
+    assert f"github.event_name != 'pull_request' || ({cross_engine})" in workflow["jobs"]["python-browser-optional"]["if"]
+    ordinary_pr = f"github.event_name == 'pull_request' && !({cross_engine})"
+    assert expression.count(ordinary_pr) == 1
+    # The fromJSON input default is not an expected-report outcome.
+    report_outcomes = expression.replace(ordinary_pr, "github.event_name == 'pull_request'", 1)
     groups = [
-        json.loads(value) for value in re.findall(r"'(\[.*?\])'", expression)
+        json.loads(value) for value in re.findall(r"'(\[.*?\])'", report_outcomes)
     ]
     assert len(groups) == 5
     scheduled, pr, full, follow, empty = groups
