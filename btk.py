@@ -1731,10 +1731,19 @@ def step_token(step: dict) -> str:
                 f"{action} value was not kept",
                 "replay needs =env:NAME. A literal or file value is redacted and cannot be reduced",
             )
+        locator, name = step.get("locator"), step.get("value_name")
+        if not isinstance(locator, str) or not locator.strip():
+            raise InspectError(f"{action} step has no recorded locator", "re-run observe --step")
+        if not isinstance(name, str) or not ENV_NAME.fullmatch(name):
+            raise InspectError("environment variable name is not valid", "use env:NAME with a shell-style name")
+        locator = _require_locator(locator)
         prefix = ""
         if action == "select":
-            prefix = "value:" if step.get("select_by") == "value" else "label:"
-        return f"{action}:{step['locator']}={prefix}env:{step['value_name']}"
+            mode = step.get("select_by")
+            if mode not in ("value", "label"):
+                raise InspectError("select step has no valid recorded mode", "re-run observe --step")
+            prefix = f"{mode}:"
+        return f"{action}:{locator}={prefix}env:{name}"
     if action == "set-files":
         raise InspectError(
             "set-files path was not kept",
