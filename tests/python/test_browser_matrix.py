@@ -122,9 +122,16 @@ def test_rgba_flat_and_row_tiles_keep_alpha_rounding_crop_and_padding():
         assert rgba.tile(2, 2, data, 2, 2) == (2, 2, packed)
         assert rgba.tile(2, 2, data, 2, 3) == (2, 3, packed + b'\xff' * 8)
         assert (bytes(data) if isinstance(data, (bytes, bytearray)) else b''.join(data)) == packed
+    assert rgba.tile(2, 2, packed, 2, 2)[2] is packed
+    mutable = bytearray(packed)
+    snapshot = rgba.tile(2, 2, mutable, 2, 2)[2]
+    mutable[0] ^= 255
+    assert type(snapshot) is bytes and snapshot == packed
     for data in (packed[:-1], packed + red, rows[:-1], [rows[0], red]):
         with pytest.raises(ValueError, match='RGBA'):
             rgba.tile(2, 2, data, 2, 1)
+        with pytest.raises(ValueError, match='RGBA'):
+            rgba.tile(2, 2, data, 2, 2)
     with pytest.raises(ValueError, match='dimensions'):
         rgba.tile(2, 2, packed, 0, 1)
     with pytest.raises(ValueError, match='RGBA'):
