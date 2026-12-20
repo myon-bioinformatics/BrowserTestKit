@@ -194,9 +194,12 @@ def test_browserless_lanes_do_not_install_engines_and_gate_browser_work():
     assert '-m "not browser"' in full['run']
     dev_group = re.search(r'(?ms)^dev = \[(.*?)^\]', (ROOT / 'pyproject.toml').read_text())
     assert dev_group and 'playwright' not in dev_group.group(1).lower()
-    for name in ('node', 'python-browser'):
-        assert lightweight <= set(jobs[name]['needs'])
-        assert 'always()' not in jobs[name]['if']  # Failed fast checks must not start browser downloads.
+    # Browser lanes start in parallel with the lightweight lanes (2026-12-20 critical-path
+    # shortening); they still wait for change detection and the scheduled follow-main result.
+    for name in ('node', 'python-browser', 'python-browser-optional'):
+        assert not lightweight & set(jobs[name]['needs']), name
+        assert set(jobs[name]['needs']) == {'changes', 'follow-main'}, name
+        assert 'always()' not in jobs[name]['if']
     assert '-m browser' in '\n'.join(step.get('run', '') for step in jobs['python-browser']['steps'])
 
 
