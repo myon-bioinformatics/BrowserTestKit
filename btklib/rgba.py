@@ -17,17 +17,26 @@ def metrics(reference, candidate, background=(255, 255, 255)):
     if len(background) != 3 or any(type(c) is not int or not 0 <= c <= 255 for c in background):
         raise ValueError('background needs three integer bytes')
     a, b = reference[2], candidate[2]
+    count = reference[0] * reference[1]
+    if a == b:
+        return {'rgb_mae': 0.0, 'rgb_rmse': 0.0, 'alpha_mae': 0.0,
+                'exact_rgba_pixels': count, 'pixels': count}
     absolute = squared = alpha_error = exact = 0
     for i in range(0, len(a), 4):
-        exact += a[i:i + 4] == b[i:i + 4]
-        alpha_error += abs(a[i + 3] - b[i + 3])
+        if a[i:i + 4] == b[i:i + 4]:
+            exact += 1
+            continue
+        aa, ba = a[i + 3], b[i + 3]
+        if aa == ba == 0:
+            # Both pixels composite to the background, but their raw RGBA differ.
+            continue
+        alpha_error += abs(aa - ba)
         for c in range(3):
-            av = (a[i + c] * a[i + 3] + background[c] * (255 - a[i + 3]) + 127) // 255
-            bv = (b[i + c] * b[i + 3] + background[c] * (255 - b[i + 3]) + 127) // 255
+            av = (a[i + c] * aa + background[c] * (255 - aa) + 127) // 255
+            bv = (b[i + c] * ba + background[c] * (255 - ba) + 127) // 255
             d = av - bv
             absolute += abs(d)
             squared += d * d
-    count = reference[0] * reference[1]
     return {'rgb_mae': absolute / (count * 3), 'rgb_rmse': math.sqrt(squared / (count * 3)),
             'alpha_mae': alpha_error / count, 'exact_rgba_pixels': exact, 'pixels': count}
 

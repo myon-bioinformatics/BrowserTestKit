@@ -3323,3 +3323,28 @@ def test_cli_rejects_invalid_gif_dimensions(tmp_path, width, height):
         eg.main([str(tmp_path / "invalid.gif"), "--shot", "layout|/index.html|390x844",
                  "--width", str(width), "--height", str(height)])
     assert not (tmp_path / "invalid.gif").exists()
+
+@pytest.mark.parametrize("bg", [(0, 0, 0), (255, 255, 255), (17, 42, 93)])
+def test_rgba_metrics_distinguishes_invisible_color_from_identical_bytes(bg):
+    from btklib.rgba import metrics
+
+    reference = (2, 1, bytearray((11, 22, 33, 0, 9, 8, 7, 255)))
+    candidate = (2, 1, bytes((44, 55, 66, 0, 9, 8, 7, 255)))
+    original = bytes(reference[2])
+    assert metrics(reference, candidate, bg) == {
+        'rgb_mae': 0.0, 'rgb_rmse': 0.0, 'alpha_mae': 0.0,
+        'exact_rgba_pixels': 1, 'pixels': 2,
+    }
+    assert metrics(reference, reference, bg)['exact_rgba_pixels'] == 2
+    assert bytes(reference[2]) == original
+
+
+def test_rgba_metrics_does_not_skip_a_change_on_only_one_alpha():
+    from btklib.rgba import metrics
+
+    a = (1, 1, bytes((255, 0, 0, 0)))
+    b = (1, 1, bytes((255, 0, 0, 255)))
+    out = metrics(a, b, (0, 0, 0))
+    assert out['rgb_mae'] == 85.0
+    assert out['alpha_mae'] == 255.0
+    assert out['exact_rgba_pixels'] == 0
