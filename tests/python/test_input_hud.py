@@ -83,6 +83,36 @@ def test_validate_state_full_and_negative_inputs():
         input_hud.validate_state({"hit_test": {"status": "unknown"}})
 
 
+def test_hud_numeric_conversion_rejects_invalid_json_without_traceback(tmp_path, capsys):
+    invalid = (10**400, -10**400, None, [], {})
+    for field in ("x", "y", "norm_x", "norm_y", "wheel_dx", "wheel_dy"):
+        for value in invalid:
+            with pytest.raises(ValueError, match="mouse"):
+                input_hud.validate_state({"mouse": {field: value}})
+    for field in ("norm_x", "norm_y", "id"):
+        for value in invalid:
+            if field == "id" and type(value) is int:
+                continue  # Integer IDs are not constrained to binary64.
+            with pytest.raises(ValueError, match="touch point"):
+                input_hud.validate_state({"touch": {"points": [{field: value}]}})
+
+    state = input_hud.validate_state({"mouse": {"norm_x": "0.25"},
+                                     "touch": {"points": [{"id": "3", "norm_y": "0.75"}]}})
+    assert state["mouse"]["norm_x"] == 0.25
+    assert state["touch"]["points"] == [{"id": 3, "norm_x": 0.5, "norm_y": 0.75}]
+
+    path = tmp_path / "invalid.json"
+    out = tmp_path / "hud.svg"
+    for payload in ({"mouse": {"x": 10**400}}, {"touch": {"points": [{"norm_x": None}]}}):
+        path.write_text(json.dumps(payload), encoding="utf-8")
+        assert input_hud.main(["--state", str(path), "--format", "svg", "--out", str(out)]) == 2
+        captured = capsys.readouterr()
+        assert captured.err.startswith("input_hud:")
+        assert "Traceback" not in captured.err
+        assert not captured.out
+        assert not out.exists()
+
+
 def test_states_from_observe_run_maps_actions_and_errors():
     from btk import parse_step, publish_step
 
