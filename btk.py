@@ -1770,11 +1770,13 @@ def reduce_run(data: dict) -> dict:
     if not steps:
         blocked.append({"index": None, "action": None, "reason": "no recorded steps"})
     if len(observations) != len(steps) + 1 or any(
-        not isinstance(item, dict) or item.get("schema") != SCHEMA_OBSERVE for item in observations
+        not isinstance(item, dict) or item.get("schema") != SCHEMA_OBSERVE or item.get("ok") is not True
+        for item in observations
     ):
         blocked.append({"index": None, "action": None, "reason": "missing or invalid observations"})
     if not isinstance(comparisons, list) or len(comparisons) != len(steps) or any(
-        not isinstance(item, dict) or item.get("schema") != SCHEMA_COMPARE for item in comparisons
+        not isinstance(item, dict) or item.get("schema") != SCHEMA_COMPARE or item.get("ok") is not True
+        for item in comparisons
     ):
         blocked.append({"index": None, "action": None, "reason": "missing or invalid comparisons"})
     for position, step in enumerate(steps, start=1):
