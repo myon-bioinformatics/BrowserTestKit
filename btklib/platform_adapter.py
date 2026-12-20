@@ -538,8 +538,12 @@ def evaluate_layout_checkpoint(receipt, *, allow_overlap=False, within=None, loc
         raise ValueError("inconsistent layout checkpoint receipt")
     # Native receipts retain auxiliary evidence both globally and per event.
     # A removed failure cannot be hidden by editing only failed/events/ok.
+    native = any(key in receipt for key in (
+        "targets", "hit_regions", "duration_ms", "elapsed_ms", "sampled_ms",
+        "first_frame_ms", "max_frame_gap_ms",
+    ))
     for field in ("occlusions", "shifts", "unmatched"):
-        if ("duration_ms" in receipt or field in receipt
+        if (native or field in receipt
                 or any(field in event for event in receipt["events"])):
             if (not isinstance(receipt.get(field), list)
                     or not all(isinstance(event.get(field), list) for event in receipt["events"])
