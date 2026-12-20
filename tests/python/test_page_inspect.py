@@ -1461,6 +1461,56 @@ def test_reduce_keeps_valid_typed_step_fields(step_extra, token):
     assert reduced["steps"] == [token]
 
 
+@pytest.mark.parametrize(("field", "value", "reason"), [
+    ("locator", None, "step has no recorded locator"),
+    ("locator", "", "step has no recorded locator"),
+    ("locator", ["id:search"], "step has no recorded locator"),
+    ("locator", "h:1", "a step does not accept a snapshot ordinal"),
+    ("value_name", ["SEARCH"], "environment variable name is not valid"),
+    ("value_name", "SEARCH=changed", "environment variable name is not valid"),
+    ("select_by", None, "select step has no valid recorded mode"),
+    ("select_by", ["value"], "select step has no valid recorded mode"),
+    ("select_by", "index", "select step has no valid recorded mode"),
+])
+def test_reduce_rejects_malformed_recorded_env_fields(field, value, reason):
+    run = _recorded_run(action="select", locator="id:search",
+                        value_source="env", value_name="SEARCH", select_by="value")
+    run["steps"][0][field] = value
+    reduced = btk_page_inspect.reduce_run(run)
+    assert reduced["ok"] is False
+    assert reduced["steps"] == []
+    assert any(reason in entry["reason"] for entry in reduced["unreproducible"])
+
+
+def test_missing_env_locator_is_classified_before_replay(tmp_path):
+    run = _recorded_run(action="fill", value_source="env", value_name="SEARCH")
+    del run["steps"][0]["locator"]
+    reduced = btk_page_inspect.reduce_run(run)
+    assert reduced["ok"] is False
+    assert reduced["steps"] == []
+    path = tmp_path / "missing-locator.json"
+    path.write_text(json.dumps(run), encoding="utf-8")
+    for command in ("reduce", "replay"):
+        done = run_btk([command, str(path), "--json"], python_options=("-S",), cwd=tmp_path, timeout=30)
+        assert done.returncode == 2, done.stderr
+        assert json.loads(done.stdout)["ok"] is False
+
+
+@pytest.mark.parametrize(("action", "extra", "token"), [
+    ("type", {}, "type:css:input[name=search]=env:BTK_REDUCE_UNSET"),
+    ("fill", {}, "fill:css:input[name=search]=env:BTK_REDUCE_UNSET"),
+    ("select", {"select_by": "value"}, "select:css:input[name=search]=value:env:BTK_REDUCE_UNSET"),
+    ("select", {"select_by": "label"}, "select:css:input[name=search]=label:env:BTK_REDUCE_UNSET"),
+])
+def test_reduce_preserves_env_reference_without_reading_value(monkeypatch, action, extra, token):
+    monkeypatch.delenv("BTK_REDUCE_UNSET", raising=False)
+    run = _recorded_run(action=action, locator="css:input[name=search]",
+                        value_source="env", value_name="BTK_REDUCE_UNSET", **extra)
+    reduced = btk_page_inspect.reduce_run(run)
+    assert reduced["ok"] is True
+    assert reduced["steps"] == [token]
+
+
 def test_wrong_step_type_cannot_reduce_or_replay(tmp_path):
     run = _recorded_run()
     run["steps"][0].update(action="resize", viewport=[320, 800])
