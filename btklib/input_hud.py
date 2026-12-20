@@ -556,6 +556,16 @@ def pointer_event(action: str, events: list[dict]) -> dict | None:
             and isinstance(client, dict) and all(_is_finite_number(client.get(k)) for k in ("x", "y"))
             and isinstance(position, dict)
             and all(_is_finite_number(position.get(k)) and 0 <= position[k] < 1 for k in ("x", "y"))):
+        # Bind both coordinate representations to the browser's measured viewport.
+        viewport = event.get("viewport")
+        if (not isinstance(viewport, dict)
+                or not all(_is_finite_number(viewport.get(k)) for k in ("x", "y", "width", "height"))
+                or viewport["width"] <= 0 or viewport["height"] <= 0):
+            return None
+        for axis, size in (("x", "width"), ("y", "height")):
+            actual = (float(client[axis]) - float(viewport[axis])) / float(viewport[size])
+            if not (0 <= actual < 1 and math.isclose(actual, position[axis], rel_tol=0, abs_tol=1e-12)):
+                return None
         return event
     return None
 

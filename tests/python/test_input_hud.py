@@ -252,6 +252,7 @@ def test_gif_pointer_needs_matching_event_and_preserves_computed_cursor():
     pointer = {"selector": "#save", "action": "click"}
     down = {"event": "pointerdown", "input": "mouse", "target": "button", "buttons": 1}
     click = {"event": "click", "buttons": 0, "target": "button", "position": {"x": 0.1, "y": 0.8},
+             "viewport": {"x": 0, "y": 0, "width": 320, "height": 480},
              "client": {"x": 32, "y": 384}, "cursor": 'url("private.png"), help'}
     record = {**pointer, "status": "observed", "events": [down, click]}
 
@@ -277,7 +278,8 @@ def test_gif_pointer_needs_matching_event_and_preserves_computed_cursor():
 def test_tap_marks_matched_touch_release_independently_of_compatibility_click():
     down = {"event": "pointerdown", "input": "touch", "target": "button", "pointer_id": 2, "buttons": 1}
     up = {**down, "event": "pointerup", "same_target": True, "buttons": 0,
-          "position": {"x": 0.3, "y": 0.2}, "client": {"x": 96, "y": 128}}
+          "position": {"x": 0.3, "y": 0.2}, "client": {"x": 96, "y": 128},
+          "viewport": {"x": 0, "y": 0, "width": 320, "height": 640}}
     click = {**up, "event": "click", "input": "mouse", "pointer_id": 1, "position": {"x": 0.4, "y": 0.5}}
     assert input_hud.pointer_event("tap", [down, up, click]) is up
     assert input_hud.pointer_event("tap", [down, up]) is up
@@ -293,7 +295,8 @@ def test_gif_pointer_rejects_contradictory_button_evidence(gesture, source, comp
     pointer = {"selector": "#save", "action": gesture}
     down = {"event": "pointerdown", "input": source, "target": "button", "pointer_id": 2, "buttons": 1}
     end = {**down, "event": completion, "buttons": 0, "same_target": True,
-           "position": {"x": 0.1, "y": 0.2}, "client": {"x": 32, "y": 64}}
+           "position": {"x": 0.1, "y": 0.2}, "client": {"x": 32, "y": 64},
+           "viewport": {"x": 0, "y": 0, "width": 320, "height": 320}}
 
     def project(events):
         record = {**pointer, "status": "observed", "events": events}
@@ -315,7 +318,7 @@ def test_passive_hover_rejects_pressed_button_evidence():
     pointer = {"selector": "#save", "action": "hover"}
     move = {"event": "pointermove", "input": "mouse", "target": "button", "buttons": 0,
             "position": {"x": 0.1, "y": 0.2}, "client": {"x": 32, "y": 64},
-            "cursor": "help"}
+            "viewport": {"x": 0, "y": 0, "width": 320, "height": 320}, "cursor": "help"}
 
     def project(events):
         record = {**pointer, "status": "observed", "events": events}
@@ -340,7 +343,8 @@ def test_pointer_rejects_coordinates_outside_float_range(gesture, source, comple
     pointer = {"selector": "#save", "action": gesture}
     down = {"event": "pointerdown", "input": source, "target": "button", "pointer_id": 2, "buttons": 1}
     end = {**down, "event": completion, "buttons": 0, "same_target": True,
-           "position": {"x": 0.1, "y": 0.2}, "client": {"x": 32, "y": 64}}
+           "position": {"x": 0.1, "y": 0.2}, "client": {"x": 32, "y": 64},
+           "viewport": {"x": 0, "y": 0, "width": 320, "height": 320}}
     prefix = [] if gesture == "hover" else [down]
     assert input_hud.pointer_event(gesture, [*prefix, end]) is end
     for field in ("client", "position"):
@@ -354,6 +358,47 @@ def test_pointer_rejects_coordinates_outside_float_range(gesture, source, comple
                     pointer_record={**pointer, "status": "observed", "events": events})
                 assert state["hit_test"]["status"] is None
                 assert state["toast"]["status"] == "pending"
+
+
+@pytest.mark.parametrize("gesture,source,completion", [
+    ("hover", "mouse", "pointermove"), ("click", "mouse", "click"), ("tap", "touch", "pointerup"),
+])
+def test_pointer_requires_consistent_measured_viewport(gesture, source, completion):
+    pointer = {"selector": "#save", "action": gesture}
+    down = {"event": "pointerdown", "input": source, "target": "button", "pointer_id": 2, "buttons": 1}
+    viewport = {"x": 10.25, "y": 20.5, "width": 320.5, "height": 640.5}
+    end = {**down, "event": completion, "buttons": 0, "same_target": True,
+           "viewport": viewport, "client": {"x": 90.375, "y": 340.75},
+           "position": {"x": 0.25, "y": 0.5}}
+    prefix = [] if gesture == "hover" else [down]
+    zero = {**end, "client": {"x": viewport["x"], "y": viewport["y"]}, "position": {"x": 0, "y": 0}}
+
+    def project(event):
+        events = [*prefix, event]
+        return input_hud.state_from_gif_step(
+            {"pointer": pointer}, ok=True,
+            pointer_record={**pointer, "status": "observed", "events": events})
+
+    for valid in (end, zero):
+        assert input_hud.pointer_event(gesture, [*prefix, valid]) is valid
+        assert project(valid)["hit_test"]["status"] == "hit"
+
+    invalid = [{k: v for k, v in end.items() if k != "viewport"}]
+    invalid += [{**end, "viewport": v} for v in (
+        None, {}, [], {**viewport, "x": True}, {**viewport, "width": 0},
+        {**viewport, "height": -1}, {**viewport, "width": 10**400}, {**viewport, "x": 11.25},
+    )]
+    invalid += [
+        {**end, "position": {"x": 0.5, "y": 0.5}},
+        {**end, "client": {"x": 90.375, "y": 341.75}},
+        {**zero, "client": {"x": viewport["x"] - 1e-10, "y": viewport["y"]}},
+    ]
+    for altered in invalid:
+        assert input_hud.pointer_event(gesture, [*prefix, altered]) is None
+        state = project(altered)
+        assert state["hit_test"]["status"] is None
+        assert state["toast"]["status"] == "pending"
+        assert state["mouse"]["cursor"] == "unknown" and not state["touch"]["active"]
 
 
 @pytest.mark.browser
