@@ -56,6 +56,12 @@ def tile(width, height, rows, tile_w, tile_h):
     elif (not isinstance(rows, (list, tuple)) or len(rows) != height or
           any(not isinstance(row, (bytes, bytearray)) or len(row) != stride for row in rows)):
         raise ValueError('expected one full RGBA row per scanline')
+    if tile_w == width:
+        # No scaling: each sampled pixel is exactly the original pixel.
+        copied = min(height, tile_h)
+        pixels = (bytes(packed[:copied * stride]) if packed is not None
+                  else b''.join(rows[:copied]))
+        return tile_w, tile_h, pixels + bytes(BACKGROUND) * (width * (tile_h - copied))
     scaled_h = max(1, round(height * tile_w / width))
     out = bytearray(bytes(BACKGROUND) * (tile_w * tile_h))
     for ty in range(min(tile_h, scaled_h)):
