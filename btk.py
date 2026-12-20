@@ -1708,13 +1708,13 @@ def step_token(step: dict) -> str:
         kind = wait.get("kind")
         if kind == "timeout" and type(wait.get("timeout_ms")) is int:
             return f"wait:timeout:{wait['timeout_ms']}"
-        if kind == "load" and isinstance(wait.get("state"), str):
+        if kind == "load" and isinstance(wait.get("state"), str) and wait["state"] in PAGE_LOAD_STATES:
             return f"wait:{wait['state']}"
         if kind == "locator" and step.get("locator"):
             state = wait.get("state")
             if not isinstance(state, str) or state not in LOCATOR_STATES:
                 raise InspectError("wait step has no valid recorded state", "re-run observe --step")
-            locator = step["locator"]
+            locator = _require_locator(step["locator"])
             # An attribute selector can contain "="; give the parser an explicit state.
             if state == "visible" and "=" not in locator:
                 return f"wait:{locator}"
