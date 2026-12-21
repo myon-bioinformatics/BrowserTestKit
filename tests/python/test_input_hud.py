@@ -484,10 +484,19 @@ def test_mouse_displacement_requires_two_observations_in_one_viewport():
     click = {**first, "action": "click", "events": [{**move, "event": "pointerdown", "buttons": 1},
                                                      {**move, "event": "click"}]}
     assert project(click)["mouse"]["move_from"] == [0.1, 0.2]
+    # A damaged prior receipt must not crash the current valid observation
+    # or invent a movement origin. A different valid target remains allowed.
+    assert project({**first, "selector": "#other"})["mouse"]["move_from"] == [0.1, 0.2]
     for previous in (None, last, {**first, "status": "document_changed"}, {**first, "action": "tap"},
                      {**first, "events": [{**move, "buttons": 1}]},
-                     {**first, "events": [{**move, "viewport": {"width": 640}}]}):
-        assert project(previous)["mouse"]["move_from"] is None
+                     {**first, "events": [{**move, "viewport": {"width": 640}}]},
+                     [first], "damaged", 1, True, {k: v for k, v in first.items() if k != "selector"},
+                     *({**first, "selector": value} for value in (None, "", " ", 1, []))):
+        state = project(previous)
+        assert state["mouse"]["move_from"] is None
+        assert state["hit_test"]["status"] == "hit"
+        assert state["toast"]["status"] == "ok"
+        assert state["mouse"]["cursor"] == "help"
     assert project(first, {**last, "status": "not_observed"})["mouse"]["move_from"] is None
     with pytest.raises(ValueError, match="move_from"):
         input_hud.validate_state({"mouse": {"move_from": [0, float("nan")]}})
