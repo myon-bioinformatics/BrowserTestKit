@@ -4,7 +4,7 @@ JSON adapters are trusted test configuration, not code supplied by the target pa
 """
 from __future__ import annotations
 
-import hashlib, json, math
+import hashlib, json, math, sys
 from contextlib import contextmanager
 from pathlib import Path; from urllib.parse import urljoin, urlsplit
 
@@ -563,7 +563,7 @@ def evaluate_layout_checkpoint(receipt, *, allow_overlap=False, within=None, loc
         first = receipt.get("first_frame_ms")
         gap = receipt.get("max_frame_gap_ms")
         if (type(duration) is not int or not 0 < duration <= 60000
-                or not all(type(value) in (int, float) and 0 <= value < math.inf
+                or not all(type(value) in (int, float) and 0 <= value <= sys.float_info.max
                            for value in (elapsed, sampled, first, gap))
                 or receipt["frames"] < 2 or sampled < duration or sampled > elapsed
                 or first + sampled > elapsed + 1e-6 or not 0 < gap <= elapsed + 1e-6):
