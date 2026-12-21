@@ -134,7 +134,7 @@ def test_browser_install_and_config_parity() -> None:
     assert installs["python-browser"] == ["--only-shell chromium"]
     assert installs["python-browser-optional"] == ["${{ matrix.engine }}"]
     optional = jobs["python-browser-optional"]
-    assert set(optional["strategy"]["matrix"]["engine"]) == engines - {"chromium"}
+    assert {entry["engine"] for entry in optional["strategy"]["matrix"]["include"]} == engines - {"chromium"}
     assert "github.event_name != 'pull_request'" in optional["if"]
     assert installs["node"] == ["--only-shell ${{ env.ENGINES }}"]
     assert jobs["node"]["env"]["ENGINES"] == "${{ github.event_name == 'pull_request' && 'chromium' || 'chromium firefox webkit' }}"
