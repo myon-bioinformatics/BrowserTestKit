@@ -67,10 +67,10 @@ def _assert_browser_groups(workflow):
         step = tests[0]
         assert not job.get("continue-on-error") and not step.get("continue-on-error")
         assert not step.get("if")
-        target = "${{ matrix.files }}" if name == "python-browser" else "tests/python"
+        target = "${{ matrix.files }}"
         suffix = ('-m browser --junitxml=test-results/junit/python-browser-shard${{ matrix.shard }}-3.15.xml'
                   if name == "python-browser" else
-                  '-m browser -k "firefox or webkit" --junitxml=test-results/junit/python-browser-${{ matrix.engine }}-3.15.xml')
+                  '-m browser -k "firefox or webkit" --junitxml=test-results/junit/python-browser-${{ matrix.lane }}-3.15.xml')
         assert shlex.split(step["run"]) == shlex.split(
             "uv run --locked --no-dev --group browser-test --group pages python -m pytest " + target + " -q " + suffix)
     chromium = workflow["jobs"]["python-browser"]
@@ -94,19 +94,37 @@ def _assert_browser_groups(workflow):
     assert failure["run"] == "exit 1" and not failure.get("continue-on-error")
     assert _step(gate, "Confirm both Chromium shards succeeded")["if"] == "needs.python-browser.result == 'success'"
     optional = workflow["jobs"]["python-browser-optional"]
-    assert optional["strategy"] == {"fail-fast": False, "matrix": {"engine": ["firefox", "webkit"]}}
+    assert optional["strategy"]["fail-fast"] is False
+    lanes = optional["strategy"]["matrix"]["include"]
+    assert [(entry["engine"], entry["lane"]) for entry in lanes] == [
+        ("firefox", "firefox"), ("firefox", "firefox-contracts"), ("webkit", "webkit")]
+    # The two Firefox selections must be disjoint and exhaustive, including newly added files.
+    excluded = [part.removeprefix("--ignore=") for part in lanes[0]["files"].split()[1:]]
+    dedicated = lanes[1]["files"].split()
+    assert lanes[0]["files"].split() == ["tests/python", *["--ignore=" + path for path in excluded]]
+    assert set(excluded) == set(dedicated) == {"tests/python/test_evidence.py", "tests/python/test_ui_contracts.py"}
+    assert len(excluded) == len(dedicated) == len(set(dedicated))
+    assert set(dedicated) <= marked
+    assert lanes[2]["files"] == "tests/python"
+    assert "tests/python/test_smoke.py" not in dedicated
+    assert optional["name"] == "Python browser integration (${{ matrix.lane }})"
     run = _step(optional, "Run optional browser tests with JUnit")
     assert run["env"]["BTK_BROWSER_ENGINES"] == "${{ matrix.engine }}"
-    upload = _upload(optional, "junit-python-browser-${{ matrix.engine }}-3.15")
+    upload = _upload(optional, "junit-python-browser-${{ matrix.lane }}-3.15")
     assert optional["steps"].index(run) < optional["steps"].index(upload)
     assert upload["if"] == "always()" and not upload.get("continue-on-error")
-    assert upload["with"]["path"] == "test-results/junit/python-browser-${{ matrix.engine }}-3.15.xml"
+    assert upload["with"]["path"] == "test-results/junit/python-browser-${{ matrix.lane }}-3.15.xml"
     assert upload["with"]["if-no-files-found"] == "error" and upload["with"]["retention-days"] == 14
     for engine, display in (("firefox", "Firefox"), ("webkit", "WebKit")):
         check = _step(optional, f"Validate Python API screenshots ({display})")
-        assert check["if"] == "${{ always() && matrix.engine == '" + engine + "' }}"
+        selector = "lane" if engine == "firefox" else "engine"
+        assert check["if"] == "${{ always() && matrix." + selector + " == '" + engine + "' }}"
         assert check["run"].endswith(f"--expect {engine}-desktop,{engine}-mobile")
         assert not check.get("continue-on-error")
+    evidence = _upload(optional, "python-browser-${{ matrix.engine }}-evidence")
+    assert evidence["if"] == "${{ always() && matrix.lane != 'firefox-contracts' }}"
+    assert evidence["with"]["if-no-files-found"] == "error"
+    assert "matrix.lane != 'firefox-contracts'" in _step(optional, "Save apt downloads (main only, when they changed)")["if"]
     for name in ("Python Playwright CLI screenshot (WebKit)", "Validate Python Playwright CLI screenshot (WebKit)"):
         assert _step(optional, name)["if"] == "matrix.engine == 'webkit'"
     gate = workflow["jobs"]["python-browser-optional-gate"]
@@ -117,7 +135,7 @@ def _assert_browser_groups(workflow):
     failure = _step(gate, "Reject incomplete optional browser matrix")
     assert failure["if"] == "needs.python-browser-optional.result != 'success'"
     assert failure["run"] == "exit 1" and not failure.get("continue-on-error")
-    assert _step(gate, "Confirm both optional browser lanes succeeded")["if"] == "needs.python-browser-optional.result == 'success'"
+    assert _step(gate, "Confirm all optional browser lanes succeeded")["if"] == "needs.python-browser-optional.result == 'success'"
 
 
 def test_browser_lanes_include_pinned_page_renderer():
@@ -153,12 +171,16 @@ def test_browser_contract_rejects_missing_pages_or_masked_tests():
             _step(broken["jobs"]["python-browser-gate"], "Reject incomplete Chromium shard matrix")["run"] = "exit 0"
         with pytest.raises(AssertionError):
             _assert_browser_groups(broken)
-    for mutation in ("cancel sibling", "drop engine", "mask gate"):
+    for mutation in ("cancel sibling", "drop engine", "drop shard", "overlap shard", "mask gate"):
         broken = deepcopy(workflow)
         if mutation == "cancel sibling":
             broken["jobs"]["python-browser-optional"]["strategy"]["fail-fast"] = True
         elif mutation == "drop engine":
-            broken["jobs"]["python-browser-optional"]["strategy"]["matrix"]["engine"] = ["firefox"]
+            broken["jobs"]["python-browser-optional"]["strategy"]["matrix"]["include"].pop()
+        elif mutation == "drop shard":
+            broken["jobs"]["python-browser-optional"]["strategy"]["matrix"]["include"][1]["files"] = "tests/python/test_evidence.py"
+        elif mutation == "overlap shard":
+            broken["jobs"]["python-browser-optional"]["strategy"]["matrix"]["include"][0]["files"] = "tests/python"
         else:
             _step(broken["jobs"]["python-browser-optional-gate"], "Reject incomplete optional browser matrix")["run"] = "exit 0"
         with pytest.raises(AssertionError):
@@ -249,7 +271,7 @@ def _assert_contract(workflow):
                   "junit-python-browser-shard1-3.15/python-browser-shard1-3.15.xml",
                   "junit-python-browser-shard2-3.15/python-browser-shard2-3.15.xml"]
     assert full == pr + [f"junit-python-browser-{engine}-3.15/python-browser-{engine}-3.15.xml"
-                         for engine in ("firefox", "webkit")]
+                         for engine in ("firefox", "firefox-contracts", "webkit")]
     assert follow == ["junit-follow-main-{0}/follow-main-junit.xml"]
     assert scheduled == full + follow and empty == []
     browser = _upload(workflow["jobs"]["python-browser"], "python-browser-evidence-shard${{ matrix.shard }}")
