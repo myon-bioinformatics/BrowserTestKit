@@ -518,10 +518,18 @@ def test_native_sampling_window_requires_complete_consistent_timing():
                    {"first_frame_ms": 11}, {"max_frame_gap_ms": 0},
                    {"duration_ms": True}, {"sampled_ms": float("nan")},
                    {"elapsed_ms": float("inf")}, {"first_frame_ms": -1},
-                   {"max_frame_gap_ms": 43}, {"first_frame_ms": 10**400}):
+                   {"max_frame_gap_ms": 1}, {"max_frame_gap_ms": 33},
+                   {"max_frame_gap_ms": 43}, {"first_frame_ms": 10**400},
+                   {"frames": 10**400}):
         with pytest.raises(ValueError, match="inconsistent layout checkpoint sampling window"):
             pa.evaluate_layout_checkpoint({**receipt, **change}, allow_overlap=True)
     assert pa.evaluate_layout_checkpoint(receipt)["ok"]
+    for timing in ({"elapsed_ms": 89, "first_frame_ms": 55, "max_frame_gap_ms": 55},
+                   {"elapsed_ms": 112, "max_frame_gap_ms": 72},
+                   {"frames": 2, "max_frame_gap_ms": 32}):
+        assert pa.evaluate_layout_checkpoint({**receipt, **timing})["ok"]
+    with pytest.raises(ValueError, match="inconsistent layout checkpoint sampling window"):
+        pa.evaluate_layout_checkpoint({**receipt, "frames": 2, "max_frame_gap_ms": 31})
 
 
 def test_overlap_policy_never_passes_incomplete_or_inconsistent_receipts():

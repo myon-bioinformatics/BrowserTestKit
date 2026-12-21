@@ -565,8 +565,16 @@ def evaluate_layout_checkpoint(receipt, *, allow_overlap=False, within=None, loc
         if (type(duration) is not int or not 0 < duration <= 60000
                 or not all(type(value) in (int, float) and 0 <= value <= sys.float_info.max
                            for value in (elapsed, sampled, first, gap))
-                or receipt["frames"] < 2 or sampled < duration or sampled > elapsed
-                or first + sampled > elapsed + 1e-6 or not 0 < gap <= elapsed + 1e-6):
+                or not 2 <= receipt["frames"] <= 2**53 - 1
+                or sampled < duration or sampled > elapsed
+                or first + sampled > elapsed + 1e-6 or gap <= 0):
+            raise ValueError("inconsistent layout checkpoint sampling window")
+        # The producer includes time before the first and after the last frame.
+        # Interior gaps sum to sampled; their maximum is at least their mean.
+        trailing = elapsed - (first + sampled)
+        lower = max(first, trailing, sampled / (receipt["frames"] - 1))
+        upper = max(first, trailing, sampled)
+        if not lower - 1e-6 <= gap <= upper + 1e-6:
             raise ValueError("inconsistent layout checkpoint sampling window")
     if "hit_regions" in receipt:
         layout_options({"selectors": receipt["selectors"], "targets": receipt.get("targets"),
