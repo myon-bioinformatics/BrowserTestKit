@@ -613,8 +613,9 @@ def state_from_gif_step(
                     state["touch"].update(active=True, gesture=gesture,
                                           points=[{"id": event["pointer_id"], "norm_x": x, "norm_y": y}])
                 else:
-                    previous = previous_pointer or {}
-                    if previous.get("status") == "observed" and previous.get("action") in ("hover", "click"):
+                    previous = previous_pointer if isinstance(previous_pointer, dict) else {}
+                    if (previous.get("status") == "observed" and previous.get("action") in ("hover", "click")
+                            and isinstance(previous.get("selector"), str) and previous["selector"].strip()):
                         prior = pointer_event(previous["action"], previous.get("events", []))
                         if (prior and event.get("viewport") and prior.get("viewport") == event["viewport"]
                                 and prior["position"] != event["position"]):
