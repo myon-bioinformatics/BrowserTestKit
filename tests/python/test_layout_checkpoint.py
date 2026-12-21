@@ -121,6 +121,13 @@ def test_descendants_are_valid_hits_and_completed_window_is_recorded(checkpoint_
         assert result["sampled_ms"] > 0 and result["max_frame_gap_ms"] > 0
     assert result["boxes"][0] == BOX
     assert pa.evaluate_layout_checkpoint(result)["ok"]
+    for field in ("duration_ms", "elapsed_ms", "sampled_ms", "first_frame_ms", "max_frame_gap_ms"):
+        altered = {key: value for key, value in result.items() if key != field}
+        with pytest.raises(ValueError, match="inconsistent layout checkpoint sampling window"):
+            pa.evaluate_layout_checkpoint(altered, allow_overlap=True)
+    with pytest.raises(ValueError, match="inconsistent layout checkpoint sampling window"):
+        pa.evaluate_layout_checkpoint({**result, "sampled_ms": 0}, allow_overlap=True)
+    assert pa.evaluate_layout_checkpoint(result)["ok"]
     for field in ("occlusions", "shifts", "unmatched"):
         altered = {key: value for key, value in result.items() if key != field}
         with pytest.raises(ValueError, match=f"inconsistent layout checkpoint {field} evidence"):
@@ -484,12 +491,37 @@ def test_native_layout_markers_require_all_auxiliary_projections(marker):
     if marker == "hit_regions":
         receipt["targets"] = []
     original = deepcopy(receipt)
-    assert pa.evaluate_layout_checkpoint(receipt)["ok"]
+    with pytest.raises(ValueError, match="inconsistent layout checkpoint sampling window"):
+        pa.evaluate_layout_checkpoint(receipt)
     for field in ("occlusions", "shifts", "unmatched"):
         altered = {key: item for key, item in receipt.items() if key != field}
         with pytest.raises(ValueError, match=f"inconsistent layout checkpoint {field} evidence"):
             pa.evaluate_layout_checkpoint(altered, allow_overlap=True)
     assert receipt == original
+
+
+
+def test_native_sampling_window_requires_complete_consistent_timing():
+    receipt = {"selectors": ["#a"], "targets": [], "frames": 3,
+               "boxes": [BOX], "final_boxes": [BOX], "complete": True,
+               "ok": True, "failed": [], "events": [], "overlaps": [],
+               "occlusions": [], "shifts": [], "unmatched": [],
+               "duration_ms": 32, "elapsed_ms": 42, "sampled_ms": 32,
+               "first_frame_ms": 8, "max_frame_gap_ms": 16}
+    assert pa.evaluate_layout_checkpoint(receipt)["ok"]
+    for field in ("duration_ms", "elapsed_ms", "sampled_ms",
+                  "first_frame_ms", "max_frame_gap_ms"):
+        altered = {key: value for key, value in receipt.items() if key != field}
+        with pytest.raises(ValueError, match="inconsistent layout checkpoint sampling window"):
+            pa.evaluate_layout_checkpoint(altered, allow_overlap=True)
+    for change in ({"sampled_ms": 31}, {"frames": 1}, {"elapsed_ms": 31},
+                   {"first_frame_ms": 11}, {"max_frame_gap_ms": 0},
+                   {"duration_ms": True}, {"sampled_ms": float("nan")},
+                   {"elapsed_ms": float("inf")}, {"first_frame_ms": -1},
+                   {"max_frame_gap_ms": 43}):
+        with pytest.raises(ValueError, match="inconsistent layout checkpoint sampling window"):
+            pa.evaluate_layout_checkpoint({**receipt, **change}, allow_overlap=True)
+    assert pa.evaluate_layout_checkpoint(receipt)["ok"]
 
 
 def test_overlap_policy_never_passes_incomplete_or_inconsistent_receipts():
