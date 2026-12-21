@@ -253,9 +253,9 @@ jobs:
       matrix:
         include:
           - shard: 1
-            files: tests/python/test_chrome_cli.py tests/python/test_smoke.py tests/python/test_layout_checkpoint.py tests/python/test_platform.py tests/python/test_ui_quality_contracts.py tests/python/test_layout_permutation.py tests/python/test_mechanical_evidence.py tests/python/test_ui_contracts_run.py tests/python/test_page_text.py tests/python/test_svg_text.py tests/python/test_page_inspect.py
+            files: tests/python/test_chrome_cli.py tests/python/test_smoke.py tests/python/test_layout_checkpoint.py tests/python/test_ui_quality_contracts.py tests/python/test_layout_permutation.py tests/python/test_mechanical_evidence.py tests/python/test_ui_contracts_run.py tests/python/test_page_text.py tests/python/test_svg_text.py tests/python/test_page_inspect.py tests/python/test_route_trail.py
           - shard: 2
-            files: tests/python/test_evidence.py tests/python/test_overlay_zones.py tests/python/test_page_inspect_scenarios.py tests/python/test_ui_contracts.py tests/python/test_route_trail.py tests/python/test_browser_parity.py tests/python/test_input_hud.py tests/python/test_block_hide.py
+            files: tests/python/test_evidence.py tests/python/test_overlay_zones.py tests/python/test_page_inspect_scenarios.py tests/python/test_ui_contracts.py tests/python/test_browser_parity.py tests/python/test_input_hud.py tests/python/test_block_hide.py tests/python/test_platform.py
     needs: [changes, follow-main]
     if: ${{ !cancelled() && ((github.event_name == 'schedule' && needs.follow-main.result == 'success' && (needs.follow-main.outputs.result-commit-sha != github.sha || needs.follow-main.outputs.result-tree-sha == '')) || (github.event_name != 'schedule' && needs.changes.result == 'success' && needs.changes.outputs.product_changed == 'true')) }}
     permissions:
