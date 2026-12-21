@@ -1,31 +1,39 @@
 {
   "schema": "btk-evidence-gif/2",
   "gif": "browser.gif",
-  "bytes": 112828,
-  "sha256": "2fd647190211d353be444a4cc274164d26fcdf2e71ebb1ffecba1ee1ca347b09",
+  "bytes": 113165,
+  "sha256": "c765b8ef4e1c67c4d457e804449934e84933152961bb901dc8694ce5025c1610",
   "frames": 17,
   "canvas": "720x512",
-  "browser": "chromium 153.0.8010.12",
-  "recorded": "2026-11-08",
-  "commit": "a62f66d2632e896771285f6ccef29e989a6a623b",
+  "browser": "chromium 160.0.8195.19",
+  "executable": {
+    "source": "playwright",
+    "path": null
+  },
+  "recorded": "2026-12-21",
+  "commit": "8436e1114046439ddf1489b6275db6f2f4542ab3",
+  "stills": {
+    "dir": null,
+    "files": []
+  },
   "encoder": {
-    "module": "PySaiyanWeBoo web_ui gif.js",
-    "web_ui": "d55e14fcf3f088522259295e4a8cf9564beb5721",
-    "bytes": 112828,
+    "module": "PySaiyanWeBoo gif.js",
+    "web_ui": "29b24a5444567e8e60c76109bb854b463b1c7a77",
+    "bytes": 113165,
     "frames": 17,
     "colors": 255,
     "thin": 0,
     "attempts": 1,
     "stored": 17,
     "merged": 0,
-    "buckets": 2186,
+    "buckets": 13676,
     "overBudget": false,
-    "encodeMs": 128,
+    "encodeMs": 162,
     "images": 17,
     "reused": 0,
     "patches": 0,
     "synthesized": 0,
-    "capture_s": 10.7
+    "capture_s": 10.4
   },
   "limits": {
     "colors": 255,
@@ -35,12 +43,12 @@
   },
   "transfer": {
     "screenshots": 17,
-    "png_bytes": 436111,
+    "png_bytes": 428600,
     "identical": 0,
     "patches": 0,
     "calls": 9,
-    "sent_bytes": 581496,
-    "gif_bytes": 112828
+    "sent_bytes": 571496,
+    "gif_bytes": 113165
   },
   "mapped": [],
   "summary": {
@@ -60,7 +68,8 @@
       "errors": [],
       "allowed": [],
       "external": [],
-      "generator": null
+      "generator": null,
+      "overlay": null
     },
     {
       "label": "📱 fixture",
@@ -74,7 +83,8 @@
       "errors": [],
       "allowed": [],
       "external": [],
-      "generator": null
+      "generator": null,
+      "overlay": null
     },
     {
       "label": "🖱️ interaction",
@@ -89,7 +99,8 @@
       "errors": [],
       "allowed": [],
       "external": [],
-      "generator": null
+      "generator": null,
+      "overlay": null
     },
     {
       "label": "🔎 page inspect",
@@ -100,7 +111,8 @@
       "errors": [],
       "allowed": [],
       "external": [],
-      "generator": null
+      "generator": null,
+      "overlay": null
     },
     {
       "label": "🧭 route trail",
@@ -111,7 +123,8 @@
       "errors": [],
       "allowed": [],
       "external": [],
-      "generator": null
+      "generator": null,
+      "overlay": null
     },
     {
       "label": "🎯 hit probe",
@@ -122,7 +135,8 @@
       "errors": [],
       "allowed": [],
       "external": [],
-      "generator": null
+      "generator": null,
+      "overlay": null
     },
     {
       "label": "🧪 platform probe",
@@ -132,10 +146,11 @@
       "status": "pass",
       "errors": [],
       "allowed": [
-        "console: Failed to find a valid digest in the 'integrity' attribute for resource 'http://127.0.0.1:36713/vendor/js/seedrandom.js' with computed SHA-384 integrity 'Qj6XJWUAR0RXLEb7I9aNoEMBOPRraB1dFw5WXtFDYrLgA3N/qQWVtz9YLeo0IZV+'. The resource has been blocked. @ http://127.0.0.1:36713/fixtures/platform_probe.html"
+        "console: Failed to find a valid digest in the 'integrity' attribute for resource 'http://127.0.0.1:39893/vendor/js/seedrandom.js' with computed SHA-384 integrity 'Qj6XJWUAR0RXLEb7I9aNoEMBOPRraB1dFw5WXtFDYrLgA3N/qQWVtz9YLeo0IZV+'. The resource has been blocked. @ http://127.0.0.1:39893/fixtures/platform_probe.html"
       ],
       "external": [],
-      "generator": null
+      "generator": null,
+      "overlay": null
     },
     {
       "label": "🗂️ platform matrix",
@@ -148,7 +163,8 @@
       "errors": [],
       "allowed": [],
       "external": [],
-      "generator": "web_ui d55e14fcf3f088522259295e4a8cf9564beb5721"
+      "generator": "pysaiyanweboo 63fe68f8c73627b32bbe523d29280599b8438428",
+      "overlay": null
     },
     {
       "label": "📱 platform matrix",
@@ -159,7 +175,8 @@
       "errors": [],
       "allowed": [],
       "external": [],
-      "generator": "web_ui d55e14fcf3f088522259295e4a8cf9564beb5721"
+      "generator": "pysaiyanweboo 63fe68f8c73627b32bbe523d29280599b8438428",
+      "overlay": null
     }
   ],
   "plan": [
