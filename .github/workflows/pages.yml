@@ -35,3 +35,20 @@ jobs:
       guide_brand: BrowserTestKit.validation-buddy   # ♻️ icon and favicon from CaChereCyCle (BrowserTestKit.validation-buddy.icon / .favicon)
       # 🖼 the two documentation marks (docs/fast-init.md, docs/screenshot-evidence.md), from the same store checkout
       build: python3 -S scripts/ci_checks.py sync-pages-marks
+
+  evidence:
+    # 🎞️ A main push re-records the README's browser.gif from its receipt's plan and commits it (no manual runs).
+    if: github.event_name == 'push'
+    permissions:
+      contents: write
+    uses: myon-bioinformatics/myon-bioinformatics/.github/workflows/reusable-evidence-commit.yml@main
+    with:
+      gif: docs/evidence/browser.gif
+      receipt: docs/evidence/browser.json
+      record: --serve .
+      # 🗂️ the plan's platform-matrix shots read this run's own probe page
+      prepare: |
+        uv run --locked --no-dev --group browser-test python -m playwright install --only-shell chromium
+        uv run --locked --no-dev --group browser-test python -m btklib.platform_probe collect --browser chromium --profile desktop --out /tmp/rec
+        uv run --locked --no-dev --group browser-test python -m btklib.platform_probe collect --browser chromium --profile pixel --out /tmp/rec
+        uv run --locked --no-dev --group pages python -m btklib.platform_probe render /tmp/rec --out test-results/evidence/platform-matrix.html
