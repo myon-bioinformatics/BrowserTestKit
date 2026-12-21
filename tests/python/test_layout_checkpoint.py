@@ -518,7 +518,7 @@ def test_native_sampling_window_requires_complete_consistent_timing():
                    {"first_frame_ms": 11}, {"max_frame_gap_ms": 0},
                    {"duration_ms": True}, {"sampled_ms": float("nan")},
                    {"elapsed_ms": float("inf")}, {"first_frame_ms": -1},
-                   {"max_frame_gap_ms": 43}):
+                   {"max_frame_gap_ms": 43}, {"first_frame_ms": 10**400}):
         with pytest.raises(ValueError, match="inconsistent layout checkpoint sampling window"):
             pa.evaluate_layout_checkpoint({**receipt, **change}, allow_overlap=True)
     assert pa.evaluate_layout_checkpoint(receipt)["ok"]
