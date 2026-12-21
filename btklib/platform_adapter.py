@@ -554,6 +554,20 @@ def evaluate_layout_checkpoint(receipt, *, allow_overlap=False, within=None, loc
             if any(event[field] and event["reason"].startswith(("overlap:", "outside:"))
                    for event in receipt["events"]):
                 raise ValueError(f"inconsistent layout checkpoint {field} event reason")
+    if native and receipt["complete"]:
+        # The producer completes only after the requested rAF sampling window.
+        # A complete flag cannot replace missing or contradictory timing evidence.
+        duration = receipt.get("duration_ms")
+        elapsed = receipt.get("elapsed_ms")
+        sampled = receipt.get("sampled_ms")
+        first = receipt.get("first_frame_ms")
+        gap = receipt.get("max_frame_gap_ms")
+        if (type(duration) is not int or not 0 < duration <= 60000
+                or not all(type(value) in (int, float) and 0 <= value < math.inf
+                           for value in (elapsed, sampled, first, gap))
+                or receipt["frames"] < 2 or sampled < duration or sampled > elapsed
+                or first + sampled > elapsed + 1e-6 or not 0 < gap <= elapsed + 1e-6):
+            raise ValueError("inconsistent layout checkpoint sampling window")
     if "hit_regions" in receipt:
         layout_options({"selectors": receipt["selectors"], "targets": receipt.get("targets"),
                         "hit_regions": receipt["hit_regions"]})
