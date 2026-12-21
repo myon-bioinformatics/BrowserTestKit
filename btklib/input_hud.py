@@ -599,11 +599,13 @@ def state_from_gif_step(
     elif action == "pointer":
         pointer = step["pointer"]
         gesture = pointer.get("action") if isinstance(pointer, dict) else None
+        selector = pointer.get("selector") if isinstance(pointer, dict) else None
         record = pointer_record if isinstance(pointer_record, dict) else {}
-        if gesture and ok is True:
+        if ok is True:
             event = None
             if (record.get("status") == "observed" and record.get("action") == gesture
-                    and pointer.get("selector") and record.get("selector") == pointer["selector"]):
+                    and isinstance(selector, str) and selector.strip()
+                    and record.get("selector") == selector):
                 event = pointer_event(gesture, record.get("events", []))
             if event is None:
                 ok = None
