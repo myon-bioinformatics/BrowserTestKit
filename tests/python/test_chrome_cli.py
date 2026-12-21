@@ -1445,3 +1445,100 @@ def test_chrome_emulate_batch_desktop_and_mobile_real_chromium(tmp_path: Path, c
     assert (out_dir / "00-desktop.png").read_bytes().startswith(b"\x89PNG")
     assert (out_dir / "01-pixel.png").read_bytes().startswith(b"\x89PNG")
 
+
+
+def test_chrome_probe_kinds_scripts_and_cli(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    """🧪 #737 §2: one CDP evaluation per probe kind; fetch-failure installs its fetch stub before navigation."""
+    import contextlib
+    page = tmp_path / "page.html"
+    page.write_text("<div id='metadata'>Loading...</div>", encoding="utf-8")
+    calls: list[tuple[str, dict]] = []
+    values = {
+        "firstElementChild": {"matched": 2, "groups": [{"group": 0, "count": 2, "heights": [40, 56], "spread": 16}], "max_spread": 16},
+        "0x10FFFD": {"font": "16px serif", "glyphs": [{"glyph": "✕", "same_as_notdef": True, "blank": False, "width": 20}]},
+        "__btkFetchFailures": {"injected": ["file:///meta.json"], "residual_count": 1, "residual": [{"tag": "div", "id": "metadata", "text": "Loading..."}]},
+        "location.hash = h": {"steps": [{"hash": ""}, {"hash": "#a"}], "final_delta": {"style": 1, "duplicate_ids": 0}},
+    }
+
+    class FakeCdp:
+        def __init__(self):
+            self.events = []
+
+        def call(self, method: str, params: dict | None = None) -> dict:
+            calls.append((method, params or {}))
+            if method == "Page.navigate":
+                return {"frameId": "main", "loaderId": "loader"}
+            if method == "Runtime.evaluate":
+                expr = (params or {}).get("expression", "")
+                return {"result": {"value": next(v for k, v in values.items() if k in expr)}}
+            return {}
+
+        def wait_for_event(self, event_name: str, *, timeout_s: float, predicate=None) -> dict | None:
+            return {"method": event_name}
+
+        def drain_events(self, wait_s: float) -> None:
+            return None
+
+    @contextlib.contextmanager
+    def fake_open(**kwargs):
+        yield {"source": "system", "path": "/fake/chrome"}, FakeCdp()
+
+    monkeypatch.setattr(btk, "_open_cdp_page", fake_open)
+
+    assert btk.main(["chrome", "probe", "card-heights", str(page), "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["max_spread"] == 16
+    assert '".ui-shelf-row > li"' in calls[-1][1]["expression"]
+
+    assert btk.main(["chrome", "probe", "glyphs", str(page), "--glyph", "✕"]) == 0
+    assert capsys.readouterr().out.strip() == "glyphs: ✕:tofu"
+
+    calls.clear()
+    assert btk.main(["chrome", "probe", "fetch-failure", str(page), "--selector", "#metadata", "--fail-url", "meta.json", "--json"]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["residual_count"] == 1 and out["kind"] == "fetch-failure"
+    methods = [m for m, _ in calls]
+    assert methods.index("Page.addScriptToEvaluateOnNewDocument") < methods.index("Page.navigate")
+    stub = dict(calls)["Page.addScriptToEvaluateOnNewDocument"]["source"]
+    assert '"meta.json"' in stub and "injected fetch failure" in stub
+
+    assert btk.main(["chrome", "probe", "hash-cycle", str(page), "--hash", "#a", "--budget-ms", "0"]) == 0
+    assert "final_delta=" in capsys.readouterr().out
+    assert '"hashes": ["#a"]' in calls[-1][1]["expression"]
+
+    with pytest.raises(ValueError):
+        btk.chrome_probe(str(page), "hash-cycle")
+    with pytest.raises(ValueError):
+        btk.chrome_probe(str(page), "unknown")
+
+
+@pytest.mark.browser
+def test_chrome_probe_real_chromium(tmp_path: Path) -> None:
+    """🧪 #737 §2 against real Chromium: card spread, notdef self-check, fetch-failure residue, hash-cycle growth."""
+    page = tmp_path / "probe.html"
+    page.write_text(
+        """<!doctype html>
+<meta charset="utf-8"><link rel="icon" href="data:,">
+<style>body{margin:0;font:16px sans-serif} ul{display:flex;align-items:flex-start;gap:8px;list-style:none;margin:0;padding:0}</style>
+<ul class="ui-shelf-row"><li><div style="height:40px">a</div></li><li><div style="height:56px">b</div></li></ul>
+<ul class="ui-shelf-row"><li><div style="height:24px">c</div></li></ul>
+<div id="metadata">Loading...</div><div id="other">Loading...</div>
+<script>
+fetch("meta.json").then(r => r.json()).then(m => { document.querySelector("#other").textContent = "ok"; }).catch(() => {});
+addEventListener("hashchange", () => { const s = document.createElement("style"); s.id = "leak"; document.head.append(s); });
+</script>
+""",
+        encoding="utf-8",
+    )
+    cards = btk.chrome_probe(str(page), "card-heights", budget_ms=100)
+    assert cards["matched"] == 3 and [g["spread"] for g in cards["groups"]] == [16, 0] and cards["max_spread"] == 16
+    glyphs = btk.chrome_probe(str(page), "glyphs", glyphs=("A", "\U0010fffd", " "), budget_ms=100)
+    by = {g["glyph"]: g for g in glyphs["glyphs"]}
+    assert by["A"]["same_as_notdef"] is False and by["A"]["blank"] is False
+    assert by["\U0010fffd"]["same_as_notdef"] is True       # the reference box compared with itself
+    assert by[" "]["blank"] is True
+    failed = btk.chrome_probe(str(page), "fetch-failure", selector="#metadata, #other", fail_url="meta.json", budget_ms=300)
+    assert [u.rsplit("/", 1)[-1] for u in failed["injected"]] == ["meta.json"]
+    assert failed["residual_count"] == 2 and [r["id"] for r in failed["residual"]] == ["metadata", "other"]
+    cycle = btk.chrome_probe(str(page), "hash-cycle", hashes=("#a", "#b", "#c"), budget_ms=50)
+    assert [s["hash"] for s in cycle["steps"]] == ["", "#a", "#b", "#c"]
+    assert cycle["final_delta"]["style"] == 3 and cycle["final_delta"]["duplicate_ids"] == 2
