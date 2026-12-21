@@ -48,7 +48,7 @@ jobs:
       record: --serve .
       # 🗂️ the plan's platform-matrix shots read this run's own probe page
       prepare: |
-        uv run --locked --no-dev --group browser-test python -m playwright install chromium
+        uv run --locked --no-dev --group browser-test python -m playwright install --only-shell chromium
         uv run --locked --no-dev --group browser-test python -m btklib.platform_probe collect --browser chromium --profile desktop --out /tmp/rec
         uv run --locked --no-dev --group browser-test python -m btklib.platform_probe collect --browser chromium --profile pixel --out /tmp/rec
         uv run --locked --no-dev --group pages python -m btklib.platform_probe render /tmp/rec --out test-results/evidence/platform-matrix.html
