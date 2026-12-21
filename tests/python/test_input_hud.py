@@ -383,6 +383,20 @@ def test_pointer_requires_consistent_measured_viewport(gesture, source, completi
         assert input_hud.pointer_event(gesture, [*prefix, valid]) is valid
         assert project(valid)["hit_test"]["status"] == "hit"
 
+    # Matching malformed plan/receipt identities must not self-certify a hit.
+    for invalid_pointer in (
+        None, [], {"selector": "#save"}, {"selector": "#save", "action": ""},
+        {"action": gesture},
+        *({**pointer, "selector": value} for value in (None, "", " ", 1, True, ["#save"], {})),
+    ):
+        record = {**(invalid_pointer if isinstance(invalid_pointer, dict) else {}),
+                  "status": "observed", "events": [*prefix, end]}
+        state = input_hud.state_from_gif_step(
+            {"pointer": invalid_pointer}, ok=True, pointer_record=record)
+        assert state["hit_test"]["status"] is None
+        assert state["toast"]["status"] == "pending"
+        assert state["mouse"]["cursor"] == "unknown" and not state["touch"]["active"]
+
     invalid = [{k: v for k, v in end.items() if k != "viewport"}]
     invalid += [{**end, "viewport": v} for v in (
         None, {}, [], {**viewport, "x": True}, {**viewport, "width": 0},
