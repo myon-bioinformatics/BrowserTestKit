@@ -383,11 +383,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--registry", type=Path, help="route_trail registry for --trail")
     parser.add_argument("--map", dest="map_name", help="named map inside the registry file")
     parser.add_argument("--base", default=None, help="base URL for trail routes (default: served origin + /)")
-    parser.add_argument("--hash-routing", action="store_true", help="trail URLs use #/route")
-    parser.add_argument("--path-routing", action="store_true", help="trail URLs use /route (default with --trail)")
+    parser.add_argument("--hash-routing", action="store_true", help="trail URLs use #/route (default with --trail)")
+    parser.add_argument("--path-routing", action="store_true", help="trail URLs use /route")
     parser.add_argument("--viewport", default="1280x800", help="default viewport for trail/paged shots")
     parser.add_argument("--stills", type=Path, help="directory for per-shot PNGs + capture receipt")
-    parser.add_argument("--executable", help="Chromium binary (default: btk.find_browser / system)")
+    parser.add_argument("--executable", help="Chromium binary (default: btk.resolve_chromium)")
     parser.add_argument(
         "--no-sandbox",
         action="store_true",
