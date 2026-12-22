@@ -60,6 +60,7 @@ def test_cli_geom_and_help():
     assert payload["schema"] == SCHEMA and payload["geometry"]["kind"] == "ellipse"
 
 
+@pytest.mark.browser
 @pytest.mark.skipif(not _have_chrome(), reason="needs Chromium")
 def test_open_target_passes_and_covered_right_side_fails():
     from btklib.ellipse_sides import check_page

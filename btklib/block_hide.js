@@ -9,8 +9,10 @@
   }
 
   const saved = new Map();
+  const added = [];
   let mode = "layout";
   let blocks = [];
+  let markLayer = null;
 
   function hostNode(el) {
     return !el || el.closest("[" + HOST + "],[data-btk-measure-host]");
@@ -113,7 +115,110 @@
 
   function restoreAll() {
     for (const id of [...saved.keys()]) show(id);
+    for (const el of added.splice(0)) el.remove();
+    clearMarks();
     return observe();
+  }
+
+  function tagName(tag) {
+    if (!/^[a-z][a-z0-9-]{0,31}$/.test(tag || "")) throw new Error("tag must be a lowercase HTML tag name");
+    return tag;
+  }
+
+  function matches(selector, all) {
+    if (!selector || /javascript:/i.test(selector)) throw new Error("selector is empty or carries a script URL");
+    const nodes = [...document.querySelectorAll(selector)].filter((el) => !hostNode(el) && !el.matches(SKIP));
+    const chosen = all ? nodes : nodes.slice(0, 1);
+    if (!chosen.length) throw new Error("no match for " + selector);
+    return chosen;
+  }
+
+  function remember(el) {
+    if (!el.dataset.btkBlockId) {
+      let n = 1, id;
+      do { id = "t" + (n++); } while (document.querySelector("[data-btk-block-id=\"" + id + "\"]"));
+      el.dataset.btkBlockId = id;
+    }
+    return el.dataset.btkBlockId;
+  }
+
+  function freeAddedId() {
+    let n = added.length + 1;
+    while (document.getElementById("btk-added-" + n)) n += 1;
+    return "btk-added-" + n;
+  }
+
+  function hideSelector(selector, hideMode, all) {
+    const ids = matches(selector, Boolean(all)).map((el) => remember(el));
+    for (const id of ids) hide(id, hideMode);
+    return { ids, observation: observe() };
+  }
+
+  function addTag(spec) {
+    const tag = tagName(spec && spec.tag);
+    const parent = spec.parent ? matches(spec.parent, false)[0] : document.body;
+    if (!parent) throw new Error("add parent is missing");
+    const el = document.createElement(tag);
+    el.setAttribute("data-btk-added", "1");
+    el.id = freeAddedId();
+    if (spec.text) el.textContent = String(spec.text).slice(0, 200);
+    if (spec.box) {
+      const box = spec.box;
+      for (const key of ["x", "y", "width", "height"]) {
+        if (!Number.isFinite(box[key])) throw new Error("add box needs finite " + key);
+      }
+      if (!(box.width > 0 && box.height > 0)) throw new Error("add box needs positive width and height");
+      Object.assign(el.style, {
+        display: "block", position: "fixed", left: box.x + "px", top: box.y + "px",
+        width: box.width + "px", height: box.height + "px", margin: "0", boxSizing: "border-box",
+      });
+    }
+    parent.appendChild(el);
+    added.push(el);
+    return { id: el.id, selector: "#" + el.id, observation: observe() };
+  }
+
+  function measure(selectors) {
+    return selectors.map((selector) => {
+      const el = document.querySelector(selector);
+      if (!el || hostNode(el)) return { selector, present: false, visible: false, box: null };
+      return {
+        selector,
+        present: true,
+        tag: el.tagName.toLowerCase(),
+        id: el.id || null,
+        visible: visible(el),
+        position: getComputedStyle(el).position,
+        box: boxOf(el),
+      };
+    });
+  }
+
+  function clearMarks() {
+    if (markLayer) markLayer.remove();
+    markLayer = null;
+  }
+
+  function markBoxes(rows) {
+    clearMarks();
+    markLayer = document.createElement("div");
+    markLayer.setAttribute(HOST, "marks");
+    Object.assign(markLayer.style, { position: "fixed", inset: "0", pointerEvents: "none", zIndex: "2147483645" });
+    for (const row of rows || []) {
+      const box = row.box;
+      if (!box || !(box.width > 0 && box.height > 0)) continue;
+      const mark = document.createElement("div");
+      mark.setAttribute("data-btk-mark", row.kind || "measured");
+      Object.assign(mark.style, {
+        position: "absolute", left: box.x + "px", top: box.y + "px",
+        width: box.width + "px", height: box.height + "px",
+        outline: row.kind === "expected" ? "2px dashed #1565c0" : "2px solid #c62828",
+        background: "transparent",
+      });
+      markLayer.appendChild(mark);
+    }
+    (document.body || document.documentElement).appendChild(markLayer);
+    return rows;
   }
 
   function hiddenIds() {
@@ -217,6 +322,6 @@
 
   discover();
   draw();
-  window.__btkBlocks = { schema: SCHEMA, discover, hide, show, restoreAll, observe, snapshot: observe, setMode(next) { mode = next; } };
+  window.__btkBlocks = { schema: SCHEMA, discover, hide, hideSelector, addTag, measure, markBoxes, clearMarks, show, restoreAll, observe, snapshot: observe, setMode(next) { mode = next; } };
   return observe();
 })();

@@ -4,12 +4,15 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
 
 import btk
-from btklib.block_hide import SCHEMA, annotate, overlay_source
+from btklib.block_hide import SCHEMA, annotate, judge_display, overlay_source
+from btklib.kagebunshin import worker_budget
+from btklib.platform_adapter import rectangle_agreement
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURE = ROOT / "fixtures" / "block_hide.html"
@@ -61,6 +64,11 @@ def test_cli_help_and_overlay_source():
     assert done.returncode == 0 and "usage" in done.stdout.lower()
     source = overlay_source()
     assert "data-btk-block-host" in source and "restoreAll" in source
+    assert "hideSelector" in source and "addTag" in source and "markBoxes" in source
+    missing = subprocess.run(
+        [sys.executable, "-m", "btklib.block_hide", "check", str(FIXTURE)],
+        cwd=ROOT, env=env, capture_output=True, text=True, timeout=30)
+    assert missing.returncode == 2 and "hide or add" in missing.stderr
 
 
 @pytest.mark.browser
@@ -78,3 +86,302 @@ def test_scan_hides_cover_and_restores_save_hit():
     assert "save" in hidden_cover["controls_freed"]
     assert all(trial["restored_hidden"] == [] for trial in report["trials"])
     assert not any(set(pair["ids"]) == {"b3", "b4"} or pair["iou"] == 1 for pair in baseline["overlaps"])
+
+
+def test_judge_display_uses_tolerance_and_leaves_unset_ratios():
+    measured = [
+        {"selector": "#save", "present": True, "visible": True,
+         "box": {"x": 40, "y": 48, "width": 96, "height": 32}},
+        {"selector": "#gone", "present": False, "visible": False, "box": None},
+    ]
+    passed = judge_display(
+        measured[:1],
+        {"#save": {"x": 40.4, "y": 48, "width": 96, "height": 32}},
+        tolerance=0.5,
+    )
+    assert passed["ok"] and passed["comparisons"][0]["max_edge_delta"] == pytest.approx(0.4)
+    failed = judge_display(
+        measured[:1],
+        {"#save": {"x": 41, "y": 48, "width": 96, "height": 32}},
+        tolerance=0.5,
+    )
+    assert not failed["ok"] and failed["failures"][0]["reason"] == "coordinate_mismatch"
+    missing = judge_display(measured[1:], {"#gone": {"x": 0, "y": 0, "width": 10, "height": 10}})
+    assert not missing["ok"]
+    assert missing["comparisons"][0]["iou"] is None
+    assert missing["comparisons"][0]["max_edge_delta"] is None
+    assert missing["failures"][0]["reason"] == "missing_or_zero_area"
+    touching = judge_display(
+        [
+            {"selector": "#a", "present": True, "visible": True, "box": {"x": 0, "y": 0, "width": 10, "height": 10}},
+            {"selector": "#b", "present": True, "visible": True, "box": {"x": 10, "y": 0, "width": 10, "height": 10}},
+        ],
+        {
+            "#a": {"x": 0, "y": 0, "width": 10, "height": 10},
+            "#b": {"x": 10, "y": 0, "width": 10, "height": 10},
+        },
+    )
+    assert touching["ok"] and touching["overlaps"] == []
+    overlapped = judge_display(
+        [
+            {"selector": "#a", "present": True, "visible": True, "box": {"x": 0, "y": 0, "width": 20, "height": 10}},
+            {"selector": "#b", "present": True, "visible": True, "box": {"x": 10, "y": 0, "width": 20, "height": 10}},
+        ],
+        {
+            "#a": {"x": 0, "y": 0, "width": 20, "height": 10},
+            "#b": {"x": 10, "y": 0, "width": 20, "height": 10},
+        },
+    )
+    assert not overlapped["ok"] and overlapped["failures"][0]["reason"] == "overlap"
+    allowed = judge_display(
+        [
+            {"selector": "#a", "present": True, "visible": True, "box": {"x": 0, "y": 0, "width": 20, "height": 10}},
+            {"selector": "#b", "present": True, "visible": True, "box": {"x": 10, "y": 0, "width": 20, "height": 10}},
+        ],
+        {
+            "#a": {"x": 0, "y": 0, "width": 20, "height": 10},
+            "#b": {"x": 10, "y": 0, "width": 20, "height": 10},
+        },
+        allow_overlap=[("#a", "#b")],
+    )
+    assert allowed["ok"] and allowed["overlaps"][0]["allowed"] is True
+
+
+@pytest.mark.browser
+@pytest.mark.skipif(not _have_chrome(), reason="needs Chromium")
+def test_check_hide_add_predicted_and_expected_coordinates():
+    from btklib.block_hide import check_page
+
+    kept = check_page(str(FIXTURE), hide=["#cover"], watch=["#save"], width=800, height=600)
+    assert kept["ok"] and kept["coordinate_source"] == "predicted"
+    assert kept["comparisons"][0]["selector"] == "#save"
+    assert kept["comparisons"][0]["max_edge_delta"] <= kept["tolerance"]
+    assert kept["overlaps"] == []
+    assert any(mark["kind"] == "expected" for mark in kept["marks"])
+    assert any(mark["kind"] == "measured" for mark in kept["marks"])
+    assert kept["restored"]["ok"]
+
+    covered = check_page(
+        str(FIXTURE), add=["div"], add_box=["40,48,96,32"], watch=["#save"], width=800, height=600)
+    assert not covered["ok"]
+    assert any(item["reason"] == "overlap" for item in covered["failures"])
+    assert covered["restored"]["ok"]
+    added = next(row for row in covered["measured"] if row["selector"] == "#btk-added-1")
+    assert added["present"] and added["visible"]
+
+    allowed = check_page(
+        str(FIXTURE), add=["div"], add_box=["40,48,96,32"], watch=["#save"],
+        allow_overlap=[("#save", "#btk-added-1")], width=800, height=600)
+    assert allowed["ok"]
+
+    moved = check_page(str(FIXTURE), hide=["#lead"], watch=["#follow"], width=800, height=600)
+    assert not moved["ok"]
+    assert any(item["reason"] == "coordinate_mismatch" for item in moved["failures"])
+    follow = next(row for row in moved["measured"] if row["selector"] == "#follow")
+    baseline = next(row for row in moved["baseline"] if row["selector"] == "#follow")
+    assert follow["box"]["y"] < baseline["box"]["y"]
+    agreed = check_page(
+        str(FIXTURE), hide=["#lead"], watch=["#follow"],
+        expect={"#follow": follow["box"]}, width=800, height=600)
+    assert agreed["ok"] and agreed["coordinate_source"] == "expected"
+    assert agreed["restored"]["ok"]
+
+
+def test_judge_display_paint_layout_and_slack_boundary():
+    box = {"x": 24, "y": 24, "width": 236, "height": 88}
+    paint = judge_display(
+        [{"selector": "#cover", "present": True, "visible": False, "box": box}],
+        {"#cover": box},
+        hidden={"#cover": "paint"},
+    )
+    assert paint["ok"] and paint["comparisons"][0]["max_edge_delta"] == 0
+    stayed = judge_display(
+        [{"selector": "#cover", "present": True, "visible": True, "box": box}],
+        {"#cover": box},
+        hidden={"#cover": "paint"},
+    )
+    assert not stayed["ok"] and stayed["failures"][0]["reason"] == "hidden_paint_still_visible"
+    gone = judge_display(
+        [{"selector": "#lead", "present": True, "visible": False,
+          "box": {"x": 0, "y": 0, "width": 0, "height": 0}}],
+        {},
+        hidden={"#lead": "layout"},
+    )
+    assert gone["ok"] and gone["comparisons"][0]["iou"] is None
+    boxed = judge_display(
+        [{"selector": "#lead", "present": True, "visible": False, "box": box}],
+        {},
+        hidden={"#lead": "layout"},
+    )
+    assert not boxed["ok"] and boxed["failures"][0]["reason"] == "hidden_layout_still_boxed"
+    touching = judge_display(
+        [
+            {"selector": "#a", "present": True, "visible": True, "box": {"x": 0, "y": 0, "width": 10.5, "height": 10}},
+            {"selector": "#b", "present": True, "visible": True, "box": {"x": 10, "y": 0, "width": 10, "height": 10}},
+        ],
+        {
+            "#a": {"x": 0, "y": 0, "width": 10.5, "height": 10},
+            "#b": {"x": 10, "y": 0, "width": 10, "height": 10},
+        },
+        slack=0.5,
+    )
+    assert touching["ok"] and touching["overlaps"] == []
+    crossed = judge_display(
+        [
+            {"selector": "#a", "present": True, "visible": True, "box": {"x": 0, "y": 0, "width": 10.6, "height": 10}},
+            {"selector": "#b", "present": True, "visible": True, "box": {"x": 10, "y": 0, "width": 10, "height": 10}},
+        ],
+        {
+            "#a": {"x": 0, "y": 0, "width": 10.6, "height": 10},
+            "#b": {"x": 10, "y": 0, "width": 10, "height": 10},
+        },
+        slack=0.5,
+    )
+    assert not crossed["ok"] and crossed["failures"][0]["reason"] == "overlap"
+
+
+def test_cli_rejects_bad_hide_tag():
+    env = {"PYTHONPATH": str(ROOT), "PYTHONDONTWRITEBYTECODE": "1"}
+    bad = subprocess.run(
+        [sys.executable, "-m", "btklib.block_hide", "check", str(FIXTURE), "--hide-tag", "DIV"],
+        cwd=ROOT, env=env, capture_output=True, text=True, timeout=30)
+    assert bad.returncode == 2 and "hide-tag" in bad.stderr
+
+
+def _cli_check(*args):
+    env = {"PYTHONPATH": str(ROOT), "PYTHONDONTWRITEBYTECODE": "1"}
+    return subprocess.run(
+        [sys.executable, "-m", "btklib.block_hide", "check", str(FIXTURE), *args],
+        cwd=ROOT, env=env, capture_output=True, text=True, timeout=60)
+
+
+def _hit_id(client, box):
+    x = box["x"] + box["width"] / 2
+    y = box["y"] + box["height"] / 2
+    return btk._cdp_eval(
+        client,
+        "(() => {"
+        f"const hit = document.elementFromPoint({x}, {y});"
+        "if (!hit) return null;"
+        "return hit.id || (hit.closest('[id]') && hit.closest('[id]').id) || hit.tagName.toLowerCase();"
+        "})()",
+    )
+
+
+CHECK_CASES = (
+    {"name": "hide-cover", "kwargs": {"hide": ["#cover"], "watch": ["#save"]}, "ok": True, "reasons": []},
+    {"name": "add-overlap", "kwargs": {"add": ["div"], "add_box": ["40,48,96,32"], "watch": ["#save"]},
+     "ok": False, "reasons": ["overlap"]},
+    {"name": "reflow-predicted", "kwargs": {"hide": ["#lead"], "watch": ["#follow"]},
+     "ok": False, "reasons": ["coordinate_mismatch"]},
+    {"name": "paint-cover", "kwargs": {"hide": ["#cover"], "watch": ["#cover"], "mode": "paint"},
+     "ok": True, "reasons": []},
+    {"name": "hide-tag-header", "kwargs": {"hide_tag": ["header"], "watch": ["#save"]},
+     "ok": True, "reasons": []},
+)
+
+
+def _run_check_case(case):
+    from btklib.block_hide import check_page
+    report = check_page(str(FIXTURE), width=800, height=600, **case["kwargs"])
+    return {
+        "name": case["name"],
+        "ok": report["ok"],
+        "reasons": sorted({item["reason"] for item in report["failures"]}),
+        "restored": report["restored"]["ok"],
+        "source": report["coordinate_source"],
+    }
+
+
+@pytest.mark.browser
+@pytest.mark.skipif(not _have_chrome(), reason="needs Chromium")
+def test_cdp_boxes_hits_and_restore_match_the_check():
+    from btklib.block_hide import add_tag, hide_selector, mark_boxes, measure, restore, run_page
+
+    def session(client, proc, url, resolved):
+        before = {row["selector"]: row for row in measure(client, ["#save", "#cover", "#follow"])}
+        assert _hit_id(client, before["#save"]["box"]) == "cover"
+        hide_selector(client, "#cover", mode="layout")
+        hidden = {row["selector"]: row for row in measure(client, ["#cover", "#save"])}
+        assert hidden["#cover"]["visible"] is False
+        assert _hit_id(client, before["#save"]["box"]) == "save"
+        restore(client)
+        hide_selector(client, "#cover", mode="paint")
+        painted = {row["selector"]: row for row in measure(client, ["#cover", "#save"])}
+        assert painted["#cover"]["visible"] is False
+        assert rectangle_agreement(before["#cover"]["box"], painted["#cover"]["box"])["max_edge_delta"] <= 0.5
+        assert _hit_id(client, before["#save"]["box"]) == "save"
+        restore(client)
+        hide_selector(client, "#cover", mode="layout")
+        hidden_save = measure(client, ["#save"])[0]
+        mark_boxes(client, [
+            {"selector": "#save", "kind": "expected", "box": before["#save"]["box"]},
+            {"selector": "#save", "kind": "measured", "box": hidden_save["box"]},
+        ])
+        marks = btk._cdp_eval(
+            client,
+            "[...document.querySelectorAll('[data-btk-mark]')].map(el => el.getAttribute('data-btk-mark')).sort()",
+        )
+        assert marks == ["expected", "measured"]
+        added = add_tag(client, "div", box=before["#save"]["box"])
+        assert added["selector"] == "#btk-added-1"
+        restored = restore(client)
+        after = {row["selector"]: row for row in measure(client, ["#save", "#cover", "#btk-added-1"])}
+        assert restored["hidden"] == []
+        assert after["#btk-added-1"]["present"] is False
+        assert after["#cover"]["visible"] is True
+        assert rectangle_agreement(before["#save"]["box"], after["#save"]["box"])["max_edge_delta"] <= 0.5
+        leftover = btk._cdp_eval(client, "document.querySelectorAll('[data-btk-mark],[data-btk-added]').length")
+        assert leftover == 0
+        return before["#save"]["box"]
+
+    first = run_page(str(FIXTURE), session, width=800, height=600)
+
+    def boxes(client, proc, url, resolved):
+        return {row["selector"]: row["box"] for row in measure(client, ["#save", "#cover"])}
+
+    second = run_page(str(FIXTURE), boxes, width=800, height=600)
+    assert rectangle_agreement(first, second["#save"])["max_edge_delta"] <= 0.5
+
+    def mobile(client, proc, url, resolved):
+        return measure(client, ["#save"])[0]["box"]
+
+    mobile_save = run_page(str(FIXTURE), mobile, width=390, height=844)
+    from btklib.block_hide import check_page
+    kept = check_page(str(FIXTURE), hide=["#cover"], watch=["#save"], width=390, height=844)
+    assert kept["ok"]
+    measured = next(row for row in kept["baseline"] if row["selector"] == "#save")
+    assert rectangle_agreement(mobile_save, measured["box"])["max_edge_delta"] <= 0.5
+
+
+@pytest.mark.browser
+@pytest.mark.skipif(not _have_chrome(), reason="needs Chromium")
+def test_parallel_chromium_checks_match_serial_receipts():
+    workers = min(4, worker_budget(), len(CHECK_CASES))
+    assert workers >= 2
+    serial = [_run_check_case(case) for case in CHECK_CASES]
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        parallel = list(pool.map(_run_check_case, CHECK_CASES))
+    assert serial == parallel
+    by_name = {item["name"]: item for item in parallel}
+    for case in CHECK_CASES:
+        got = by_name[case["name"]]
+        assert got["ok"] is case["ok"]
+        assert got["reasons"] == case["reasons"]
+        assert got["restored"] is True
+
+
+@pytest.mark.browser
+@pytest.mark.skipif(not _have_chrome(), reason="needs Chromium")
+def test_cli_check_exit_codes_follow_the_display_case():
+    passed = _cli_check("--hide", "#cover", "--watch", "#save")
+    assert passed.returncode == 0
+    assert json.loads(passed.stdout)["ok"] is True
+    failed = _cli_check("--add", "div", "--add-box", "40,48,96,32", "--watch", "#save")
+    assert failed.returncode == 1
+    assert any(item["reason"] == "overlap" for item in json.loads(failed.stdout)["failures"])
+    missing = _cli_check("--hide", "#missing", "--watch", "#save")
+    assert missing.returncode == 2
+    wrong = _cli_check("--hide", "#cover", "--watch", "#save", "--expect", "#save=0,0,10,10")
+    assert wrong.returncode == 1
+    assert any(item["reason"] == "coordinate_mismatch" for item in json.loads(wrong.stdout)["failures"])
