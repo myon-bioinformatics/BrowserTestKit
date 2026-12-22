@@ -90,6 +90,11 @@ def test_protractor_opens_upward_and_rejects_sweep_outside_the_semicircle():
         protractor_reading(x=0, y=0, radius=0, sweep=45)
     placed = tool_reading({"kind": "protractor", "x": 0, "y": 0, "radius": 10, "angle": 0, "sweep": 90})
     assert placed["ray"]["y"] == pytest.approx(-10)
+    for angle in (1e20, -1e20, 180, -180):
+        rotated = protractor_reading(x=0, y=0, radius=10, angle=angle, sweep=90)
+        assert -180 <= rotated["angle"] <= 180
+        a, b = rotated["baseline"], rotated["ray"]
+        assert a["x"] * b["x"] + a["y"] * b["y"] == pytest.approx(0, abs=1e-10)
 
 
 def test_flood_region_stays_connected_and_reports_bbox(tmp_path):
@@ -177,16 +182,20 @@ def test_open_injects_instruments_on_the_live_fixture():
             {"kind": "square", "variant": "45", "x": 40, "y": 60, "leg": 40, "angle": 0},
             {"kind": "compass", "cx": 340, "cy": 120, "radius": 20},
             {"kind": "protractor", "x": 200, "y": 280, "radius": 36, "angle": 0, "sweep": 90},
+            {"kind": "protractor", "x": 400, "y": 280, "radius": 36, "angle": 1e20, "sweep": 90},
         ],
         dump=True, hold=False)
     assert snapshot["schema"] == SCHEMA
     assert snapshot["viewport"] == {"width": 800, "height": 600}
     kinds = [tool["kind"] for tool in snapshot["tools"]]
-    assert kinds == ["ruler", "square", "compass", "protractor"]
+    assert kinds == ["ruler", "square", "compass", "protractor", "protractor"]
     assert snapshot["tools"][0]["reading"]["length"] == 120
     assert snapshot["tools"][2]["reading"]["radius"] == 20
     assert snapshot["tools"][3]["reading"]["sweep"] == 90
     assert snapshot["tools"][3]["reading"]["ray"]["y"] == pytest.approx(280 - 36)
+    huge = snapshot["tools"][4]["reading"]
+    expected = protractor_reading(x=400, y=280, radius=36, angle=1e20, sweep=90)
+    assert huge["angle"] == expected["angle"] and huge["ray"] == pytest.approx(expected["ray"])
     js = tool_reading({"kind": "ruler", "x": 40, "y": 60, "length": 120, "angle": 0})
     assert snapshot["tools"][0]["reading"]["to"]["x"] == pytest.approx(js["to"]["x"])
 

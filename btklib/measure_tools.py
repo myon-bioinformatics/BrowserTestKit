@@ -100,7 +100,8 @@ def protractor_reading(*, x, y, radius, angle=0.0, sweep=90.0) -> dict:
     radius = _finite("radius", radius)
     if radius <= 0:
         raise ValueError("protractor radius must be positive")
-    angle = _finite("angle", angle)
+    angle = math.fmod(_finite("angle", angle), 360.0)
+    angle = angle - 360 if angle > 180 else angle + 360 if angle < -180 else angle
     sweep = _finite("sweep", sweep)
     if sweep <= 0 or sweep > 180:
         raise ValueError("protractor sweep must be greater than 0 and at most 180")

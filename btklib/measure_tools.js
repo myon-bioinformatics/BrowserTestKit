@@ -88,6 +88,10 @@
   function dist(a, b) { return Math.hypot(b.x - a.x, b.y - a.y); }
   function deg(dx, dy) { return Math.atan2(dy, dx) * 180 / Math.PI; }
   function rad(d) { return d * Math.PI / 180; }
+  function wrapDegrees(d) {
+    const turn = d % 360;
+    return turn > 180 ? turn - 360 : turn < -180 ? turn + 360 : turn;
+  }
 
   function reading(tool) {
     if (tool.kind === "ruler") {
@@ -131,7 +135,7 @@
     } else if (kind === "compass") {
       state.tools.push({ kind: "compass", cx: spec.cx ?? spec.x ?? 160, cy: spec.cy ?? spec.y ?? 160, radius: spec.radius ?? 48 });
     } else if (kind === "protractor") {
-      state.tools.push({ kind: "protractor", x: spec.x ?? spec.cx ?? 160, y: spec.y ?? spec.cy ?? 220, radius: spec.radius ?? 72, angle: spec.angle ?? 0, sweep: spec.sweep ?? 60 });
+      state.tools.push({ kind: "protractor", x: spec.x ?? spec.cx ?? 160, y: spec.y ?? spec.cy ?? 220, radius: spec.radius ?? 72, angle: wrapDegrees(spec.angle ?? 0), sweep: spec.sweep ?? 60 });
     } else {
       throw new Error("unknown tool " + kind);
     }
@@ -234,9 +238,7 @@
         if (Math.hypot(x - base.x, y - base.y) <= 12) return { index: i, handle: "baseline" };
         const vx = x - t.x, vy = y - t.y, reach = Math.hypot(vx, vy);
         if (reach <= t.radius + 10) {
-          let delta = t.angle - deg(vx, vy);
-          while (delta > 180) delta -= 360;
-          while (delta < -180) delta += 360;
+          const delta = wrapDegrees(t.angle - deg(vx, vy));
           if (delta >= -8 && delta <= 188) return { index: i, handle: "move" };
         }
       }
@@ -287,9 +289,7 @@
       t.angle = deg(ev.clientX - t.x, ev.clientY - t.y);
     } else if (state.drag.handle === "sweep") {
       t.radius = Math.max(16, dist({ x: t.x, y: t.y }, { x: ev.clientX, y: ev.clientY }));
-      let sweep = t.angle - deg(ev.clientX - t.x, ev.clientY - t.y);
-      while (sweep > 180) sweep -= 360;
-      while (sweep < -180) sweep += 360;
+      const sweep = wrapDegrees(t.angle - deg(ev.clientX - t.x, ev.clientY - t.y));
       t.sweep = Math.max(1, Math.min(180, sweep));
     } else {
       t.x = o.x + dx; t.y = o.y + dy;
