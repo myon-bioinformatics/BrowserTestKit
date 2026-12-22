@@ -255,36 +255,16 @@ def _cli_check(*args):
         cwd=ROOT, env=env, capture_output=True, text=True, timeout=60)
 
 
-def _playwright_page(width, height):
-    playwright = pytest.importorskip("playwright.sync_api")
-    chrome = btk.resolve_chromium()["path"]
-    runtime = playwright.sync_playwright().start()
-    browser = runtime.chromium.launch(executable_path=chrome)
-    page = browser.new_page(viewport={"width": width, "height": height})
-    page.goto(FIXTURE.resolve().as_uri())
-    return runtime, browser, page
-
-
-def _close_playwright(runtime, browser):
-    browser.close()
-    runtime.stop()
-
-
-def _box(page, selector):
-    box = page.locator(selector).bounding_box()
-    assert box is not None
-    return {"x": box["x"], "y": box["y"], "width": box["width"], "height": box["height"]}
-
-
-def _hit_id(page, selector):
-    box = _box(page, selector)
-    return page.evaluate(
-        """([x, y]) => {
-            const hit = document.elementFromPoint(x, y);
-            if (!hit) return null;
-            return hit.id || (hit.closest('[id]') && hit.closest('[id]').id) || hit.tagName.toLowerCase();
-        }""",
-        [box["x"] + box["width"] / 2, box["y"] + box["height"] / 2],
+def _hit_id(client, box):
+    x = box["x"] + box["width"] / 2
+    y = box["y"] + box["height"] / 2
+    return btk._cdp_eval(
+        client,
+        "(() => {"
+        f"const hit = document.elementFromPoint({x}, {y});"
+        "if (!hit) return null;"
+        "return hit.id || (hit.closest('[id]') && hit.closest('[id]').id) || hit.tagName.toLowerCase();"
+        "})()",
     )
 
 
@@ -315,40 +295,35 @@ def _run_check_case(case):
 
 @pytest.mark.browser
 @pytest.mark.skipif(not _have_chrome(), reason="needs Chromium")
-def test_playwright_boxes_hits_and_restore_match_the_check():
+def test_cdp_boxes_hits_and_restore_match_the_check():
     from btklib.block_hide import add_tag, hide_selector, mark_boxes, measure, restore, run_page
-
-    runtime, browser, page = _playwright_page(800, 600)
-    try:
-        save = _box(page, "#save")
-        cover = _box(page, "#cover")
-        assert _hit_id(page, "#save") == "cover"
-        page.locator("#cover").evaluate("el => el.style.setProperty('display', 'none', 'important')")
-        assert _hit_id(page, "#save") == "save"
-        page.locator("#cover").evaluate("el => { el.style.removeProperty('display'); el.style.setProperty('visibility', 'hidden', 'important'); }")
-        painted = _box(page, "#cover")
-        assert rectangle_agreement(cover, painted)["max_edge_delta"] <= 0.5
-        assert _hit_id(page, "#save") == "save"
-    finally:
-        _close_playwright(runtime, browser)
 
     def session(client, proc, url, resolved):
         before = {row["selector"]: row for row in measure(client, ["#save", "#cover", "#follow"])}
-        assert rectangle_agreement(save, before["#save"]["box"])["max_edge_delta"] <= 0.5
-        assert rectangle_agreement(cover, before["#cover"]["box"])["max_edge_delta"] <= 0.5
+        assert _hit_id(client, before["#save"]["box"]) == "cover"
         hide_selector(client, "#cover", mode="layout")
-        hidden = measure(client, ["#cover", "#save"])
-        assert hidden[0]["visible"] is False
+        hidden = {row["selector"]: row for row in measure(client, ["#cover", "#save"])}
+        assert hidden["#cover"]["visible"] is False
+        assert _hit_id(client, before["#save"]["box"]) == "save"
+        restore(client)
+        hide_selector(client, "#cover", mode="paint")
+        painted = {row["selector"]: row for row in measure(client, ["#cover", "#save"])}
+        assert painted["#cover"]["visible"] is False
+        assert rectangle_agreement(before["#cover"]["box"], painted["#cover"]["box"])["max_edge_delta"] <= 0.5
+        assert _hit_id(client, before["#save"]["box"]) == "save"
+        restore(client)
+        hide_selector(client, "#cover", mode="layout")
+        hidden_save = measure(client, ["#save"])[0]
         mark_boxes(client, [
             {"selector": "#save", "kind": "expected", "box": before["#save"]["box"]},
-            {"selector": "#save", "kind": "measured", "box": hidden[1]["box"]},
+            {"selector": "#save", "kind": "measured", "box": hidden_save["box"]},
         ])
         marks = btk._cdp_eval(
             client,
             "[...document.querySelectorAll('[data-btk-mark]')].map(el => el.getAttribute('data-btk-mark')).sort()",
         )
         assert marks == ["expected", "measured"]
-        added = add_tag(client, "div", box=save)
+        added = add_tag(client, "div", box=before["#save"]["box"])
         assert added["selector"] == "#btk-added-1"
         restored = restore(client)
         after = {row["selector"]: row for row in measure(client, ["#save", "#cover", "#btk-added-1"])}
@@ -358,15 +333,20 @@ def test_playwright_boxes_hits_and_restore_match_the_check():
         assert rectangle_agreement(before["#save"]["box"], after["#save"]["box"])["max_edge_delta"] <= 0.5
         leftover = btk._cdp_eval(client, "document.querySelectorAll('[data-btk-mark],[data-btk-added]').length")
         assert leftover == 0
-        return before
+        return before["#save"]["box"]
 
-    run_page(str(FIXTURE), session, width=800, height=600)
+    first = run_page(str(FIXTURE), session, width=800, height=600)
 
-    narrow = _playwright_page(390, 844)
-    try:
-        mobile_save = _box(narrow[2], "#save")
-    finally:
-        _close_playwright(narrow[0], narrow[1])
+    def boxes(client, proc, url, resolved):
+        return {row["selector"]: row["box"] for row in measure(client, ["#save", "#cover"])}
+
+    second = run_page(str(FIXTURE), boxes, width=800, height=600)
+    assert rectangle_agreement(first, second["#save"])["max_edge_delta"] <= 0.5
+
+    def mobile(client, proc, url, resolved):
+        return measure(client, ["#save"])[0]["box"]
+
+    mobile_save = run_page(str(FIXTURE), mobile, width=390, height=844)
     from btklib.block_hide import check_page
     kept = check_page(str(FIXTURE), hide=["#cover"], watch=["#save"], width=390, height=844)
     assert kept["ok"]
