@@ -141,6 +141,79 @@ def _rgb_luma(raw: bytes, pixel: int) -> float:
     return (0.2126 * raw[off] + 0.7152 * raw[off + 1] + 0.0722 * raw[off + 2]) / 255.0
 
 
+
+def dark_foreground_overlap(reference, candidate, *, threshold=128, clip=None, viewport_width=None):
+    """Measure only dark marks against white (including composited transparency).
+
+    The threshold is encoded-RGB intensity in 0..255 (strictly less is dark).
+    A missing reference, missing candidate or different size cannot establish
+    fidelity. Coordinates are in the compared crop; no image-sized masks are
+    allocated. The existing exact/RGBA compare remains a separate observation.
+    """
+    if type(threshold) is not int or not 1 <= threshold <= 255:
+        raise ValueError("dark threshold must be an integer in 1..255")
+    result = {"size_a": reference.size, "size_b": candidate.size, "same_size": reference.size == candidate.size,
+              "threshold": threshold, "status": "size_mismatch", "reference_pixels": None,
+              "candidate_pixels": None, "intersection_pixels": None, "union_pixels": None,
+              "iou": None, "reference_coverage": None, "candidate_coverage": None,
+              "reference_bbox": None, "candidate_bbox": None}
+    if not result["same_size"]:
+        return result
+    width, height = reference.size
+    if any(type(v) is not int or v <= 0 for v in (width, height)):
+        raise ValueError("image dimensions must be positive integers")
+    if clip is not None:
+        box = scaled_clip_box(clip, width, height, viewport_width)
+        reference, candidate = reference.crop(box), candidate.crop(box)
+        width, height = reference.size
+    a, b = (im.convert("RGBA").tobytes() if im.mode != "RGBA" else im.tobytes()
+            for im in (reference, candidate))
+    if any(not isinstance(raw, bytes) or len(raw) != width * height * 4 for raw in (a, b)):
+        raise ValueError("RGBA data length does not match image dimensions")
+    same = a == b
+    cutoff = threshold / 255
+
+    def dark(raw, pixel):
+        k = pixel * 4
+        alpha = raw[k + 3]
+        if alpha == 0:
+            return False  # Transparent marks on white are invisible.
+        r, g, blue = raw[k:k + 3]
+        # A grayscale pixel needs no weighted channel computation.
+        value = r / 255 if r == g == blue else _rgb_luma(raw, pixel)
+        if alpha != 255:
+            value = value * (alpha / 255) + (1 - alpha / 255)
+        return value < cutoff
+
+    counts = [0, 0]
+    bounds = [[width, height, 0, 0], [width, height, 0, 0]]
+    intersect = 0
+    for pixel in range(width * height):
+        first = dark(a, pixel)
+        k = pixel * 4
+        second = first if same or a[k:k + 4] == b[k:k + 4] else dark(b, pixel)
+        if not first and not second:
+            continue  # Shared white background has no bearing on either denominator.
+        intersect += first and second
+        y, x = divmod(pixel, width)
+        for index, marked in enumerate((first, second)):
+            if marked:
+                counts[index] += 1
+                rect = bounds[index]
+                rect[0], rect[1] = min(rect[0], x), min(rect[1], y)
+                rect[2], rect[3] = max(rect[2], x + 1), max(rect[3], y + 1)
+    ref, cand = counts
+    union = ref + cand - intersect
+    return {**result, "size": (width, height),
+            "status": "observed" if ref and cand else ("both_empty" if not union else
+                                                     "reference_empty" if not ref else "candidate_empty"),
+            "reference_pixels": ref, "candidate_pixels": cand, "intersection_pixels": intersect,
+            "union_pixels": union, "iou": intersect / union if union else None,
+            "reference_coverage": intersect / ref if ref else None,
+            "candidate_coverage": intersect / cand if cand else None,
+            "reference_bbox": tuple(bounds[0]) if ref else None,
+            "candidate_bbox": tuple(bounds[1]) if cand else None}
+
 def _luma_source(image):
     if isinstance(image, LumaWave):
         width, height = image.size
@@ -435,6 +508,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--clip", type=parse_clip, metavar="X,Y,W,H")
     parser.add_argument("--viewport-width", type=finite_positive)
     parser.add_argument("--tolerance", type=int, default=0)
+    parser.add_argument("--dark-threshold", type=int, metavar="N", help="compare dark foreground against white (1..255)")
+    parser.add_argument("--min-iou", type=float, metavar="RATIO", help="required dark foreground IoU (default 1)")
     parser.add_argument("--compose", metavar="OUT.svg", help="write a labeled left-right still (no numeric diff)")
     parser.add_argument("--left-label", default="前", help="label on the left image (default 前)")
     parser.add_argument("--right-label", default="後", help="label on the right image (default 後)")
@@ -444,6 +519,15 @@ def main(argv: list[str] | None = None) -> int:
 
     if not 0 <= args.tolerance <= 255:
         print("image_diff: tolerance must be between 0 and 255", file=sys.stderr)
+        return 2
+    if args.dark_threshold is not None and not 1 <= args.dark_threshold <= 255:
+        print("image_diff: dark threshold must be between 1 and 255", file=sys.stderr)
+        return 2
+    if args.min_iou is not None and (args.dark_threshold is None or not math.isfinite(args.min_iou) or not 0 <= args.min_iou <= 1):
+        print("image_diff: min-iou requires dark-threshold and a finite ratio in 0..1", file=sys.stderr)
+        return 2
+    if args.dark_threshold is not None and (args.compose or args.tolerance != 0):
+        print("image_diff: dark-threshold cannot be combined with compose or tolerance", file=sys.stderr)
         return 2
     if args.compose and (args.clip is not None or args.viewport_width is not None or args.tolerance != 0):
         print("image_diff: --compose does not take a clip, viewport width, or tolerance", file=sys.stderr)
@@ -460,6 +544,13 @@ def main(argv: list[str] | None = None) -> int:
             )
             Path(args.compose).write_text(svg, encoding="utf-8", newline="\n")
             return 0
+        if args.dark_threshold is not None:
+            result = dark_foreground_overlap(load(args.a), load(args.b), threshold=args.dark_threshold,
+                                             clip=args.clip, viewport_width=args.viewport_width)
+            minimum = 1.0 if args.min_iou is None else args.min_iou
+            passed = result["status"] == "observed" and result["iou"] >= minimum
+            print(format_result({**result, "minimum_iou": minimum, "passed": passed}))
+            return 0 if passed else 1
         result = compare(
             load(args.a),
             load(args.b),
