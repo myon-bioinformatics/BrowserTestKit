@@ -2545,6 +2545,77 @@ def test_identical_images_exit_zero() -> None:
     assert "differs=False" in proc.stdout
 
 
+
+def test_dark_foreground_overlap_does_not_reward_white_page() -> None:
+    Image = image_backend.load_backend().Image
+    page = Image.new("RGBA", (100, 100), (255, 255, 255, 255))
+    blank = page.copy()
+    for x in range(10, 20):
+        page.putpixel((x, 15), (0, 0, 0, 255))
+    partial = page.copy()
+    partial.putpixel((19, 15), (255, 255, 255, 255))
+    partial.putpixel((20, 15), (0, 0, 0, 255))
+    observed = image_diff.dark_foreground_overlap(page, partial)
+    assert observed["iou"] == 9 / 11
+    assert observed["reference_coverage"] == observed["candidate_coverage"] == 0.9
+    assert observed["reference_bbox"] == (10, 15, 20, 16)
+    assert observed["candidate_bbox"] == (10, 15, 21, 16)
+    assert image_diff.compare(page, blank)["ratio"] == .001
+    empty = image_diff.dark_foreground_overlap(page, blank)
+    assert empty["status"] == "candidate_empty" and empty["iou"] == 0
+    assert empty["candidate_coverage"] is None and empty["reference_coverage"] == 0
+    assert image_diff.dark_foreground_overlap(blank, blank)["iou"] is None
+    assert image_diff.dark_foreground_overlap(blank, page)["status"] == "reference_empty"
+    assert image_diff.dark_foreground_overlap(page, Image.new("RGBA", (1, 1)))["status"] == "size_mismatch"
+
+
+
+def test_dark_foreground_all_three_pixel_masks_match_set_algebra() -> None:
+    Image = image_backend.load_backend().Image
+    for ref_bits in range(8):
+        for out_bits in range(8):
+            a = Image.new("RGBA", (3, 1), (255, 255, 255, 255))
+            b = a.copy()
+            ref = {x for x in range(3) if ref_bits & (1 << x)}
+            out = {x for x in range(3) if out_bits & (1 << x)}
+            for im, marks in ((a, ref), (b, out)):
+                for x in marks:
+                    im.putpixel((x, 0), (0, 0, 0, 255))
+            result = image_diff.dark_foreground_overlap(a, b)
+            inter, union = len(ref & out), len(ref | out)
+            assert result["intersection_pixels"] == inter and result["union_pixels"] == union
+            assert result["iou"] == (inter / union if union else None)
+            assert result["reference_coverage"] == (inter / len(ref) if ref else None)
+            assert result["candidate_coverage"] == (inter / len(out) if out else None)
+
+def test_dark_foreground_alpha_threshold_clip_and_cli(tmp_path: Path) -> None:
+    Image = image_backend.load_backend().Image
+    a = Image.new("RGBA", (5, 1), (255, 255, 255, 255))
+    for i, rgba in enumerate(((0, 0, 0, 0), (0, 0, 0, 128), (127, 127, 127, 255),
+                              (128, 128, 128, 255), (255, 255, 255, 255))):
+        a.putpixel((i, 0), rgba)
+    r = image_diff.dark_foreground_overlap(a, a, threshold=128)
+    assert r["reference_pixels"] == 2 and r["reference_bbox"] == (1, 0, 3, 1)
+    assert r["iou"] == 1
+    assert image_diff.dark_foreground_overlap(a, a, clip=(2, 0, 2, 1))["reference_bbox"] == (0, 0, 1, 1)
+    for threshold in (0, True, 256):
+        with pytest.raises(ValueError, match="dark threshold"):
+            image_diff.dark_foreground_overlap(a, a, threshold=threshold)
+    b = a.copy()
+    b.putpixel((1, 0), (255, 255, 255, 255))
+    a_path, b_path = tmp_path / "a.png", tmp_path / "b.png"
+    a.save(str(a_path))
+    b.save(str(b_path))
+    args = (str(a_path), str(b_path), "--dark-threshold", "128")
+    assert run_image_diff(*args, "--min-iou", "0.5").returncode == 0
+    proc = run_image_diff(*args, "--min-iou", "0.5001")
+    assert proc.returncode == 1 and "iou=0.5" in proc.stdout
+    assert run_image_diff(*args, "--tolerance", "1").returncode == 2
+    assert run_image_diff(str(a_path), str(b_path), "--min-iou", "0.5").returncode == 2
+    blank_path = tmp_path / "blank.png"
+    Image.new("RGBA", (5, 1), (255, 255, 255, 255)).save(str(blank_path))
+    assert run_image_diff(str(blank_path), str(blank_path), "--dark-threshold", "128", "--min-iou", "0").returncode == 1
+
 def test_red_rect_diff_metrics() -> None:
     left, right = FIXTURES / "red_rect_a.png", FIXTURES / "red_rect_b.png"
     proc = run_image_diff(str(left), str(right))

@@ -20,6 +20,26 @@ Exit `0` = identical within tolerance, `1` = differs, `2` = input error or missi
 See also [screenshot-evidence.md](screenshot-evidence.md) for how this fits next to `btk.py check-png` and receipt validators.
 
 
+
+## Dark foreground overlap for sparse forms and diagrams
+
+```bash
+python -S -m btklib.image_diff original.png printed.png --dark-threshold 128 --min-iou 0.99
+```
+
+Use this when white background would dominate ordinary pixel agreement. The comparison uses encoded
+RGB intensity strictly below the threshold (1–255), compositing transparent pixels over white.
+Equal RGBA pixels are classified once, and a shared white background is excluded from both denominators.
+It reports foreground counts, intersections, union, IoU, directional coverage, and bounding boxes
+(relative to the compared crop). Equal positive image sizes are required; there is no rescaling.
+Both empty, reference empty, and candidate empty are distinct results; all fail CLI acceptance even
+with minimum IoU zero. Undefined ratios are `None`. Exit 0 requires observed foreground in both
+images and IoU at least the specified minimum (default 1); exit 1 is a failed comparison, exit 2
+is an invalid request. `--clip` remains available; `--tolerance` and `--compose` are separate modes.
+This is raster evidence, not a PDF parser, and does not establish text accuracy or interaction.
+The same API is `dark_foreground_overlap(reference, candidate, threshold=128)`.
+
+
 ## 前/後の横並べ（`--compose`）
 
 2枚の静止画を左右に並べ、同じ位置（既定は左上）にラベルを付けた SVG を書きます。既定のラベルは「前」と「後」で、`--left-label` / `--right-label` で変えられます（例: on / off）。画像の大きさはそのまま（拡大縮小なし）で、高さが違うときは上揃えです。

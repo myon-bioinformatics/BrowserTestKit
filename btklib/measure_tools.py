@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Overlay a ruler, set squares and a compass on a live page, and trace a color region.
+"""Overlay a ruler, set squares, a compass and a protractor on a live page, and trace a color region.
 
 Geometry stays in CSS pixels. Instruments report lengths, angles and radii;
 they do not decide whether a layout passes. Color trace flood-fills a connected
@@ -30,7 +30,7 @@ SCHEMA = "btk-measure-tools/1"
 PACKAGE = Path(__file__).resolve().parent
 OVERLAY_JS = PACKAGE / "measure_tools.js"
 SQUARE_VARIANTS = ("45", "30")
-TOOL_KINDS = ("ruler", "square", "compass")
+TOOL_KINDS = ("ruler", "square", "compass", "protractor")
 
 
 def overlay_source() -> str:
@@ -85,6 +85,32 @@ def compass_reading(*, cx, cy, radius) -> dict:
             "circumference": 2 * math.pi * radius, "center": _point("center", cx, cy)}
 
 
+def _along(x, y, radius, degrees):
+    rad = math.radians(degrees)
+    return {"x": x + radius * math.cos(rad), "y": y + radius * math.sin(rad)}
+
+
+def protractor_reading(*, x, y, radius, angle=0.0, sweep=90.0) -> dict:
+    """Semicircle protractor. Sweep opens from the baseline toward the arc.
+
+    Baseline angle 0 points right. A positive ruler angle turns clockwise on the
+    page; the protractor arc opens the other way, so angle 0 and sweep 90 put
+    the ray straight up.
+    """
+    radius = _finite("radius", radius)
+    if radius <= 0:
+        raise ValueError("protractor radius must be positive")
+    angle = math.fmod(_finite("angle", angle), 360.0)
+    angle = angle - 360 if angle > 180 else angle + 360 if angle < -180 else angle
+    sweep = _finite("sweep", sweep)
+    if sweep <= 0 or sweep > 180:
+        raise ValueError("protractor sweep must be greater than 0 and at most 180")
+    vertex = _point("vertex", x, y)
+    return {"kind": "protractor", "radius": radius, "angle": angle, "sweep": sweep,
+            "vertex": vertex, "baseline": _along(vertex["x"], vertex["y"], radius, angle),
+            "ray": _along(vertex["x"], vertex["y"], radius, angle - sweep)}
+
+
 def tool_reading(tool: dict) -> dict:
     kind = tool.get("kind") or tool.get("tool")
     if kind == "ruler":
@@ -95,7 +121,11 @@ def tool_reading(tool: dict) -> dict:
     if kind == "compass":
         return compass_reading(cx=tool.get("cx", tool.get("x")), cy=tool.get("cy", tool.get("y")),
                                radius=tool["radius"])
-    raise ValueError("tool kind must be ruler, square or compass")
+    if kind == "protractor":
+        return protractor_reading(x=tool.get("x", tool.get("cx")), y=tool.get("y", tool.get("cy")),
+                                  radius=tool["radius"], angle=tool.get("angle", 0.0),
+                                  sweep=tool.get("sweep", 90.0))
+    raise ValueError("tool kind must be ruler, square, compass or protractor")
 
 
 def _rgba_bytes(image) -> tuple[int, int, bytes]:
@@ -381,8 +411,10 @@ def _parse_places(values) -> list[dict]:
                 spec.update(x=40, y=80, length=160, angle=0)
             elif raw == "square":
                 spec.update(x=80, y=140, leg=96, angle=0, variant="45")
-            else:
+            elif raw == "compass":
                 spec.update(cx=200, cy=200, radius=48)
+            else:
+                spec.update(x=160, y=260, radius=72, angle=0, sweep=60)
             places.append(spec)
             continue
         spec = json.loads(raw)
@@ -407,6 +439,7 @@ def main(argv=None) -> int:
     reading.add_argument("--leg", type=float, default=96)
     reading.add_argument("--radius", type=float, default=48)
     reading.add_argument("--angle", type=float, default=0)
+    reading.add_argument("--sweep", type=float, default=90)
     reading.add_argument("--variant", choices=SQUARE_VARIANTS, default="45")
 
     html_cmd = sub.add_parser("html", help="write a lab page that overlays instruments on a live iframe")
@@ -425,7 +458,7 @@ def main(argv=None) -> int:
     opener.add_argument("target")
     opener.add_argument("--size", default="800x600")
     opener.add_argument("--headed", action="store_true")
-    opener.add_argument("--place", action="append", help="ruler|square|compass or a JSON tool object")
+    opener.add_argument("--place", action="append", help="ruler|square|compass|protractor or a JSON tool object")
     opener.add_argument("--dump", action="store_true", help="print the snapshot and exit")
     opener.add_argument("--hold", action="store_true", help="keep the browser open until 記録 or close")
     opener.add_argument("--hold-s", type=float, default=0, help="optional hold timeout in seconds; 0 waits")
@@ -444,9 +477,11 @@ def main(argv=None) -> int:
                 result = ruler_reading(x=args.x, y=args.y, length=args.length, angle=args.angle)
             elif args.kind == "square":
                 result = square_reading(x=args.x, y=args.y, leg=args.leg, angle=args.angle, variant=args.variant)
-            else:
+            elif args.kind == "compass":
                 result = compass_reading(cx=args.cx if args.cx is not None else args.x,
                                          cy=args.cy if args.cy is not None else args.y, radius=args.radius)
+            else:
+                result = protractor_reading(x=args.x, y=args.y, radius=args.radius, angle=args.angle, sweep=args.sweep)
             print(json.dumps({"schema": SCHEMA, "reading": result}, ensure_ascii=False))
             return 0
         if args.command == "html":
