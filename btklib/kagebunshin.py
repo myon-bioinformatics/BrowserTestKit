@@ -7,7 +7,7 @@ target's integer centre, and the record keeps the hit, whether the target is
 that hover. Geometry stays an observation: a covered centre fails the hover
 judgment, and a ratio is not computed here.
 
-    python -m btklib.影分身 PAGE --target id:save --target css:#menu
+    python -m btklib.kagebunshin PAGE --target id:save --target css:#menu
 
 PAGE is a file or an http(s) URL. `--target` repeats. `--workers` defaults to
 the same bound as `browser_execution.workerBudget`: at most 4, and at most the
@@ -199,7 +199,7 @@ def _line(record: dict) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="btklib.影分身", description=__doc__.split("\n\n")[0])
+    parser = argparse.ArgumentParser(prog="btklib.kagebunshin", description=__doc__.split("\n\n")[0])
     parser.add_argument("page", help="file path or http(s) URL")
     parser.add_argument("--target", action="append", required=True, help="btk locator; repeat for each hover judgment")
     parser.add_argument("--browser", choices=BROWSERS, default="chromium")
@@ -214,7 +214,7 @@ def main(argv: list[str] | None = None) -> int:
         document = probe(args.page, args.target, browser=args.browser, workers=args.workers,
                          viewport={"width": int(width), "height": int(height)}, timeout_ms=args.timeout_ms)
     except (ProbeError, ValueError) as exc:
-        print(f"影分身: {exc}", file=sys.stderr)
+        print(f"kagebunshin: {exc}", file=sys.stderr)
         return 2
     if args.json or args.out:
         text = json.dumps(document, ensure_ascii=False, indent=1) + "\n"

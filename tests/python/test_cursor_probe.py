@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from btklib import 影分身 as cursor_probe
+from btklib import kagebunshin as cursor_probe
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURE = ROOT / "tests" / "fixtures" / "cursor_probe.html"
@@ -33,7 +33,7 @@ def test_module_help_runs_without_site_packages():
     env = os.environ.copy()
     env["PYTHONPATH"] = str(ROOT)
     env["PYTHONDONTWRITEBYTECODE"] = "1"
-    done = subprocess.run([sys.executable, "-S", "-m", "btklib.影分身", "--help"],
+    done = subprocess.run([sys.executable, "-S", "-m", "btklib.kagebunshin", "--help"],
                           cwd=ROOT, env=env, text=True, capture_output=True, timeout=30)
     assert done.returncode == 0, done.stderr
     assert "usage" in done.stdout.lower()
