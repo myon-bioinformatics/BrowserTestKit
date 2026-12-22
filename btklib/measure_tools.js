@@ -1,4 +1,4 @@
-/* Live overlay: ruler, set squares, compass, and color-region trace. CSS pixels. */
+/* Live overlay: ruler, set squares, compass, protractor, and color-region trace. CSS pixels. */
 (() => {
   const SCHEMA = "btk-measure-tools/1";
   const HOST = "data-btk-measure-host";
@@ -69,6 +69,7 @@
   button("📐 45", () => { state.tool = "square"; state.square = "45"; draw(); });
   button("📐 30", () => { state.tool = "square"; state.square = "30"; draw(); });
   button("🧭 コンパス", () => { state.tool = "compass"; draw(); });
+  button("分度器", () => { state.tool = "protractor"; draw(); });
   button("🎯 色", () => { state.tool = "trace"; draw(); });
   button("〄 透過", () => { state.opacity = state.opacity > 0.2 ? 0.15 : 0.85; opacity.value = String(Math.round(state.opacity * 100)); draw(); });
   button("〠 下を操作", () => { state.passThrough = !state.passThrough; applyPass(); draw(); });
@@ -98,7 +99,14 @@
       const hyp = tool.variant === "30" ? tool.leg * 2 : tool.leg * Math.SQRT2;
       return { kind: "square", variant: tool.variant, leg: tool.leg, other_leg: long, hypotenuse: hyp, angle: tool.angle, origin: { x: tool.x, y: tool.y } };
     }
-    return { kind: "compass", radius: tool.radius, diameter: tool.radius * 2, circumference: 2 * Math.PI * tool.radius, center: { x: tool.cx, y: tool.cy } };
+    if (tool.kind === "compass") {
+      return { kind: "compass", radius: tool.radius, diameter: tool.radius * 2, circumference: 2 * Math.PI * tool.radius, center: { x: tool.cx, y: tool.cy } };
+    }
+    const along = (degrees) => ({
+      x: tool.x + tool.radius * Math.cos(rad(degrees)),
+      y: tool.y + tool.radius * Math.sin(rad(degrees)),
+    });
+    return { kind: "protractor", radius: tool.radius, angle: tool.angle, sweep: tool.sweep, vertex: { x: tool.x, y: tool.y }, baseline: along(tool.angle), ray: along(tool.angle - tool.sweep) };
   }
 
   function snapshot() {
@@ -122,6 +130,8 @@
       state.tools.push({ kind: "square", variant: spec.variant || spec.square || "45", x: spec.x ?? 80, y: spec.y ?? 120, leg: spec.leg ?? 96, angle: spec.angle ?? 0 });
     } else if (kind === "compass") {
       state.tools.push({ kind: "compass", cx: spec.cx ?? spec.x ?? 160, cy: spec.cy ?? spec.y ?? 160, radius: spec.radius ?? 48 });
+    } else if (kind === "protractor") {
+      state.tools.push({ kind: "protractor", x: spec.x ?? spec.cx ?? 160, y: spec.y ?? spec.cy ?? 220, radius: spec.radius ?? 72, angle: spec.angle ?? 0, sweep: spec.sweep ?? 60 });
     } else {
       throw new Error("unknown tool " + kind);
     }
@@ -213,10 +223,22 @@
         if (x >= Math.min(t.x, p1.x, p2.x) - 8 && x <= Math.max(t.x, p1.x, p2.x) + 8 && y >= Math.min(t.y, p1.y, p2.y) - 8 && y <= Math.max(t.y, p1.y, p2.y) + 8) {
           return { index: i, handle: "move" };
         }
-      } else if (Math.hypot(x - t.cx, y - t.cy) <= 12) {
-        return { index: i, handle: "move" };
-      } else if (Math.abs(Math.hypot(x - t.cx, y - t.cy) - t.radius) <= 10) {
-        return { index: i, handle: "radius" };
+      } else if (t.kind === "compass") {
+        if (Math.hypot(x - t.cx, y - t.cy) <= 12) return { index: i, handle: "move" };
+        if (Math.abs(Math.hypot(x - t.cx, y - t.cy) - t.radius) <= 10) return { index: i, handle: "radius" };
+      } else if (t.kind === "protractor") {
+        if (Math.hypot(x - t.x, y - t.y) <= 12) return { index: i, handle: "move" };
+        const base = { x: t.x + t.radius * Math.cos(rad(t.angle)), y: t.y + t.radius * Math.sin(rad(t.angle)) };
+        const ray = { x: t.x + t.radius * Math.cos(rad(t.angle - t.sweep)), y: t.y + t.radius * Math.sin(rad(t.angle - t.sweep)) };
+        if (Math.hypot(x - ray.x, y - ray.y) <= 12) return { index: i, handle: "sweep" };
+        if (Math.hypot(x - base.x, y - base.y) <= 12) return { index: i, handle: "baseline" };
+        const vx = x - t.x, vy = y - t.y, reach = Math.hypot(vx, vy);
+        if (reach <= t.radius + 10) {
+          let delta = t.angle - deg(vx, vy);
+          while (delta > 180) delta -= 360;
+          while (delta < -180) delta += 360;
+          if (delta >= -8 && delta <= 188) return { index: i, handle: "move" };
+        }
       }
     }
     return null;
@@ -238,6 +260,7 @@
     if (state.tool === "ruler") place({ kind: "ruler", x, y, length: 160, angle: 0 });
     else if (state.tool === "square") place({ kind: "square", variant: state.square, x, y, leg: 96, angle: 0 });
     else if (state.tool === "compass") place({ kind: "compass", cx: x, cy: y, radius: 48 });
+    else if (state.tool === "protractor") place({ kind: "protractor", x, y, radius: 72, angle: 0, sweep: 60 });
   });
 
   sheet.addEventListener("pointermove", (ev) => {
@@ -255,10 +278,21 @@
     } else if (t.kind === "square") {
       if (state.drag.handle === "resize") t.leg = Math.max(12, dist({ x: t.x, y: t.y }, { x: ev.clientX, y: ev.clientY }));
       else { t.x = o.x + dx; t.y = o.y + dy; }
-    } else if (state.drag.handle === "radius") {
+    } else if (t.kind === "compass" && state.drag.handle === "radius") {
       t.radius = Math.max(4, dist({ x: t.cx, y: t.cy }, { x: ev.clientX, y: ev.clientY }));
-    } else {
+    } else if (t.kind === "compass") {
       t.cx = o.cx + dx; t.cy = o.cy + dy;
+    } else if (state.drag.handle === "baseline") {
+      t.radius = Math.max(16, dist({ x: t.x, y: t.y }, { x: ev.clientX, y: ev.clientY }));
+      t.angle = deg(ev.clientX - t.x, ev.clientY - t.y);
+    } else if (state.drag.handle === "sweep") {
+      t.radius = Math.max(16, dist({ x: t.x, y: t.y }, { x: ev.clientX, y: ev.clientY }));
+      let sweep = t.angle - deg(ev.clientX - t.x, ev.clientY - t.y);
+      while (sweep > 180) sweep -= 360;
+      while (sweep < -180) sweep += 360;
+      t.sweep = Math.max(1, Math.min(180, sweep));
+    } else {
+      t.x = o.x + dx; t.y = o.y + dy;
     }
     draw();
   });
@@ -334,10 +368,36 @@
         stroke();
         ctx.fillText(t.variant === "30" ? "30-60-90" : "45-45-90", 8, 14);
         ctx.restore();
-      } else {
+      } else if (t.kind === "compass") {
         ctx.beginPath(); ctx.arc(t.cx, t.cy, t.radius, 0, Math.PI * 2); stroke();
         ctx.beginPath(); ctx.moveTo(t.cx - 6, t.cy); ctx.lineTo(t.cx + 6, t.cy); ctx.moveTo(t.cx, t.cy - 6); ctx.lineTo(t.cx, t.cy + 6); stroke();
         ctx.fillText("r=" + t.radius.toFixed(1), t.cx + 8, t.cy - 8);
+      } else {
+        const point = (degrees, reach) => ({ x: t.x + reach * Math.cos(rad(degrees)), y: t.y + reach * Math.sin(rad(degrees)) });
+        ctx.beginPath();
+        ctx.moveTo(t.x, t.y);
+        ctx.lineTo(point(t.angle, t.radius).x, point(t.angle, t.radius).y);
+        ctx.arc(t.x, t.y, t.radius, rad(t.angle), rad(t.angle - 180), true);
+        ctx.closePath();
+        ctx.fillStyle = "#ffe14a";
+        ctx.globalAlpha = state.opacity * 0.22;
+        ctx.fill();
+        ctx.globalAlpha = state.opacity;
+        ctx.fillStyle = "#111";
+        stroke();
+        for (let mark = 0; mark <= 180; mark += 10) {
+          const outer = point(t.angle - mark, t.radius);
+          const inner = point(t.angle - mark, t.radius - (mark % 30 === 0 ? 14 : 8));
+          ctx.beginPath(); ctx.moveTo(inner.x, inner.y); ctx.lineTo(outer.x, outer.y); stroke();
+          if (mark % 30 === 0) {
+            const label = point(t.angle - mark, Math.max(18, t.radius - 26));
+            ctx.fillText(String(mark), label.x - 6, label.y + 4);
+          }
+        }
+        const ray = point(t.angle - t.sweep, t.radius);
+        ctx.beginPath(); ctx.moveTo(t.x, t.y); ctx.lineTo(ray.x, ray.y); stroke();
+        ctx.beginPath(); ctx.arc(ray.x, ray.y, 4, 0, Math.PI * 2); ctx.fill();
+        ctx.fillText(t.sweep.toFixed(1) + "°", t.x + 8, t.y - 8);
       }
     }
     const lines = ["測定器  " + state.tool + (state.passThrough ? "  下を操作" : "") + "  透過 " + state.opacity.toFixed(2)];
@@ -345,7 +405,8 @@
       const r = reading(t);
       if (r.kind === "ruler") lines.push("定規 " + r.length.toFixed(1) + "px  ∠" + r.angle.toFixed(1) + "°");
       else if (r.kind === "square") lines.push("三角定規 " + r.variant + "  脚 " + r.leg.toFixed(1) + " / " + r.other_leg.toFixed(1) + "  斜辺 " + r.hypotenuse.toFixed(1));
-      else lines.push("コンパス r=" + r.radius.toFixed(1) + "px");
+      else if (r.kind === "compass") lines.push("コンパス r=" + r.radius.toFixed(1) + "px");
+      else lines.push("分度器 " + r.sweep.toFixed(1) + "°  r=" + r.radius.toFixed(1) + "px  底辺 " + r.angle.toFixed(1) + "°");
     }
     for (const tr of state.traces) {
       lines.push("色領域 " + tr.area + "px  box " + [tr.box.x, tr.box.y, tr.box.width, tr.box.height].map((n) => n.toFixed(1)).join(","));

@@ -1,4 +1,4 @@
-"""Ruler, set square, compass and color-region readings for btklib.measure_tools."""
+"""Ruler, set square, compass, protractor and color-region readings for btklib.measure_tools."""
 from __future__ import annotations
 
 import json
@@ -15,6 +15,7 @@ from btklib.measure_tools import (
     compare_region,
     compass_reading,
     flood_region,
+    protractor_reading,
     overlay_source,
     render_lab_html,
     ruler_reading,
@@ -72,6 +73,25 @@ def test_set_square_legs_and_compass_radius():
         compass_reading(cx=0, cy=0, radius=-1)
 
 
+def test_protractor_opens_upward_and_rejects_sweep_outside_the_semicircle():
+    reading = protractor_reading(x=0, y=0, radius=10, angle=0, sweep=90)
+    assert reading["baseline"]["x"] == pytest.approx(10)
+    assert reading["baseline"]["y"] == pytest.approx(0)
+    assert reading["ray"]["x"] == pytest.approx(0)
+    assert reading["ray"]["y"] == pytest.approx(-10)
+    edge = protractor_reading(x=4, y=6, radius=8, angle=0, sweep=180)
+    assert edge["ray"]["x"] == pytest.approx(-4)
+    assert edge["ray"]["y"] == pytest.approx(6)
+    with pytest.raises(ValueError):
+        protractor_reading(x=0, y=0, radius=10, sweep=0)
+    with pytest.raises(ValueError):
+        protractor_reading(x=0, y=0, radius=10, sweep=180.1)
+    with pytest.raises(ValueError):
+        protractor_reading(x=0, y=0, radius=0, sweep=45)
+    placed = tool_reading({"kind": "protractor", "x": 0, "y": 0, "radius": 10, "angle": 0, "sweep": 90})
+    assert placed["ray"]["y"] == pytest.approx(-10)
+
+
 def test_flood_region_stays_connected_and_reports_bbox(tmp_path):
     image = load_backend().Image.open(_png(tmp_path)).convert("RGBA")
     trace = flood_region(image, 5, 4, tolerance=0)
@@ -102,7 +122,7 @@ def test_agreement_leaves_iou_unset_for_missing_or_zero_area_boxes(tmp_path):
 def test_lab_html_embeds_overlay_and_escapes_page_url(tmp_path):
     html = render_lab_html(page_url='fixtures/measure_regions.html?q="x"', width=800, height=600)
     assert "data-btk-measure-host" in overlay_source()
-    assert "📏 定規" in html and "🧭 コンパス" in html
+    assert "📏 定規" in html and "🧭 コンパス" in html and "分度器" in html
     assert "iframe" in html
     assert "&quot;x&quot;" in html
     out = tmp_path / "lab.html"
@@ -125,6 +145,12 @@ def test_cli_reading_trace_and_help(tmp_path):
     assert reading.returncode == 0, reading.stderr
     payload = json.loads(reading.stdout)
     assert payload["reading"]["diameter"] == 20
+    sweep = subprocess.run(
+        [sys.executable, "-S", "-m", "btklib.measure_tools", "reading", "--kind", "protractor",
+         "--x", "0", "--y", "0", "--radius", "10", "--angle", "0", "--sweep", "90"],
+        cwd=ROOT, env=env, capture_output=True, text=True, timeout=30)
+    assert sweep.returncode == 0, sweep.stderr
+    assert json.loads(sweep.stdout)["reading"]["ray"]["y"] == pytest.approx(-10)
     png = _png(tmp_path)
     traced = subprocess.run(
         [sys.executable, "-S", "-m", "btklib.measure_tools", "trace", str(png), "--at", "5,4",
@@ -150,14 +176,17 @@ def test_open_injects_instruments_on_the_live_fixture():
             {"kind": "ruler", "x": 40, "y": 60, "length": 120, "angle": 0},
             {"kind": "square", "variant": "45", "x": 40, "y": 60, "leg": 40, "angle": 0},
             {"kind": "compass", "cx": 340, "cy": 120, "radius": 20},
+            {"kind": "protractor", "x": 200, "y": 280, "radius": 36, "angle": 0, "sweep": 90},
         ],
         dump=True, hold=False)
     assert snapshot["schema"] == SCHEMA
     assert snapshot["viewport"] == {"width": 800, "height": 600}
     kinds = [tool["kind"] for tool in snapshot["tools"]]
-    assert kinds == ["ruler", "square", "compass"]
+    assert kinds == ["ruler", "square", "compass", "protractor"]
     assert snapshot["tools"][0]["reading"]["length"] == 120
     assert snapshot["tools"][2]["reading"]["radius"] == 20
+    assert snapshot["tools"][3]["reading"]["sweep"] == 90
+    assert snapshot["tools"][3]["reading"]["ray"]["y"] == pytest.approx(280 - 36)
     js = tool_reading({"kind": "ruler", "x": 40, "y": 60, "length": 120, "angle": 0})
     assert snapshot["tools"][0]["reading"]["to"]["x"] == pytest.approx(js["to"]["x"])
 
