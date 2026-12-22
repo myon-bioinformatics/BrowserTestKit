@@ -318,7 +318,7 @@ def plan(root):
 
 def plan_cli(argv=None) -> int:
     import argparse
-    parser = argparse.ArgumentParser(description="Recommend the lightest playwright install for each workflow job.")
+    parser = argparse.ArgumentParser(prog="btk.py plan", description="Recommend the lightest playwright install for each workflow job.")
     parser.add_argument("root", nargs="?", default=".", help="checkout to inspect (default: .)")
     root = parser.parse_args(argv).root
     if not os.path.isdir(root):
