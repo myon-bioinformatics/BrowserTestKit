@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<title>cursor probe</title>
+<style>
+  body { margin: 24px; font: 16px sans-serif; }
+  button, a, input { margin: 8px; }
+  #save { cursor: pointer; }
+  #name { cursor: text; }
+  #cover { position: relative; width: 120px; height: 40px; margin: 8px; }
+  #covered { position: absolute; inset: 0; cursor: pointer; }
+  #lid { position: absolute; inset: 0; background: #ccc; }
+  #tip { display: none; }
+  #hoverbox:hover #tip { display: block; }
+</style>
+<button id="save" type="button">保存</button>
+<input id="name" value="名前">
+<div id="cover">
+  <button id="covered" type="button">隠れ</button>
+  <div id="lid"></div>
+</div>
+<div id="hoverbox">
+  <button id="menu" type="button">メニュー</button>
+  <p id="tip">ホバーで出る</p>
+</div>
+</html>
