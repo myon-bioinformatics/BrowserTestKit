@@ -140,6 +140,7 @@ def test_cli_reading_trace_and_help(tmp_path):
     assert bad.returncode == 2
 
 
+@pytest.mark.browser
 @pytest.mark.skipif(not _have_chrome(), reason="needs Chromium")
 def test_open_injects_instruments_on_the_live_fixture():
     from btklib.measure_tools import open_session
@@ -161,6 +162,7 @@ def test_open_injects_instruments_on_the_live_fixture():
     assert snapshot["tools"][0]["reading"]["to"]["x"] == pytest.approx(js["to"]["x"])
 
 
+@pytest.mark.browser
 @pytest.mark.skipif(not _have_chrome(), reason="needs Chromium")
 def test_open_color_trace_reads_the_red_chip(tmp_path):
     from btklib.measure_tools import open_session

@@ -44,6 +44,7 @@ def test_compare_scripts_reports_added_count_without_a_verdict():
     assert "unused" not in changed
 
 
+@pytest.mark.browser
 @pytest.mark.skipif(not _have_chrome(), reason="Chromium is required")
 def test_rendered_page_includes_script_inserted_by_javascript():
     rendered = rendered_scripts(str(FIXTURE))
@@ -63,6 +64,7 @@ def _have_script_observe() -> bool:
     return callable(getattr(getattr(module, "scripts", None), "observe", None))
 
 
+@pytest.mark.browser
 @pytest.mark.skipif(not _have_chrome() or not _have_script_observe(), reason="Chromium and BlueProbe scripts.observe are required")
 def test_source_compare_uses_blueprobe_duplicate_src():
     report = page_snapshot(str(FIXTURE), BLUEPROBE)

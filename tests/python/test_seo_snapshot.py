@@ -58,6 +58,7 @@ def test_cli_source_and_help():
     assert snap["h1"] == ["案内"]
 
 
+@pytest.mark.browser
 @pytest.mark.skipif(not _have_chrome(), reason="needs Chromium")
 def test_rendered_page_sees_script_rewritten_title_and_description():
     from btklib.seo_snapshot import page_snapshot
