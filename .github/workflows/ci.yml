@@ -220,15 +220,8 @@ jobs:
 
   python-browser:
     timeout-minutes: 30
-    name: Python browser integration (Chromium shard ${{ matrix.shard }})
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - shard: 1
-            files: tests/python/test_chrome_cli.py tests/python/test_smoke.py tests/python/test_layout_checkpoint.py tests/python/test_ui_quality_contracts.py tests/python/test_layout_permutation.py tests/python/test_mechanical_evidence.py tests/python/test_ui_contracts_run.py tests/python/test_page_text.py tests/python/test_svg_text.py tests/python/test_page_inspect.py tests/python/test_route_trail.py tests/python/test_cursor_probe.py
-          - shard: 2
-            files: tests/python/test_evidence.py tests/python/test_overlay_zones.py tests/python/test_page_inspect_scenarios.py tests/python/test_ui_contracts.py tests/python/test_browser_parity.py tests/python/test_input_hud.py tests/python/test_block_hide.py tests/python/test_platform.py tests/python/test_ellipse_sides.py tests/python/test_measure_tools.py tests/python/test_script_snapshot.py tests/python/test_seo_snapshot.py
+    # ⏱ One runner with -n auto for every browser-marked module (the two shards repeated ~60 s of setup each).
+    name: Python browser integration (Chromium)
     needs: [changes, follow-main]
     if: ${{ !cancelled() && ((github.event_name == 'schedule' && needs.follow-main.result == 'success' && (needs.follow-main.outputs.result-commit-sha != github.sha || needs.follow-main.outputs.result-tree-sha == '')) || (github.event_name != 'schedule' && needs.changes.result == 'success' && needs.changes.outputs.product_changed == 'true')) }}
     permissions:
@@ -283,13 +276,12 @@ jobs:
         timeout-minutes: 5
         run: python3 .ci-tools/cacherecycle/ci/nano_apt.py --list ci/apt-fonts.txt --install --strict --archives "${{ runner.temp }}/apt-fonts" --github-output "$GITHUB_OUTPUT"
       - name: Save font downloads (main only, when they changed)
-        if: matrix.shard == 1 && steps.fonts.outputs.archives_changed == 'true' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        if: steps.fonts.outputs.archives_changed == 'true' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/apt-fonts
           key: apt-ubuntu-26.04-fonts-${{ github.run_id }}
       - name: Node launch tests (py_launch --site; observe, act, scenario in Chromium)
-        if: matrix.shard == 1
         run: uv run --locked --no-dev --group browser-test --group pages python scripts/ci_checks.py run-node-launch-tests
       - name: Checkout verified BlueProbe observer for DOM handoff
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -317,11 +309,11 @@ jobs:
         # 🐺 A hang is stopped at 900 s, before the 30-minute job limit, with its last words kept; the exit code is pytest's.
         run: >-
           python -S build/sentinel-deps/erroroadrunner/erroroadrunner.py run --timeout 900 --summary
-          --junit test-results/junit/python-browser-shard${{ matrix.shard }}-3.15.xml
+          --junit test-results/junit/python-browser-chromium-3.15.xml
           --report-json build/sentinel/sentinel.json --facts-json build/sentinel/sentinel-facts.json
           --require "finishes=timed_out == false" --require "not_hung=hung == false"
           --expect "keeps_talking=longest_silence_seconds < 300" --
-          uv run --locked --no-dev --group browser-test --group pages python -m pytest ${{ matrix.files }} -q -n auto -m browser --junitxml=test-results/junit/python-browser-shard${{ matrix.shard }}-3.15.xml
+          uv run --locked --no-dev --group browser-test --group pages python -m pytest tests/python -q -n auto -m browser --junitxml=test-results/junit/python-browser-chromium-3.15.xml
       # 🎭 NagoyAction gates that observation on the propositions declared above; PythDRagoras judges each condition.
       # Not junit-* and outside test-results: the collector's expected reports and the evidence artifact stay as they are.
       - name: Gate and preserve the suite observation
@@ -329,52 +321,35 @@ jobs:
         uses: myon-bioinformatics/myon-bioinformatics/.github/actions/sentinel@main
         with:
           stage: gate
-          scope: ${{ github.run_id }}/attempt-${{ github.run_attempt }}/chromium-shard${{ matrix.shard }}-py3.15
-          artifact: sentinel-python-browser-shard${{ matrix.shard }}-3.15
+          scope: ${{ github.run_id }}/attempt-${{ github.run_attempt }}/chromium-py3.15
+          artifact: sentinel-python-browser-chromium-3.15
       - name: Preserve browser JUnit
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: junit-python-browser-shard${{ matrix.shard }}-3.15
-          path: test-results/junit/python-browser-shard${{ matrix.shard }}-3.15.xml
+          name: junit-python-browser-chromium-3.15
+          path: test-results/junit/python-browser-chromium-3.15.xml
           if-no-files-found: error
           retention-days: 14
       - name: Validate Python API screenshots (Chromium)
-        if: ${{ always() && matrix.shard == 1 }}
+        if: always()
         run: python btk.py check-evidence test-results/python --pattern '*.json' --expect chromium-desktop,chromium-mobile
       - name: Require Chromium CLI evidence from the browser test
-        if: matrix.shard == 1
         run: python btk.py check-png test-results/python-cli-chromium.png
       - name: Record actual CLI output as PSWB guide GIF
-        if: matrix.shard == 1
         run: uv run --locked --no-dev --group browser-test --group pages python -m btklib.guide_cli_capture --root . --plan docs/guide-cli-demo.json --out test-results/guide-cli.gif
       - name: Verify PSWB guide GIF outputs
-        if: matrix.shard == 1
         run: python3 -S scripts/ci_checks.py verify-nonempty test-results/guide-cli.gif test-results/guide-cli-cli.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: python-browser-evidence-shard${{ matrix.shard }}
+          name: python-browser-evidence
           path: |
             test-results
             !test-results/junit/**
             !test-results/controlled-failure/**
           if-no-files-found: error
 
-  python-browser-gate:
-    name: Python browser integration (Chromium)
-    needs: python-browser
-    if: ${{ !cancelled() && needs.python-browser.result != 'skipped' }}
-    permissions: {}
-    runs-on: ubuntu-26.04
-    timeout-minutes: 2
-    steps:
-      - name: Reject incomplete Chromium shard matrix
-        if: needs.python-browser.result != 'success'
-        run: exit 1
-      - name: Confirm both Chromium shards succeeded
-        if: needs.python-browser.result == 'success'
-        run: exit 0
   python-browser-optional:
     timeout-minutes: 30
     name: Python browser integration (${{ matrix.lane }})
@@ -600,7 +575,7 @@ jobs:
 
   # Forward setup-only job failures even when no producer JUnit could be uploaded.
   failure-identity:
-    needs: [changes, python, node-browserless, node, vendor-locked, python-browser, python-browser-gate, python-browser-optional, python-browser-optional-gate, python-result-parity, actionlint, stdlib, development-floor, follow-main]
+    needs: [changes, python, node-browserless, node, vendor-locked, python-browser, python-browser-optional, python-browser-optional-gate, python-result-parity, actionlint, stdlib, development-floor, follow-main]
     if: ${{ !cancelled() && ((github.event_name == 'schedule' && needs.follow-main.result == 'success' && (needs.follow-main.outputs.result-commit-sha != github.sha || needs.follow-main.outputs.result-tree-sha == '')) || (github.event_name != 'schedule' && needs.changes.result == 'success' && needs.changes.outputs.product_changed == 'true') || (github.event_name == 'schedule' && needs.follow-main.outputs.tested-commit-sha != '') || contains(needs.*.result, 'failure')) }}
     permissions:
       contents: read
@@ -610,8 +585,8 @@ jobs:
       commit-sha: ${{ github.event_name != 'schedule' && (github.event.pull_request.head.sha || github.sha) || needs.follow-main.outputs.result-commit-sha || needs.follow-main.outputs.tested-commit-sha }}
       log-only: ${{ !((github.event_name == 'schedule' && needs.follow-main.result == 'success' && (needs.follow-main.outputs.result-commit-sha != github.sha || needs.follow-main.outputs.result-tree-sha == '')) || (github.event_name != 'schedule' && needs.changes.result == 'success' && needs.changes.outputs.product_changed == 'true') || (github.event_name == 'schedule' && needs.follow-main.outputs.tested-commit-sha != '')) }}
       producer-failed: ${{ contains(needs.*.result, 'failure') }}
-      expected-reports: ${{ (github.event_name == 'schedule' && needs.follow-main.result == 'success' && (needs.follow-main.outputs.result-commit-sha != github.sha || needs.follow-main.outputs.result-tree-sha == '')) && format('["junit-python-3.15/python-3.15.xml","junit-controlled-python-3.15/junit.xml","junit-node-browserless/browserless-node.xml","junit-python-browser-shard1-3.15/python-browser-shard1-3.15.xml","junit-python-browser-shard2-3.15/python-browser-shard2-3.15.xml","junit-python-browser-firefox-3.15/python-browser-firefox-3.15.xml","junit-python-browser-firefox-contracts-3.15/python-browser-firefox-contracts-3.15.xml","junit-python-browser-webkit-3.15/python-browser-webkit-3.15.xml","junit-follow-main-{0}/follow-main-junit.xml"]', github.run_attempt) || (github.event_name == 'pull_request' && !(needs.changes.outputs.run_all == 'true' || contains(fromJSON(needs.changes.outputs.selected_suites || '[]'), 'layout-cross-engine')) && needs.changes.result == 'success' && needs.changes.outputs.product_changed == 'true') && '["junit-python-3.15/python-3.15.xml","junit-controlled-python-3.15/junit.xml","junit-node-browserless/browserless-node.xml","junit-python-browser-shard1-3.15/python-browser-shard1-3.15.xml","junit-python-browser-shard2-3.15/python-browser-shard2-3.15.xml"]' || (github.event_name != 'schedule' && needs.changes.result == 'success' && needs.changes.outputs.product_changed == 'true') && '["junit-python-3.15/python-3.15.xml","junit-controlled-python-3.15/junit.xml","junit-node-browserless/browserless-node.xml","junit-python-browser-shard1-3.15/python-browser-shard1-3.15.xml","junit-python-browser-shard2-3.15/python-browser-shard2-3.15.xml","junit-python-browser-firefox-3.15/python-browser-firefox-3.15.xml","junit-python-browser-firefox-contracts-3.15/python-browser-firefox-contracts-3.15.xml","junit-python-browser-webkit-3.15/python-browser-webkit-3.15.xml"]' || (github.event_name == 'schedule' && needs.follow-main.outputs.tested-commit-sha != '') && format('["junit-follow-main-{0}/follow-main-junit.xml"]', github.run_attempt) || '[]' }}
-      transport-artifacts: ${{ needs.python-browser.result != 'skipped' && '["python-browser-evidence-shard1/guide-cli-cli.json"]' || '[]' }}
+      expected-reports: ${{ (github.event_name == 'schedule' && needs.follow-main.result == 'success' && (needs.follow-main.outputs.result-commit-sha != github.sha || needs.follow-main.outputs.result-tree-sha == '')) && format('["junit-python-3.15/python-3.15.xml","junit-controlled-python-3.15/junit.xml","junit-node-browserless/browserless-node.xml","junit-python-browser-chromium-3.15/python-browser-chromium-3.15.xml","junit-python-browser-firefox-3.15/python-browser-firefox-3.15.xml","junit-python-browser-firefox-contracts-3.15/python-browser-firefox-contracts-3.15.xml","junit-python-browser-webkit-3.15/python-browser-webkit-3.15.xml","junit-follow-main-{0}/follow-main-junit.xml"]', github.run_attempt) || (github.event_name == 'pull_request' && !(needs.changes.outputs.run_all == 'true' || contains(fromJSON(needs.changes.outputs.selected_suites || '[]'), 'layout-cross-engine')) && needs.changes.result == 'success' && needs.changes.outputs.product_changed == 'true') && '["junit-python-3.15/python-3.15.xml","junit-controlled-python-3.15/junit.xml","junit-node-browserless/browserless-node.xml","junit-python-browser-chromium-3.15/python-browser-chromium-3.15.xml"]' || (github.event_name != 'schedule' && needs.changes.result == 'success' && needs.changes.outputs.product_changed == 'true') && '["junit-python-3.15/python-3.15.xml","junit-controlled-python-3.15/junit.xml","junit-node-browserless/browserless-node.xml","junit-python-browser-chromium-3.15/python-browser-chromium-3.15.xml","junit-python-browser-firefox-3.15/python-browser-firefox-3.15.xml","junit-python-browser-firefox-contracts-3.15/python-browser-firefox-contracts-3.15.xml","junit-python-browser-webkit-3.15/python-browser-webkit-3.15.xml"]' || (github.event_name == 'schedule' && needs.follow-main.outputs.tested-commit-sha != '') && format('["junit-follow-main-{0}/follow-main-junit.xml"]', github.run_attempt) || '[]' }}
+      transport-artifacts: ${{ needs.python-browser.result != 'skipped' && '["python-browser-evidence/guide-cli-cli.json"]' || '[]' }}
 
   stdlib:
     needs: follow-main
