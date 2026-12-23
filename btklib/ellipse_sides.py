@@ -20,7 +20,7 @@ import argparse, json, math, os, subprocess, sys
 from pathlib import Path
 
 import btk
-from btklib.measure_tools import _launch_flags, _no_sandbox, _null_serve, _page_href, _target_url, _wait_devtools
+from btklib.measure_tools import _launch_flags, _no_sandbox, _null_serve, _page_href, _target_url, _wait_devtools, parse_size
 from btklib.platform_adapter import _positive_box
 
 SCHEMA = "btk-ellipse-sides/1"
@@ -152,14 +152,6 @@ def check_page(target: str, selector: str, *, width=800, height=600, inset=1, ti
                 if client is not None:
                     client.close()
                 btk._stop_chromium(proc)
-
-
-def parse_size(text: str) -> tuple[int, int]:
-    raw = text.lower().replace(" ", "")
-    width, height = (int(part) for part in raw.split("x", 1))
-    if width < 1 or height < 1:
-        raise ValueError("size must be positive")
-    return width, height
 
 
 def main(argv=None) -> int:

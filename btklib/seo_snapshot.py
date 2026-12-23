@@ -16,7 +16,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 
 import btk
-from btklib.measure_tools import _launch_flags, _no_sandbox, _null_serve, _page_href, _target_url, _wait_devtools
+from btklib.measure_tools import _launch_flags, _no_sandbox, _null_serve, _page_href, _target_url, _wait_devtools, parse_size
 from btklib.page_text import load as load_html
 
 SCHEMA = "btk-seo-snapshot/1"
@@ -236,16 +236,6 @@ def page_snapshot(target: str, *, width=800, height=600, timeout_s=30.0) -> dict
     rendered = rendered_snapshot(target, width=width, height=height, timeout_s=timeout_s)
     return {"schema": SCHEMA, "kind": "compare", "source": source, "rendered": rendered,
             "changed": compare_fields(source, rendered)}
-
-
-def parse_size(text: str) -> tuple[int, int]:
-    raw = text.lower().replace(" ", "")
-    if "x" not in raw:
-        raise ValueError("size must be WxH")
-    width, height = (int(part) for part in raw.split("x", 1))
-    if width < 1 or height < 1:
-        raise ValueError("size must be positive")
-    return width, height
 
 
 def main(argv=None) -> int:
