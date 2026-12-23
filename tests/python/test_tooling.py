@@ -59,48 +59,36 @@ SENTINEL_RUN = (
     " --report-json build/sentinel/sentinel.json --facts-json build/sentinel/sentinel-facts.json"
     ' --require "finishes=timed_out == false" --require "not_hung=hung == false"'
     ' --expect "keeps_talking=longest_silence_seconds < 300"')
-SENTINEL_SOURCES = {
-    "erroroadrunner": ("Err-o-RoadRunner", ["/erroroadrunner.py", "/errlib/", "/pyproject.toml"]),
-    "nagoyaction": ("NagoyAction", ["/nagoyaction.py", "/nagoyalib/__init__.py", "/nagoyalib/role_tests.py",
-                                    "/nagoyalib/parallel.py", "/vendor/cli_args.py"]),
-    "onto": ("ONTO", ["/onto.py"]),
-    "pythdragoras": ("PythDRagoras", ["/pythlib/conditions.py"]),
-    "sakanalytics": ("SakAnalytics", ["/sakalib/metrics.py"])}
+SENTINEL_ACTION = "myon-bioinformatics/myon-bioinformatics/.github/actions/sentinel@main"
 
 
 def _assert_sentinel(job):
-    """The Chromium suite is watched by EoRR; NagoyAction gates the declared propositions right after it."""
+    """The Chromium suite is watched by EoRR; NagoyAction gates the declared propositions right after it.
+
+    The parent's shared action owns the provider list, the role-report arguments and the upload settings (its own
+    tests pin them); this caller pins the stages, their order and conditions, and the values it passes.
+    """
     steps = job["steps"]
     run = _step(job, "Run Python browser tests with JUnit (Chromium only)")
     assert not run.get("timeout-minutes") and job["timeout-minutes"] == 30 and job["runs-on"] == "ubuntu-26.04"
-    for key, (repository, files) in SENTINEL_SOURCES.items():
-        fetch = [s for s in steps if s.get("with", {}).get("path") == f"build/sentinel-deps/{key}"]
-        assert len(fetch) == 1, key
-        fetch = fetch[0]
-        assert fetch["uses"].startswith("actions/checkout@") and not fetch.get("if")
-        assert fetch["with"]["repository"] == f"myon-bioinformatics/{repository}" and fetch["with"]["ref"] == "main"
-        assert fetch["with"]["persist-credentials"] is False and fetch["with"]["sparse-checkout-cone-mode"] is False
-        assert fetch["with"]["sparse-checkout"].split() == files
-        assert steps.index(fetch) < steps.index(run)
-    gate = _step(job, "Gate the suite observation on its declared propositions")
-    observed = "${{ !cancelled() && hashFiles('build/sentinel/sentinel-facts.json') != '' }}"
+    shared = [s for s in steps if "/.github/actions/sentinel@" in s.get("uses", "")]
+    fetch = _step(job, "Fetch the sentinel and its gate providers")
+    gate = _step(job, "Gate and preserve the suite observation")
+    assert shared == [fetch, gate]
+    # Defaults: providers under build/sentinel-deps (the wrapped command's path), observation in build/sentinel.
+    assert fetch["uses"] == SENTINEL_ACTION and fetch["with"] == {"stage": "fetch"}
+    assert not fetch.get("if") and not fetch.get("continue-on-error")
+    assert steps.index(fetch) < steps.index(run)
     assert steps.index(gate) == steps.index(run) + 1
-    assert gate["if"] == observed and not gate.get("continue-on-error")
-    assert shlex.split(gate["run"]) == shlex.split(
-        "python -S build/sentinel-deps/nagoyaction/nagoyaction.py role-report build/sentinel/sentinel-facts.json"
-        " --observation run=build/sentinel/sentinel-facts.json"
-        ' --scope "${{ github.run_id }}/attempt-${{ github.run_attempt }}/chromium-shard${{ matrix.shard }}-py3.15"'
-        " --onto-source build/sentinel-deps/onto/onto.py"
-        " --pyth-source build/sentinel-deps/pythdragoras/pythlib/conditions.py"
-        " --saka-source build/sentinel-deps/sakanalytics/sakalib/metrics.py"
-        " --report build/sentinel/role-report.json")
-    kept = _upload(job, "sentinel-python-browser-shard${{ matrix.shard }}-3.15")
-    assert steps.index(kept) == steps.index(gate) + 1
-    assert kept["if"] == observed and not kept.get("continue-on-error")
-    assert kept["with"]["path"] == "build/sentinel/" and kept["with"]["if-no-files-found"] == "error"
+    assert gate["uses"] == SENTINEL_ACTION and not gate.get("continue-on-error")
+    assert gate["if"] == "${{ !cancelled() && hashFiles('build/sentinel/sentinel-facts.json') != '' }}"
+    assert gate["with"] == {
+        "stage": "gate",
+        "scope": "${{ github.run_id }}/attempt-${{ github.run_attempt }}/chromium-shard${{ matrix.shard }}-py3.15",
+        "artifact": "sentinel-python-browser-shard${{ matrix.shard }}-3.15"}
     # The JUnit keeps its name, path and always() upload after the watched step.
     junit = _upload(job, "junit-python-browser-shard${{ matrix.shard }}-3.15")
-    assert steps.index(kept) < steps.index(junit) and junit["if"] == "always()"
+    assert steps.index(gate) < steps.index(junit) and junit["if"] == "always()"
     assert junit["with"]["path"] == "test-results/junit/python-browser-shard${{ matrix.shard }}-3.15.xml"
     assert junit["with"]["if-no-files-found"] == "error"
 
@@ -216,26 +204,36 @@ def test_browser_contract_rejects_missing_pages_or_masked_tests():
             with pytest.raises(AssertionError):
                 _assert_browser_groups(broken)
     for mutation in ("drop required proposition", "signal exit mode", "mask sentinel gate", "gate reads another document",
-                     "sentinel as junit artifact", "sentinel inside evidence", "provider off main", "drop sentinel timeout"):
+                     "sentinel as junit artifact", "sentinel inside evidence", "provider off main", "drop sentinel timeout",
+                     "gate always runs", "another scope", "providers elsewhere", "fetch after the suite"):
         broken = deepcopy(workflow)
         job = broken["jobs"]["python-browser"]
         step = next(s for s in job["steps"] if "python -m pytest" in s.get("run", ""))
-        gate = _step(job, "Gate the suite observation on its declared propositions")
-        kept = _upload(job, "sentinel-python-browser-shard${{ matrix.shard }}-3.15")
+        fetch = _step(job, "Fetch the sentinel and its gate providers")
+        gate = _step(job, "Gate and preserve the suite observation")
         if mutation == "drop required proposition":
             step["run"] = step["run"].replace(' --require "not_hung=hung == false"', "")
         elif mutation == "signal exit mode":
             step["run"] = step["run"].replace(" --summary", " --summary --exit-mode signal")
         elif mutation == "mask sentinel gate":
             gate["continue-on-error"] = True
+        elif mutation == "gate always runs":
+            gate["if"] = "always()"
         elif mutation == "gate reads another document":
-            gate["run"] = gate["run"].replace("--observation run=build/sentinel/sentinel-facts.json", "--observation run=other.json")
+            gate["with"]["observation"] = "other"
         elif mutation == "sentinel as junit artifact":
-            kept["with"]["name"] = "junit-sentinel-shard${{ matrix.shard }}-3.15"
+            gate["with"]["artifact"] = "junit-sentinel-shard${{ matrix.shard }}-3.15"
         elif mutation == "sentinel inside evidence":
-            kept["with"]["path"] = "test-results/sentinel/"
+            gate["with"]["observation"] = "test-results/sentinel"
+        elif mutation == "another scope":
+            gate["with"]["scope"] = "${{ github.run_id }}"
         elif mutation == "provider off main":
-            next(s for s in job["steps"] if s.get("with", {}).get("path") == "build/sentinel-deps/erroroadrunner")["with"]["ref"] = "v1"
+            fetch["uses"] = fetch["uses"].replace("@main", "@v1")
+        elif mutation == "providers elsewhere":
+            fetch["with"]["path"] = "build/other-deps"
+        elif mutation == "fetch after the suite":
+            job["steps"].remove(fetch)
+            job["steps"].insert(job["steps"].index(gate), fetch)
         else:
             step["run"] = step["run"].replace(" --timeout 900", "")
         with pytest.raises(AssertionError):

@@ -331,62 +331,10 @@ jobs:
           persist-credentials: false
       # 🐺 Err-o-RoadRunner's sentinel watches the Chromium suite, 🎭 NagoyAction gates its observation and PythDRagoras
       # judges each condition (ONTO: graph, SakAnalytics: proportions). Own sources follow main.
-      - name: Fetch the sentinel (Err-o-RoadRunner)
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Fetch the sentinel and its gate providers
+        uses: myon-bioinformatics/myon-bioinformatics/.github/actions/sentinel@main
         with:
-          repository: myon-bioinformatics/Err-o-RoadRunner
-          ref: main
-          path: build/sentinel-deps/erroroadrunner
-          persist-credentials: false
-          sparse-checkout: |
-            /erroroadrunner.py
-            /errlib/
-            /pyproject.toml
-          sparse-checkout-cone-mode: false
-      - name: Fetch the gate (NagoyAction role-report)
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: myon-bioinformatics/NagoyAction
-          ref: main
-          path: build/sentinel-deps/nagoyaction
-          persist-credentials: false
-          sparse-checkout: |
-            /nagoyaction.py
-            /nagoyalib/__init__.py
-            /nagoyalib/role_tests.py
-            /nagoyalib/parallel.py
-            /vendor/cli_args.py
-          sparse-checkout-cone-mode: false
-      - name: Fetch the graph provider (ONTO)
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: myon-bioinformatics/ONTO
-          ref: main
-          path: build/sentinel-deps/onto
-          persist-credentials: false
-          sparse-checkout: |
-            /onto.py
-          sparse-checkout-cone-mode: false
-      - name: Fetch the condition judge (PythDRagoras)
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: myon-bioinformatics/PythDRagoras
-          ref: main
-          path: build/sentinel-deps/pythdragoras
-          persist-credentials: false
-          sparse-checkout: |
-            /pythlib/conditions.py
-          sparse-checkout-cone-mode: false
-      - name: Fetch the proportion provider (SakAnalytics)
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: myon-bioinformatics/SakAnalytics
-          ref: main
-          path: build/sentinel-deps/sakanalytics
-          persist-credentials: false
-          sparse-checkout: |
-            /sakalib/metrics.py
-          sparse-checkout-cone-mode: false
+          stage: fetch
       - name: Run Python browser tests with JUnit (Chromium only)
         env:
           BTK_CLI_PNG: test-results/python-cli-chromium.png
@@ -402,25 +350,14 @@ jobs:
           --expect "keeps_talking=longest_silence_seconds < 300" --
           uv run --locked --no-dev --group browser-test --group pages python -m pytest ${{ matrix.files }} -q -m browser --junitxml=test-results/junit/python-browser-shard${{ matrix.shard }}-3.15.xml
       # 🎭 NagoyAction gates that observation on the propositions declared above; PythDRagoras judges each condition.
-      - name: Gate the suite observation on its declared propositions
-        if: ${{ !cancelled() && hashFiles('build/sentinel/sentinel-facts.json') != '' }}
-        run: >-
-          python -S build/sentinel-deps/nagoyaction/nagoyaction.py role-report build/sentinel/sentinel-facts.json
-          --observation run=build/sentinel/sentinel-facts.json
-          --scope "${{ github.run_id }}/attempt-${{ github.run_attempt }}/chromium-shard${{ matrix.shard }}-py3.15"
-          --onto-source build/sentinel-deps/onto/onto.py
-          --pyth-source build/sentinel-deps/pythdragoras/pythlib/conditions.py
-          --saka-source build/sentinel-deps/sakanalytics/sakalib/metrics.py
-          --report build/sentinel/role-report.json
       # Not junit-* and outside test-results: the collector's expected reports and the evidence artifact stay as they are.
-      - name: Preserve sentinel observation
+      - name: Gate and preserve the suite observation
         if: ${{ !cancelled() && hashFiles('build/sentinel/sentinel-facts.json') != '' }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        uses: myon-bioinformatics/myon-bioinformatics/.github/actions/sentinel@main
         with:
-          name: sentinel-python-browser-shard${{ matrix.shard }}-3.15
-          path: build/sentinel/
-          if-no-files-found: error
-          retention-days: 14
+          stage: gate
+          scope: ${{ github.run_id }}/attempt-${{ github.run_attempt }}/chromium-shard${{ matrix.shard }}-py3.15
+          artifact: sentinel-python-browser-shard${{ matrix.shard }}-3.15
       - name: Preserve browser JUnit
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
