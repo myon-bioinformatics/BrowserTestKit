@@ -188,6 +188,8 @@ jobs:
           # Pull requests restore the cache and never write it; only main saves it.
           save-cache: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
           prune-cache: true
+      # 🔒 Vendor bytes, the btk-events wrapper receipt and `python -m btk` are checked once, in vendor-locked;
+      # the parent tool stays here for test_fleet's staging contract.
       - name: Fetch pinned shared vendor tool
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -195,8 +197,6 @@ jobs:
           ref: main
           path: .vendor-sync-tools
           persist-credentials: false
-      - name: Verify checked-in vendor copies
-        run: python -S .vendor-sync-tools/tools/vendor_sync.py check --manifest vendor.lock.json
       - name: Run Python tests with JUnit
         env:
           FAILURE_EVIDENCE_DIR: test-results/controlled-failure
@@ -215,33 +215,6 @@ jobs:
         with:
           name: junit-controlled-python-3.15
           path: test-results/controlled-failure/
-          if-no-files-found: error
-          retention-days: 14
-      - name: Wrapper tests with btk-events plugin enabled
-        env:
-          PYTHONPATH: .
-        run: uv run --locked python -m pytest tests/python/test_terminal_browser_wrapper.py -p btklib.pytest_btk_events --btk-events test-results/btk-events.jsonl --btk-events-run-id "${{ github.run_id }}-${{ github.run_attempt }}"
-      - name: Evidence board
-        if: always()
-        run: python -m btklib.evidence_board test-results/btk-events.jsonl --step-summary
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
-        with: { name: btk-events, path: test-results/btk-events.jsonl }
-      - name: Scripts install and run as modules (python -m)
-        working-directory: ${{ runner.temp }}
-        run: uv run --locked --no-dev --no-editable --project "${{ github.workspace }}" python -m btk --help
-
-      - name: Stage canonical vendor evidence
-        if: always()
-        run: >-
-          python -S .vendor-sync-tools/tools/vendor_stage.py
-          --manifest vendor.lock.json --output build/vendor-evidence-test
-      - name: Preserve vendor lock used by this run
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: vendor-lock-py3.15
-          path: build/vendor-evidence-test
           if-no-files-found: error
           retention-days: 14
 
@@ -652,8 +625,8 @@ jobs:
         persist-credentials: false
     - name: Recreate locked vendor files from GitHub
       run: python -S .vendor-sync-tools/tools/vendor_sync.py recreate --manifest vendor.lock.json
-    # The independent python job runs the full suite against these same locked
-    # bytes; preserve restoration, checkout identity and the wrapper receipt here.
+    # The python job runs the full suite against these same locked bytes; restoration,
+    # checkout identity, the wrapper receipt and the module entry point are checked here only.
     - name: Verify restored checkout matches committed files
       run: git diff --exit-code HEAD --
     - name: Wrapper tests with btk-events plugin enabled
@@ -780,21 +753,15 @@ jobs:
           # Pull requests restore the cache and never write it; only main saves it.
           save-cache: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
           prune-cache: true
-      - name: Fetch pinned shared vendor tool
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: myon-bioinformatics/myon-bioinformatics
-          ref: main
-          path: .vendor-sync-tools
-          persist-credentials: false
       - name: Install locked browserless test dependencies
         run: uv sync --locked
       - name: Image CLI at the supported floor
         run: python -S -m btklib.image_diff --help
       - name: Build the distributable package
         run: uv build
-      - name: Run browserless tests and inspect the wheel at the supported floor
-        run: uv run --no-sync python -m pytest tests/python -q -m 'not browser'
+      # 3.12 is backing evidence: the browserless suite runs on 3.15 (python) and Python result parity compares 3.12.
+      - name: Inspect the wheel at the supported floor
+        run: uv run --no-sync python -m pytest tests/python/test_python_support.py -q
 
   # 🔁 own sources follow main: on schedule, take main of own repositories and push to main
   follow-main:

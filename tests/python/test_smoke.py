@@ -217,10 +217,13 @@ def test_direct_browser_test_imports_are_lazy_and_marked():
 
 def test_module_smoke_still_checks_noneditable_install_outside_checkout():
     jobs = yaml.safe_load((ROOT / '.github/workflows/ci.yml').read_text())['jobs']
-    for name in ('python', 'vendor-locked'):
-        step = next(s for s in jobs[name]['steps'] if s.get('name') == 'Scripts install and run as modules (python -m)')
-        assert step.get('working-directory') == '${{ runner.temp }}'
-        assert 'uv run --locked --no-dev --no-editable --project "${{ github.workspace }}" python -m btk --help' in step['run']
+    # Checked once, in vendor-locked, against the recreated locked bytes.
+    steps = [s for job in jobs.values() for s in job.get('steps', [])
+             if s.get('name') == 'Scripts install and run as modules (python -m)']
+    assert steps == [s for s in jobs['vendor-locked']['steps'] if s.get('name') == 'Scripts install and run as modules (python -m)']
+    (step,) = steps
+    assert step.get('working-directory') == '${{ runner.temp }}'
+    assert 'uv run --locked --no-dev --no-editable --project "${{ github.workspace }}" python -m btk --help' in step['run']
 
 
 def test_browser_jobs_use_browser_test_dependencies():

@@ -56,12 +56,12 @@ def test_node_jobs_keep_the_node_26_floor(workflow, job):
     assert str(setup["with"]["node-version"]) == "26.15.1"
 
 
-# Both staging steps stage exactly the locked bytes with the pinned parent tool and fail closed.
+# The one staging step (vendor-locked) stages exactly the locked bytes with the pinned parent tool and fails closed.
 def test_canonical_staging_preserves_locked_bytes():
     if not (ROOT / ".vendor-sync-tools/tools/vendor_stage.py").is_file() and not os.environ.get("CI"):
         pytest.skip(".vendor-sync-tools not available locally (CI still requires it)")
     commands = fleet.vendor_staging(ROOT)
-    assert len(commands) == 2 and all("--kind" not in command for command in commands), commands
+    assert len(commands) == 1 and all("--kind" not in command for command in commands), commands
 
 
 # Behavioral regressions for the source-identical shared parent launcher (discovery, sitecustomize, signals).
