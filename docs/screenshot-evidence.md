@@ -286,11 +286,11 @@ page ──📸 PNG──▶ Python ──(identical? ♻️ skip)──▶ enco
 - 📸 `--stills DIR` also writes the page as loaded and every 🔲 frame as a PNG (no caption, for a deck or a doc), named
   `<--stills-prefix>01-top-1280x800-02-save<--stills-suffix>.png`: shot number and label, viewport, the still's number
   in the shot and what is marked. The receipt lists each file with its sha256.
-- 🏷️ Names follow PySaiyanWeBoo's output-name rules (`pysaiyanweboo.gif_targets`, the same as its demo recorder):
+- 🏷️ Names follow `btklib.gif_recorder.gif_targets`:
   `--timestamp` / `--git-commit` add when the run started (UTC) and the current directory's commit to the GIF's and
   every still's name, in the order given, so repeated runs by people or agents keep their own files; without them an
   existing GIF or still is refused unless `--force` (refreshing a committed `docs/evidence/browser.gif` needs it).
-  Every name is decided before the browser starts. Without PySaiyanWeBoo only plain names are possible.
+  Every name is decided before the browser starts, with no dependency on PySaiyanWeBoo.
   🧾 The stills are also sealed as a capture bundle, `evidence-<engine>.json` next to them, in the format
   `btk.py check-capture-evidence` reads (`project` = the engine; `complete` only when every shot passed and `--sha` is a
   full commit, and only after that validator accepted it):

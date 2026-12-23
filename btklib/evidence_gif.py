@@ -850,34 +850,23 @@ def output_names(out: Path, shots: list[dict], *, stills: Path | None = None, st
                  run_details: tuple = (), force: bool = False, now=None) -> tuple[Path, dict]:
     """🏷️ Every name this run writes, decided before the browser starts: ``(gif, {(shot, number): still})``.
 
-    PySaiyanWeBoo's output-name rules, the same as its demo recorder: ``run_details`` (``timestamp`` / ``git-commit``, in the order
+    Uses ``btklib.gif_recorder.gif_targets``: ``run_details`` (``timestamp`` / ``git-commit``, in the order
     given) are appended to the GIF's stem and to every still (one time and commit for the whole run), and an existing file is
-    refused unless ``force``. Without PySaiyanWeBoo (🪶 stills only) the names are ``<prefix><stem><suffix>.png`` and run details
-    are refused."""
+    refused unless ``force``."""
+    from btklib.gif_recorder import gif_targets
+
     stems = {}
     for index, shot in enumerate(shots, 1):
         frames = [frame_what(step["frame"]) if "frame" in step else "layout"
                   for step in shot["steps"] if "frame" in step or "layout" in step]
         for number, what in enumerate(["page", *frames]):
             stems[(index, number)] = still_stem(index, shot["label"], shot["viewport"], number, what)
-    try:
-        import pysaiyanweboo as pswb
-    except ImportError:
-        pswb = None
-    if pswb is None:
-        if run_details:
-            raise ValueError("--timestamp / --git-commit use PySaiyanWeBoo's naming rules: install pysaiyanweboo (`uv run --group pages`)")
-        paths = {key: stills / f"{stills_prefix}{stem}{stills_suffix}.png" for key, stem in stems.items()} if stills is not None else {}
-        taken = [str(p) for p in paths.values() if p.exists()]
-        if taken and not force:
-            raise FileExistsError("refusing to overwrite " + ", ".join(taken) + " (add --force to replace them)")
-        return out, paths
     now = now or datetime.datetime.now(datetime.timezone.utc)                # one time for the GIF and every still
-    gif = pswb.gif_targets(out.parent, [out.stem], run_details=run_details, force=force, now=now, ext=out.suffix or ".gif")[out.stem]
+    gif = gif_targets(out.parent, [out.stem], run_details=run_details, force=force, now=now, ext=out.suffix or ".gif")[out.stem]
     if stills is None:
         return gif, {}
-    named = pswb.gif_targets(stills, list(stems.values()), prefix=stills_prefix, suffix=stills_suffix, run_details=run_details,
-                             force=force, now=now, ext=".png")
+    named = gif_targets(stills, list(stems.values()), prefix=stills_prefix, suffix=stills_suffix, run_details=run_details,
+                        force=force, now=now, ext=".png")
     return gif, {key: named[stem] for key, stem in stems.items()}
 
 

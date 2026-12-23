@@ -1395,10 +1395,10 @@ def test_output_names_follow_pysaiyanweboo_rules(tmp_path, monkeypatch):
     assert eg.output_names(tmp_path / "browser.gif", shots, run_details=("timestamp",), now=run)[0] == gif   # --timestamp: its own file
     with pytest.raises(Exception, match="letters, digits"):                            # PySaiyanWeBoo's name-part check
         eg.output_names(tmp_path / "b.gif", shots, stills=tmp_path / "s", stills_prefix="a b", force=True)
-    monkeypatch.setitem(sys.modules, "pysaiyanweboo", None)                            # 🪶 without PySaiyanWeBoo: plain names, no run details
+    monkeypatch.setitem(sys.modules, "pysaiyanweboo", None)                            # 🪶 without PySaiyanWeBoo: btklib.gif_recorder owns naming
     assert [p.name for p in eg.output_names(tmp_path / "b.gif", shots, stills=tmp_path / "n")[1].values()] == ["01-top-392x320-00-page.png", "01-top-392x320-01-保存.png"]
-    with pytest.raises(ValueError, match="pysaiyanweboo"):
-        eg.output_names(tmp_path / "b.gif", shots, stills=tmp_path / "n", run_details=("git-commit",))
+    gif_no_pswb, stills_no_pswb = eg.output_names(tmp_path / "b.gif", shots, stills=tmp_path / "n", run_details=("timestamp",), now=run)
+    assert gif_no_pswb.name == "b-20261113T021500Z.gif" and all(p.name.endswith("-20261113T021500Z.png") for p in stills_no_pswb.values())
 
 
 @pytest.mark.browser
