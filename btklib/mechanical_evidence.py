@@ -33,6 +33,7 @@ from pathlib import Path
 
 import btk
 from btklib import route_trail
+from btklib.evidence_gif import parse_shot, parse_viewport
 from btklib.image_backend import load_backend
 from btklib.vendor_sources import cli_args
 
@@ -47,20 +48,6 @@ PAGE_BREAK_STYLE = re.compile(
     r"break-(?:before|after)\s*:\s*page|page-break-(?:before|after)\s*:\s*always",
     re.IGNORECASE,
 )
-
-
-def parse_viewport(text: str) -> tuple[int, int]:
-    width, sep, height = text.lower().partition("x")
-    if not sep or not width.isdigit() or not height.isdigit() or int(width) < 1 or int(height) < 1:
-        raise ValueError(f"viewport must be WIDTHxHEIGHT: {text!r}")
-    return int(width), int(height)
-
-
-def parse_shot(text: str) -> dict:
-    parts = text.split("|")
-    if len(parts) != 3 or not parts[1]:
-        raise ValueError(f"shot must be 'label|url|WIDTHxHEIGHT': {text!r}")
-    return {"label": parts[0], "url": parts[1], "viewport": parts[2]}
 
 
 def check_plan(shots: list, *, hold_ms: int = 800) -> list[dict]:

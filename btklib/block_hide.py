@@ -21,7 +21,7 @@ from pathlib import Path
 
 import btk
 from btklib.element_overlay import overlay_collisions
-from btklib.measure_tools import _launch_flags, _no_sandbox, _null_serve, _page_href, _target_url, _wait_devtools
+from btklib.measure_tools import _launch_flags, _no_sandbox, _null_serve, _page_href, _target_url, _wait_devtools, parse_size
 from btklib.platform_adapter import rectangle_agreement
 
 SCHEMA = "btk-block-hide/1"
@@ -607,16 +607,6 @@ def check_page(target: str, *, width=800, height=600, mode="layout", hide=(), hi
         }
 
     return run_page(target, action, width=width, height=height, headed=headed, timeout_s=timeout_s)
-
-
-def parse_size(text: str) -> tuple[int, int]:
-    raw = text.lower().replace(" ", "")
-    if "x" not in raw:
-        raise ValueError("size must be WxH")
-    width, height = (int(part) for part in raw.split("x", 1))
-    if width < 1 or height < 1:
-        raise ValueError("size must be positive")
-    return width, height
 
 
 def main(argv=None) -> int:
