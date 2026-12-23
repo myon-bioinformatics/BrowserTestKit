@@ -53,6 +53,58 @@ def _has_browser_mark(source):
                for node in ast.walk(ast.parse(source)))
 
 
+SENTINEL_RUN = (
+    "python -S build/sentinel-deps/erroroadrunner/erroroadrunner.py run --timeout 900 --summary"
+    " --junit test-results/junit/python-browser-shard${{ matrix.shard }}-3.15.xml"
+    " --report-json build/sentinel/sentinel.json --facts-json build/sentinel/sentinel-facts.json"
+    ' --require "finishes=timed_out == false" --require "not_hung=hung == false"'
+    ' --expect "keeps_talking=longest_silence_seconds < 300"')
+SENTINEL_SOURCES = {
+    "erroroadrunner": ("Err-o-RoadRunner", ["/erroroadrunner.py", "/errlib/", "/pyproject.toml"]),
+    "nagoyaction": ("NagoyAction", ["/nagoyaction.py", "/nagoyalib/__init__.py", "/nagoyalib/role_tests.py",
+                                    "/nagoyalib/parallel.py", "/vendor/cli_args.py"]),
+    "onto": ("ONTO", ["/onto.py"]),
+    "pythdragoras": ("PythDRagoras", ["/pythlib/conditions.py"]),
+    "sakanalytics": ("SakAnalytics", ["/sakalib/metrics.py"])}
+
+
+def _assert_sentinel(job):
+    """The Chromium suite is watched by EoRR; NagoyAction gates the declared propositions right after it."""
+    steps = job["steps"]
+    run = _step(job, "Run Python browser tests with JUnit (Chromium only)")
+    assert not run.get("timeout-minutes") and job["timeout-minutes"] == 30 and job["runs-on"] == "ubuntu-26.04"
+    for key, (repository, files) in SENTINEL_SOURCES.items():
+        fetch = [s for s in steps if s.get("with", {}).get("path") == f"build/sentinel-deps/{key}"]
+        assert len(fetch) == 1, key
+        fetch = fetch[0]
+        assert fetch["uses"].startswith("actions/checkout@") and not fetch.get("if")
+        assert fetch["with"]["repository"] == f"myon-bioinformatics/{repository}" and fetch["with"]["ref"] == "main"
+        assert fetch["with"]["persist-credentials"] is False and fetch["with"]["sparse-checkout-cone-mode"] is False
+        assert fetch["with"]["sparse-checkout"].split() == files
+        assert steps.index(fetch) < steps.index(run)
+    gate = _step(job, "Gate the suite observation on its declared propositions")
+    observed = "${{ !cancelled() && hashFiles('build/sentinel/sentinel-facts.json') != '' }}"
+    assert steps.index(gate) == steps.index(run) + 1
+    assert gate["if"] == observed and not gate.get("continue-on-error")
+    assert shlex.split(gate["run"]) == shlex.split(
+        "python -S build/sentinel-deps/nagoyaction/nagoyaction.py role-report build/sentinel/sentinel-facts.json"
+        " --observation run=build/sentinel/sentinel-facts.json"
+        ' --scope "${{ github.run_id }}/attempt-${{ github.run_attempt }}/chromium-shard${{ matrix.shard }}-py3.15"'
+        " --onto-source build/sentinel-deps/onto/onto.py"
+        " --pyth-source build/sentinel-deps/pythdragoras/pythlib/conditions.py"
+        " --saka-source build/sentinel-deps/sakanalytics/sakalib/metrics.py"
+        " --report build/sentinel/role-report.json")
+    kept = _upload(job, "sentinel-python-browser-shard${{ matrix.shard }}-3.15")
+    assert steps.index(kept) == steps.index(gate) + 1
+    assert kept["if"] == observed and not kept.get("continue-on-error")
+    assert kept["with"]["path"] == "build/sentinel/" and kept["with"]["if-no-files-found"] == "error"
+    # The JUnit keeps its name, path and always() upload after the watched step.
+    junit = _upload(job, "junit-python-browser-shard${{ matrix.shard }}-3.15")
+    assert steps.index(kept) < steps.index(junit) and junit["if"] == "always()"
+    assert junit["with"]["path"] == "test-results/junit/python-browser-shard${{ matrix.shard }}-3.15.xml"
+    assert junit["with"]["if-no-files-found"] == "error"
+
+
 def _assert_browser_groups(workflow):
     for name in ("python-browser", "python-browser-optional"):
         job = workflow["jobs"][name]
@@ -71,9 +123,12 @@ def _assert_browser_groups(workflow):
         suffix = ('-m browser --junitxml=test-results/junit/python-browser-shard${{ matrix.shard }}-3.15.xml'
                   if name == "python-browser" else
                   '-m browser -k "firefox or webkit" --junitxml=test-results/junit/python-browser-${{ matrix.lane }}-3.15.xml')
+        # 🐺 Only the Chromium shards are watched: the sentinel prefix wraps the same pytest command and keeps its exit code.
+        prefix = (SENTINEL_RUN + " -- ") if name == "python-browser" else ""
         assert shlex.split(step["run"]) == shlex.split(
-            "uv run --locked --no-dev --group browser-test --group pages python -m pytest " + target + " -q " + suffix)
+            prefix + "uv run --locked --no-dev --group browser-test --group pages python -m pytest " + target + " -q " + suffix)
     chromium = workflow["jobs"]["python-browser"]
+    _assert_sentinel(chromium)
     assert chromium["strategy"]["fail-fast"] is False
     shards = chromium["strategy"]["matrix"]["include"]
     assert [entry["shard"] for entry in shards] == [1, 2]
@@ -160,6 +215,31 @@ def test_browser_contract_rejects_missing_pages_or_masked_tests():
                 step["if"] = "false"
             with pytest.raises(AssertionError):
                 _assert_browser_groups(broken)
+    for mutation in ("drop required proposition", "signal exit mode", "mask sentinel gate", "gate reads another document",
+                     "sentinel as junit artifact", "sentinel inside evidence", "provider off main", "drop sentinel timeout"):
+        broken = deepcopy(workflow)
+        job = broken["jobs"]["python-browser"]
+        step = next(s for s in job["steps"] if "python -m pytest" in s.get("run", ""))
+        gate = _step(job, "Gate the suite observation on its declared propositions")
+        kept = _upload(job, "sentinel-python-browser-shard${{ matrix.shard }}-3.15")
+        if mutation == "drop required proposition":
+            step["run"] = step["run"].replace(' --require "not_hung=hung == false"', "")
+        elif mutation == "signal exit mode":
+            step["run"] = step["run"].replace(" --summary", " --summary --exit-mode signal")
+        elif mutation == "mask sentinel gate":
+            gate["continue-on-error"] = True
+        elif mutation == "gate reads another document":
+            gate["run"] = gate["run"].replace("--observation run=build/sentinel/sentinel-facts.json", "--observation run=other.json")
+        elif mutation == "sentinel as junit artifact":
+            kept["with"]["name"] = "junit-sentinel-shard${{ matrix.shard }}-3.15"
+        elif mutation == "sentinel inside evidence":
+            kept["with"]["path"] = "test-results/sentinel/"
+        elif mutation == "provider off main":
+            next(s for s in job["steps"] if s.get("with", {}).get("path") == "build/sentinel-deps/erroroadrunner")["with"]["ref"] = "v1"
+        else:
+            step["run"] = step["run"].replace(" --timeout 900", "")
+        with pytest.raises(AssertionError):
+            _assert_browser_groups(broken)
     for mutation in ("cancel shard sibling", "drop shard file", "mask shard gate"):
         broken = deepcopy(workflow)
         if mutation == "cancel shard sibling":
