@@ -39,8 +39,10 @@ def test_python_compatibility_lanes_keep_their_executable_support_checks():
     assert next(step for step in floor if step.get('uses', '').startswith('astral-sh/setup-uv@'))['with']['python-version'] == '3.12'
     commands = [step['run'] for step in floor if 'run' in step]
     assert 'uv sync --locked' in commands
-    test_command = "uv run --no-sync python -m pytest tests/python -q -m 'not browser'"
+    # 3.12 is backing evidence: the floor inspects the built wheel; the browserless suite runs once, on 3.15.
+    test_command = "uv run --no-sync python -m pytest tests/python/test_python_support.py -q"
     assert commands.index('uv build') < commands.index(test_command)
+    assert not any("tests/python -q" in command for command in commands)
     assert any(step.get('run') == 'python -S -m btklib.image_diff --help' for step in floor)
 
 
@@ -114,7 +116,7 @@ def _assert_browser_groups(workflow):
         # 🐺 Only the Chromium shards are watched: the sentinel prefix wraps the same pytest command and keeps its exit code.
         prefix = (SENTINEL_RUN + " -- ") if name == "python-browser" else ""
         assert shlex.split(step["run"]) == shlex.split(
-            prefix + "uv run --locked --no-dev --group browser-test --group pages python -m pytest " + target + " -q " + suffix)
+            prefix + "uv run --locked --no-dev --group browser-test --group pages python -m pytest " + target + " -q -n auto " + suffix)
     chromium = workflow["jobs"]["python-browser"]
     _assert_sentinel(chromium)
     assert chromium["strategy"]["fail-fast"] is False
@@ -480,9 +482,10 @@ def test_public_vendor_ci_verifies_lock_without_repository_writes():
     assert not any(x in text for x in ("secrets.", "VENDOR_UPDATE_TOKEN", "VENDOR_UPDATES_ENABLED", "GH_TOKEN"))
     for name in (TEST_JOB, "vendor-locked"):
         steps = jobs[name]["steps"]
-        expected_mode = "check" if name == TEST_JOB else "recreate"
-        assert [s["run"] for s in steps if "vendor_sync.py" in s.get("run", "")] == [
-            f"python -S .vendor-sync-tools/tools/vendor_sync.py {expected_mode} --manifest vendor.lock.json"]
+        # 🔒 vendor-locked recreates and diffs the locked bytes; the python job keeps the tool only for test_fleet.
+        expected = [] if name == TEST_JOB else [
+            "python -S .vendor-sync-tools/tools/vendor_sync.py recreate --manifest vendor.lock.json"]
+        assert [s["run"] for s in steps if "vendor_sync.py" in s.get("run", "")] == expected
         tool = next(s for s in steps if s.get("name") == "Fetch pinned shared vendor tool")
         assert tool["with"]["ref"] == PIN
         assert tool["with"]["repository"] == "myon-bioinformatics/myon-bioinformatics"
