@@ -39,9 +39,11 @@ browser = [
     "playwright>=1.66.0",
 ]
 
+# pytest-xdist spreads the browser lanes over the runner's cores (each test launches its own browser).
 browser-test = [
     { include-group = "browser" },
     "pytest>=9.0.3",
+    "pytest-xdist>=3.8.0",
     "PyYAML>=6.0.3",
 ]
 

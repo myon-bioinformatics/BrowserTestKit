@@ -231,7 +231,7 @@ def test_browser_jobs_use_browser_test_dependencies():
 
     project = tomllib.loads((ROOT / 'pyproject.toml').read_text())
     assert project['dependency-groups']['browser-test'] == [
-        {'include-group': 'browser'}, 'pytest>=9.0.3', 'PyYAML>=6.0.3',
+        {'include-group': 'browser'}, 'pytest>=9.0.3', 'pytest-xdist>=3.8.0', 'PyYAML>=6.0.3',
     ]
     jobs = yaml.safe_load((ROOT / '.github/workflows/ci.yml').read_text())['jobs']
     for name in ('python-browser', 'python-browser-optional'):

@@ -128,7 +128,7 @@ def _assert_browser_groups(workflow):
         # 🐺 Only the Chromium shards are watched: the sentinel prefix wraps the same pytest command and keeps its exit code.
         prefix = (SENTINEL_RUN + " -- ") if name == "python-browser" else ""
         assert shlex.split(step["run"]) == shlex.split(
-            prefix + "uv run --locked --no-dev --group browser-test --group pages python -m pytest " + target + " -q " + suffix)
+            prefix + "uv run --locked --no-dev --group browser-test --group pages python -m pytest " + target + " -q -n auto " + suffix)
     chromium = workflow["jobs"]["python-browser"]
     _assert_sentinel(chromium)
     assert chromium["strategy"]["fail-fast"] is False

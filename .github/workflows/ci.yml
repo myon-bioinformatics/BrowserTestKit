@@ -373,7 +373,7 @@ jobs:
           --report-json build/sentinel/sentinel.json --facts-json build/sentinel/sentinel-facts.json
           --require "finishes=timed_out == false" --require "not_hung=hung == false"
           --expect "keeps_talking=longest_silence_seconds < 300" --
-          uv run --locked --no-dev --group browser-test --group pages python -m pytest ${{ matrix.files }} -q -m browser --junitxml=test-results/junit/python-browser-shard${{ matrix.shard }}-3.15.xml
+          uv run --locked --no-dev --group browser-test --group pages python -m pytest ${{ matrix.files }} -q -n auto -m browser --junitxml=test-results/junit/python-browser-shard${{ matrix.shard }}-3.15.xml
       # 🎭 NagoyAction gates that observation on the propositions declared above; PythDRagoras judges each condition.
       - name: Gate the suite observation on its declared propositions
         if: ${{ !cancelled() && hashFiles('build/sentinel/sentinel-facts.json') != '' }}
@@ -540,7 +540,7 @@ jobs:
         env:
           BTK_BROWSER_ENGINES: ${{ matrix.engine }}
           BTK_BLUEPROBE_ROOT: ${{ github.workspace }}/.ci-tools/blueprobe
-        run: uv run --locked --no-dev --group browser-test --group pages python -m pytest ${{ matrix.files }} -q -m browser -k "firefox or webkit" --junitxml=test-results/junit/python-browser-${{ matrix.lane }}-3.15.xml
+        run: uv run --locked --no-dev --group browser-test --group pages python -m pytest ${{ matrix.files }} -q -n auto -m browser -k "firefox or webkit" --junitxml=test-results/junit/python-browser-${{ matrix.lane }}-3.15.xml
       - name: Preserve optional browser JUnit
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
