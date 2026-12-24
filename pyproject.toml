@@ -56,7 +56,7 @@ packages = ["btklib", "toon_format"]
 toon_format = "vendor/toon_format"
 
 [tool.setuptools.package-data]
-btklib = ["*.mjs", "*.js"]
+btklib = ["*.mjs", "*.js", "*.toon"]
 
 [tool.setuptools.data-files]
 
