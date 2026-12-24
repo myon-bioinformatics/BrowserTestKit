@@ -515,7 +515,7 @@ def guide(page: str = "", root: Path | str = "."):
         words = pswb.guide_inputs(root)
     except (ImportError, AttributeError) as exc:
         raise RuntimeError(PSWB_HINT + " (one with guide_inputs)") from exc
-    words["page"] = page or words.get("page") or "docs/guide.page.json"
+    words["page"] = page or words.get("page") or "docs/guide.page.toon"
     with tempfile.TemporaryDirectory(prefix="btk-guide-") as site:
         pswb.guide_site(site=site, root=root, repository=cli_args.remote_repository(root), **words)
         yield Path(site), "/" + (f"{words['dir'].strip('/')}/" if words.get("dir") else "") + "index.html"
