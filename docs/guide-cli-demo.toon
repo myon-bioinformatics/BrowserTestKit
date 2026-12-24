@@ -1,0 +1,8 @@
+schema: btk-guide-cli-demo/1
+steps[2]:
+  - label: 🧪 BrowserTestKit help
+    argv[4]: python,"-S",btk.py,"--help"
+    expect_stdout_contains: "usage:"
+  - label: 🧾 JSONL digest help
+    argv[5]: python,"-S","-m",btklib.jsonl_digest,"--help"
+    expect_stdout_contains: "usage:"

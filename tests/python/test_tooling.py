@@ -961,7 +961,8 @@ LIBRARY_MODULES = {"btklib.rgba", "btklib.browser_parity", "btklib.gif_recorder"
                    "btklib.lang_leak",
                    "btklib.temporal_wave",
                    "btklib.vendor_sources",
-                   "btklib.xml_structure"}  # 🏷 Ironmate's module (vendor.lock.json); its CLI is ironmate.py xml
+                   "btklib.xml_structure",   # 🏷 Ironmate's module (vendor.lock.json); its CLI is ironmate.py xml
+                   "btklib.json_structure"}  # 🏷 Ironmate's module (vendor.lock.json); its CLI is ironmate.py toon
 
 
 @pytest.mark.parametrize("module", sorted(({"btk"} | {"btklib." + path.stem for path in SCRIPTS.glob("*.py")}) - LIBRARY_MODULES))

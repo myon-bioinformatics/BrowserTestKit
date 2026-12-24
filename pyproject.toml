@@ -49,7 +49,11 @@ browser-test = [
 
 [tool.setuptools]
 py-modules = ["btk"]
-packages = ["btklib"]
+# 📜 The pinned TOON codec ships beside btklib, so an installed btklib.json_structure reads TOON plans.
+packages = ["btklib", "toon_format"]
+
+[tool.setuptools.package-dir]
+toon_format = "vendor/toon_format"
 
 [tool.setuptools.package-data]
 btklib = ["*.mjs", "*.js"]

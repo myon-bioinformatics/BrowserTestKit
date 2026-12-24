@@ -13,6 +13,7 @@ from pathlib import Path
 if __name__ == "__main__" and not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from btklib.vendor_sources import cli_args
+from btklib.json_structure import parse_json_or_toon  # 📜 Ironmate's reader: a plan is TOON (docs/guide-cli-demo.toon) or JSON
 
 
 SCHEMA = "btk-guide-cli-demo/1"
@@ -32,7 +33,7 @@ def source(root: Path, value: str, suffixes: tuple[str, ...]) -> Path:
 
 
 def load_plan(file: Path) -> list[dict]:
-    data = json.loads(file.read_text(encoding="utf-8"))
+    data = parse_json_or_toon(file.read_text(encoding="utf-8"))
     if not isinstance(data, dict) or data.get("schema") != SCHEMA or not isinstance(data.get("steps"), list):
         raise ValueError("expected btk-guide-cli-demo/1 with steps")
     if not 1 <= len(data["steps"]) <= 12:

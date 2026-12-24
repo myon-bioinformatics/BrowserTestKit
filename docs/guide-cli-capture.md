@@ -12,17 +12,17 @@ The script refuses shell strings, external entry paths, nonzero exit status, wro
 
 ```sh
 uv run --locked python -m btklib.guide_cli_capture \
-  --root . --plan docs/guide-cli-demo.json \
+  --root . --plan docs/guide-cli-demo.toon \
   --out docs/evidence/cli.gif --prepare-only
 
 uv run --locked --group browser python -m btklib.guide_cli_capture \
-  --root . --plan docs/guide-cli-demo.json \
+  --root . --plan docs/guide-cli-demo.toon \
   --out docs/evidence/cli.gif
 ```
 
 The first invocation executes the real CLI and checks the assertions without starting Chromium. The second also produces `cli.gif`, the standard `cli.json` BrowserTestKit GIF receipt, and the separate `cli-cli.json` executable-output receipt. GIF sizes are 720 × 512 (480 content + 32 caption), all multiples of eight.
 
-Use a JSON plan with `schema: btk-guide-cli-demo/1` and 1–12 steps. Each step has a `label`, `argv` array starting with `python` or `node`, and a nonempty `expect_stdout_contains`; the step must exit 0. Node steps start through the locked cli_args; there is no second launcher.
+Use a TOON plan (JSON is read too) with `schema: btk-guide-cli-demo/1` and 1–12 steps. Each step has a `label`, `argv` array starting with `python` or `node`, and a nonempty `expect_stdout_contains`; the step must exit 0. Node steps start through the locked cli_args; there is no second launcher.
 
 The Page guide can include the generated GIF through its existing `guide_assets` and `image` blocks. Run the capture separately before rendering the guide, or keep the result in an artifact until reviewed. Keep the recording out of any cache-reuse success path until input SHA **and CLI execution receipt** have been validated. The parent's #465 guide cache already invalidates on tracked input changes; it does not automatically execute the recorder.
 

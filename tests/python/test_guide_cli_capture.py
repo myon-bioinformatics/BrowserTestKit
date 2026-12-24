@@ -41,7 +41,7 @@ def test_real_python_process_and_receipt(tmp_path):
 
 def test_repository_plan_runs_both_canonical_entry_points(tmp_path):
     gif = tmp_path / "demo.gif"
-    assert capture.capture(ROOT, ROOT / "docs/guide-cli-demo.json", gif, prepare_only=True)
+    assert capture.capture(ROOT, ROOT / "docs/guide-cli-demo.toon", gif, prepare_only=True)
     receipt = json.loads((tmp_path / "demo-cli.json").read_text(encoding="utf-8"))
     entries = [ROOT / "btk.py", ROOT / "btklib/jsonl_digest.py"]
     assert [step["entry_sha256"] for step in receipt["steps"]] == [
