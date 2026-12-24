@@ -1,0 +1,119 @@
+shortcuts[68]{id,label,kind}:
+  save,Save,edit
+  save_as,Save As,edit
+  undo,Undo,edit
+  redo,Redo,edit
+  cut,Cut,edit
+  copy,Copy,edit
+  paste,Paste,edit
+  select_all,Select All,edit
+  find,Find,nav
+  find_next,Find Next,nav
+  replace,Replace,edit
+  goto_line,Go to Line,nav
+  zoom_in,Zoom In,view
+  zoom_out,Zoom Out,view
+  zoom_reset,Zoom Reset,view
+  toggle_sidebar,Toggle Sidebar,view
+  command_palette,Command Palette,nav
+  new_tab,New Tab,nav
+  close_tab,Close Tab,nav
+  next_tab,Next Tab,nav
+  prev_tab,Previous Tab,nav
+  focus_search,Focus Search,nav
+  run_test,Run Test,diagnostic
+  rerun_failed,Rerun Failed,diagnostic
+  toggle_breakpoint,Toggle Breakpoint,diagnostic
+  step_over,Step Over,diagnostic
+  step_into,Step Into,diagnostic
+  continue,Continue,diagnostic
+  capture_evidence,Capture Evidence,diagnostic
+  open_hud,Open Input HUD,diagnostic
+  layout_pulse,Layout Pulse,diagnostic
+  hit_probe,Hit Probe,diagnostic
+  wave_compare,Wave Compare,diagnostic
+  mute_all,Mute All,music
+  solo_pad,Solo Pad,music
+  tap_tempo,Tap Tempo,music
+  metronome,Metronome,music
+  quantize,Quantize,music
+  record_arm,Record Arm,music
+  play_stop,Play / Stop,music
+  duplicate,Duplicate,edit
+  rename,Rename,edit
+  comment,Toggle Comment,edit
+  format,Format Document,edit
+  fold,Fold Region,edit
+  unfold,Unfold Region,edit
+  split_editor,Split Editor,view
+  toggle_terminal,Toggle Terminal,view
+  toggle_problems,Toggle Problems,diagnostic
+  show_output,Show Output,diagnostic
+  reload_window,Reload Window,nav
+  quick_open,Quick Open,nav
+  symbol_search,Symbol Search,nav
+  peek_definition,Peek Definition,nav
+  go_back,Go Back,nav
+  go_forward,Go Forward,nav
+  compare_wave,Compare Wave,diagnostic
+  snapshot_pad,Snapshot Pad,diagnostic
+  inventory,Element Inventory,diagnostic
+  settle_wait,Settle Wait,diagnostic
+  bank_up,Bank Up,music
+  bank_down,Bank Down,music
+  scene_launch,Scene Launch,music
+  clip_launch,Clip Launch,music
+  nudge_plus,Nudge +,music
+  nudge_minus,Nudge −,music
+  swing_up,Swing Up,music
+  swing_down,Swing Down,music
+sfx[48]{id,label,hz,wave,ms,gain}:
+  kick,Kick,55,sine,140,0.45
+  snare,Snare,180,triangle,110,0.35
+  hat_closed,Hat Closed,8000,square,40,0.12
+  hat_open,Hat Open,6500,square,180,0.1
+  clap,Clap,900,sawtooth,90,0.22
+  rim,Rim,1200,triangle,60,0.2
+  tom_low,Tom Low,90,sine,200,0.35
+  tom_mid,Tom Mid,140,sine,170,0.32
+  tom_high,Tom High,220,sine,140,0.28
+  crash,Crash,4200,sawtooth,420,0.08
+  ride,Ride,3200,triangle,360,0.1
+  cowbell,Cowbell,740,square,120,0.18
+  shaker,Shaker,5000,sawtooth,70,0.08
+  click,Click,2000,square,25,0.15
+  blip,Blip,880,sine,50,0.2
+  chirp,Chirp,1320,triangle,80,0.18
+  bass_c,Bass C,65.41,sine,220,0.4
+  bass_g,Bass G,98,sine,220,0.38
+  lead_e,Lead E,329.63,sawtooth,160,0.16
+  lead_b,Lead B,493.88,sawtooth,160,0.14
+  pad_a,Pad A,220,triangle,500,0.12
+  pad_e,Pad E,329.63,triangle,500,0.11
+  riser,Riser,110,sawtooth,600,0.1
+  sweep,Sweep,440,sine,450,0.12
+  glitch,Glitch,1600,square,45,0.14
+  noise_burst,Noise Burst,2400,sawtooth,55,0.1
+  vinyl,Vinyl Crack,3600,triangle,35,0.07
+  laser,Laser,1800,sawtooth,100,0.12
+  coin,Coin,988,square,90,0.15
+  ui_ok,UI OK,660,sine,70,0.18
+  ui_warn,UI Warn,330,triangle,120,0.2
+  ui_err,UI Error,165,square,160,0.16
+  tom_floor,Floor Tom,70,sine,240,0.36
+  perc_wood,Woodblock,980,triangle,55,0.2
+  perc_tabla,Tabla,210,sine,130,0.28
+  fx_whoosh,Whoosh,280,sawtooth,380,0.09
+  fx_impact,Impact,48,sine,300,0.42
+  fx_sparkle,Sparkle,2400,triangle,220,0.08
+  chord_cmaj,C Major,261.63,triangle,320,0.14
+  chord_gmaj,G Major,392,triangle,320,0.13
+  chord_amin,A Minor,220,triangle,320,0.13
+  arp_up,Arp Up,523.25,square,90,0.11
+  arp_down,Arp Down,392,square,90,0.11
+  sub_drop,Sub Drop,36.71,sine,500,0.5
+  tick,Tick,1400,square,18,0.12
+  tock,Tock,900,square,22,0.12
+  notify,Notify,740,sine,110,0.17
+  confirm,Confirm,520,triangle,140,0.16
+
