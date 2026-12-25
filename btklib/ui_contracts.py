@@ -155,7 +155,7 @@ _CAPTURE_CONTROLS = "(root, {selector, exclude, attributes}) => {" + _JS + """
       required: !!el.required, readonly: !!el.readOnly, multiple: !!el.multiple,
       checked: !!el.checked, indeterminate: !!el.indeterminate,
       value: 'value' in el ? el.value : null,
-      options: el.options ? [...el.options].map(o => [o.value, o.selected, o.disabled]) : null,
+      options: el.options ? [...el.options].map(o => [o.value, o.selected, o.matches(':disabled')]) : null,
       files: el.files ? [...el.files].map(f => [f.name, f.type, f.size, f.lastModified]) : null,
       open: el.localName === 'summary' ? !!el.parentElement?.open : null,
       ...Object.fromEntries(attributes.map(name => ['attr:' + name, el.getAttribute(name)]))

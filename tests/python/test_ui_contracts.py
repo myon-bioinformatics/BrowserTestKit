@@ -337,7 +337,7 @@ def test_native_controls_survive_layout_switch_but_not_state_damage(browsers, br
           <button id="save" type="button" data-act="save">💾 保存</button>
           <input id="name" value="synthetic private draft" required>
           <input id="tick" type="checkbox" checked>
-          <select id="kind"><option value="a" selected>A</option><option value="b">B</option></select>
+          <select id="kind"><option value="a" selected>A</option><optgroup label="Group"><option value="b">B</option></optgroup></select>
           <textarea id="notes" readonly>private fixture</textarea>
           <button id="hidden" hidden type="button">Initially hidden</button>
           <button id="disabled" disabled type="button">Initially disabled</button>
@@ -357,6 +357,9 @@ def test_native_controls_survive_layout_switch_but_not_state_damage(browsers, br
             ("nameField.required=false", "required"),
             ("tick.checked=false", "checked"),
             ("kind.value='b'", "options"),
+            ("kind.options[1].disabled=true", "options"),
+            ("kind.querySelector('optgroup').disabled=true", "options"),
+            ("kind.disabled=true", "enabled"),
             ("notes.readOnly=false", "readonly"),
             ("save.dataset.act='other'", "attr:data-act"),
             ("hidden.hidden=false", "shown"),
@@ -371,6 +374,11 @@ def test_native_controls_survive_layout_switch_but_not_state_damage(browsers, br
                     tick=document.querySelector('#tick'), kind=document.querySelector('#kind'),
                     notes=document.querySelector('#notes'), hidden=document.querySelector('#hidden');
                   eval(script);
+                  if (script.includes('optgroup')) {
+                    // The selected option is unchanged; only B's effective availability changed.
+                    if (kind.value !== 'a' || kind.options[1].disabled || !kind.options[1].matches(':disabled'))
+                      throw new Error('optgroup fixture did not disable its option effectively');
+                  }
                 }""", script)
                 record = uc.compare_native_controls(before)
                 assert record["before"] == 7
