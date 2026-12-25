@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-import btk
+from tests.python._helpers import have_chrome
 from btklib.script_snapshot import compare_scripts, page_snapshot, rendered_scripts
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -26,14 +26,6 @@ def _blueprobe_file() -> Path:
 BLUEPROBE = _blueprobe_file()
 
 
-def _have_chrome() -> bool:
-    try:
-        btk.resolve_chromium()
-        return True
-    except FileNotFoundError:
-        return False
-
-
 def test_compare_scripts_reports_added_count_without_a_verdict():
     changed = compare_scripts(
         {"observation": {"scripts": 4, "duplicate_src_extra": 1, "inline_bytes": 10}},
@@ -45,7 +37,7 @@ def test_compare_scripts_reports_added_count_without_a_verdict():
 
 
 @pytest.mark.browser
-@pytest.mark.skipif(not _have_chrome(), reason="Chromium is required")
+@pytest.mark.skipif(not have_chrome(), reason="Chromium is required")
 def test_rendered_page_includes_script_inserted_by_javascript():
     rendered = rendered_scripts(str(FIXTURE))
     srcs = [row["src"] for row in rendered["records"]]
@@ -65,7 +57,7 @@ def _have_script_observe() -> bool:
 
 
 @pytest.mark.browser
-@pytest.mark.skipif(not _have_chrome() or not _have_script_observe(), reason="Chromium and BlueProbe scripts.observe are required")
+@pytest.mark.skipif(not have_chrome() or not _have_script_observe(), reason="Chromium and BlueProbe scripts.observe are required")
 def test_source_compare_uses_blueprobe_duplicate_src():
     report = page_snapshot(str(FIXTURE), BLUEPROBE)
     assert report["source"]["observation"]["duplicate_src_extra"] == 1

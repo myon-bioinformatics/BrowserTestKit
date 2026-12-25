@@ -8,19 +8,11 @@ from pathlib import Path
 
 import pytest
 
-import btk
+from tests.python._helpers import have_chrome
 from btklib.ellipse_sides import SCHEMA, ellipse_value, inscribed, probe_points
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURE = ROOT / "fixtures" / "ellipse_sides.html"
-
-
-def _have_chrome() -> bool:
-    try:
-        btk.resolve_chromium()
-        return True
-    except FileNotFoundError:
-        return False
 
 
 def test_inscribed_circle_and_ellipse_touch_four_sides_not_corners():
@@ -61,7 +53,7 @@ def test_cli_geom_and_help():
 
 
 @pytest.mark.browser
-@pytest.mark.skipif(not _have_chrome(), reason="needs Chromium")
+@pytest.mark.skipif(not have_chrome(), reason="needs Chromium")
 def test_open_target_passes_and_covered_right_side_fails():
     from btklib.ellipse_sides import check_page
     opened = check_page(str(FIXTURE), "#open", width=800, height=600)

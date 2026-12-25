@@ -10,18 +10,11 @@ from pathlib import Path
 import pytest
 
 import btk
+from tests.python._helpers import have_chrome
 from btklib import mechanical_evidence as mechanical
 from btklib.vendor_sources import cli_args
 
 ROOT = Path(__file__).resolve().parents[2]
-
-
-def _have_chrome() -> bool:
-    try:
-        btk.resolve_chromium()
-        return True
-    except FileNotFoundError:
-        return False
 
 
 def _have_pswb() -> bool:
@@ -33,7 +26,7 @@ def _have_node() -> bool:
 
 
 needs_encode = pytest.mark.skipif(
-    not (_have_chrome() and _have_pswb() and _have_node()),
+    not (have_chrome() and _have_pswb() and _have_node()),
     reason="needs Chromium + PySaiyanWeBoo + Node for mechanical GIF",
 )
 
@@ -41,7 +34,7 @@ needs_encode = pytest.mark.skipif(
 @pytest.mark.browser
 def test_mechanical_browser_lane_has_required_runtime():
     """The CI browser lane must not silently skip the real mechanical path."""
-    assert _have_chrome(), "Chromium/Chrome is required by the mechanical browser lane"
+    assert have_chrome(), "Chromium/Chrome is required by the mechanical browser lane"
     assert _have_pswb(), "PySaiyanWeBoo is required by the mechanical browser lane"
     assert _have_node(), "Node is required by the mechanical browser lane"
 
