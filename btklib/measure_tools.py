@@ -19,7 +19,7 @@ that lab through Chromium. Exit codes: 0 OK; 2 usage or input error.
 """
 from __future__ import annotations
 
-import argparse, base64, html, json, math, os, subprocess, sys, tempfile, time, urllib.parse, urllib.request
+import argparse, base64, contextlib, html, json, math, os, subprocess, sys, tempfile, time, urllib.parse, urllib.request
 from pathlib import Path
 
 import btk
@@ -264,52 +264,15 @@ def write_lab(target: str, out: Path, *, width=800, height=600, shot: Path | Non
     return {"schema": SCHEMA, "path": str(out.resolve()), "page": page_url, "viewport": {"width": width, "height": height}}
 
 
-def _no_sandbox() -> bool:
-    return os.environ.get("BTK_CHROMIUM_NO_SANDBOX") == "1"
-
-
-def _launch_flags(*, headed: bool, width: int, height: int, no_sandbox: bool) -> list[str]:
+def _launch_flags(*, headed: bool, width: int, height: int) -> list[str]:
     chrome_h = height + (120 if headed else 0)
     flags = ["--no-first-run", "--no-default-browser-check", "--disable-background-networking", "--disable-sync",
              f"--window-size={width},{chrome_h}", "--remote-debugging-port=0"]
     if not headed:
         flags[0:0] = ["--headless=new", "--disable-gpu"]
-    if no_sandbox or _no_sandbox():
+    if os.environ.get("BTK_CHROMIUM_NO_SANDBOX") == "1":
         flags.append("--no-sandbox")
     return flags
-
-
-def _wait_devtools(profile_dir: str, proc, timeout_s: float) -> str:
-    port_file = Path(profile_dir) / "DevToolsActivePort"
-    deadline = time.monotonic() + min(timeout_s, 15.0)
-    port = None
-    while time.monotonic() < deadline:
-        if proc.poll() is not None:
-            raise RuntimeError(f"chromium exited early ({proc.returncode})")
-        if port_file.is_file():
-            lines = port_file.read_text(encoding="utf-8", errors="replace").splitlines()
-            if lines and lines[0].strip().isdigit():
-                port = int(lines[0].strip())
-                break
-        time.sleep(0.05)
-    if port is None:
-        raise RuntimeError("timed out waiting for Chromium DevToolsActivePort")
-    ws_url = None
-    while time.monotonic() < deadline and ws_url is None:
-        try:
-            with urllib.request.urlopen(f"http://127.0.0.1:{port}/json/list", timeout=2.0) as resp:
-                targets = json.loads(resp.read().decode("utf-8"))
-            for item in targets:
-                if item.get("type") == "page" and item.get("webSocketDebuggerUrl"):
-                    ws_url = item["webSocketDebuggerUrl"]
-                    break
-        except OSError:
-            pass
-        if ws_url is None:
-            time.sleep(0.05)
-    if ws_url is None:
-        raise RuntimeError("no page target found on Chromium DevTools endpoint")
-    return ws_url
 
 
 def _png_data_url(client) -> str:
@@ -317,61 +280,56 @@ def _png_data_url(client) -> str:
     return "data:image/png;base64," + base64.b64encode(raw).decode("ascii")
 
 
-def open_session(target: str, *, width=800, height=600, headed=False, timeout_s=30.0,
-                 places=None, traces=None, dump=False, hold=False, out: Path | None = None) -> dict:
-    """Inject the overlay into Chromium and optionally place instruments."""
+@contextlib.contextmanager
+def chromium_page(target: str, *, width=800, height=600, headed=False, timeout_s=30.0):
+    """🧭 A fresh Chromium over CDP for ``target`` (a URL, or a local file or folder served on loopback): yields
+    ``(client, proc, url, resolved)`` with the ``width``×``height`` viewport set (headless) or ``url`` already open
+    (headed). The caller navigates; the client, the browser, its profile and the server end on exit."""
     resolved = btk.resolve_chromium()
     page, root = _target_url(target, None)
-    server = btk.serve_static(root) if root is not None else None
-    with (server or _null_serve()) as base:
+    with (btk.serve_static(root) if root is not None else contextlib.nullcontext()) as base:
         url = _page_href(page, base)
         with btk._chromium_profile() as profile_dir:
-            cmd = [resolved["path"], f"--user-data-dir={profile_dir}", *_launch_flags(
-                headed=headed, width=width, height=height, no_sandbox=_no_sandbox())]
-            if not headed:
-                cmd.append("about:blank")
-            else:
-                cmd.append(url)
+            cmd = [resolved["path"], f"--user-data-dir={profile_dir}",
+                   *_launch_flags(headed=headed, width=width, height=height), url if headed else "about:blank"]
             proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                     start_new_session=os.name == "posix")
             client = None
             try:
-                ws_url = _wait_devtools(profile_dir, proc, timeout_s)
-                client = btk._CdpLiteClient(ws_url, timeout_s=timeout_s)
+                client = btk._CdpLiteClient(btk._devtools_ws(profile_dir, proc, timeout_s), timeout_s=timeout_s)
                 if not headed:
                     btk._cdp_viewport(client, width, height)
-                btk._cdp_navigate(client, url, timeout_s=timeout_s)
-                shot = _png_data_url(client)
-                btk._cdp_eval(client, overlay_source())
-                btk._cdp_eval(client, f"window.__btkMeasure.setShot({json.dumps(shot)})")
-                for spec in places or ():
-                    btk._cdp_eval(client, f"window.__btkMeasure.place({json.dumps(spec)})")
-                for spec in traces or ():
-                    btk._cdp_eval(client, "window.__btkMeasure.traceColor({x}, {y}, {tol})".format(
-                        x=int(spec["x"]), y=int(spec["y"]), tol=int(spec.get("tolerance", 0))))
-                if dump or not hold:
-                    snapshot = btk._cdp_eval(client, "window.__btkMeasure.snapshot()")
-                else:
-                    snapshot = _hold(client, proc, timeout_s=timeout_s)
-                view = snapshot.get("viewport") if isinstance(snapshot, dict) else None
-                if not (isinstance(view, dict) and view.get("width") and view.get("height")):
-                    view = {"width": width, "height": height}
-                snapshot = _normalize_snapshot(snapshot, url=url, viewport=(view["width"], view["height"]), resolved=resolved)
-                if out is not None:
-                    Path(out).write_text(json.dumps(snapshot, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-                return snapshot
+                yield client, proc, url, resolved
             finally:
                 if client is not None:
                     client.close()
                 btk._stop_chromium(proc)
 
 
-class _null_serve:
-    def __enter__(self):
-        return None
-
-    def __exit__(self, *exc):
-        return False
+def open_session(target: str, *, width=800, height=600, headed=False, timeout_s=30.0,
+                 places=None, traces=None, dump=False, hold=False, out: Path | None = None) -> dict:
+    """Inject the overlay into Chromium and optionally place instruments."""
+    with chromium_page(target, width=width, height=height, headed=headed, timeout_s=timeout_s) as (client, proc, url, resolved):
+        btk._cdp_navigate(client, url, timeout_s=timeout_s)
+        shot = _png_data_url(client)
+        btk._cdp_eval(client, overlay_source())
+        btk._cdp_eval(client, f"window.__btkMeasure.setShot({json.dumps(shot)})")
+        for spec in places or ():
+            btk._cdp_eval(client, f"window.__btkMeasure.place({json.dumps(spec)})")
+        for spec in traces or ():
+            btk._cdp_eval(client, "window.__btkMeasure.traceColor({x}, {y}, {tol})".format(
+                x=int(spec["x"]), y=int(spec["y"]), tol=int(spec.get("tolerance", 0))))
+        if dump or not hold:
+            snapshot = btk._cdp_eval(client, "window.__btkMeasure.snapshot()")
+        else:
+            snapshot = _hold(client, proc, timeout_s=timeout_s)
+        view = snapshot.get("viewport") if isinstance(snapshot, dict) else None
+        if not (isinstance(view, dict) and view.get("width") and view.get("height")):
+            view = {"width": width, "height": height}
+        snapshot = _normalize_snapshot(snapshot, url=url, viewport=(view["width"], view["height"]), resolved=resolved)
+        if out is not None:
+            Path(out).write_text(json.dumps(snapshot, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        return snapshot
 
 
 def _hold(client, proc, *, timeout_s: float) -> dict:
@@ -509,7 +467,7 @@ def main(argv=None) -> int:
         with tempfile.TemporaryDirectory() as tmp:
             lab = Path(tmp) / "measure.html"
             page, root = _target_url(args.target, None)
-            with (btk.serve_static(root) if root is not None else _null_serve()) as base:
+            with (btk.serve_static(root) if root is not None else contextlib.nullcontext()) as base:
                 page_url = _page_href(page, base)
                 shot_url = None
                 if args.shot is not None:

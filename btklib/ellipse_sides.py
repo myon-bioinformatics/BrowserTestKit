@@ -16,10 +16,10 @@ Exit codes: 0 pass or geometry only; 1 a side miss; 2 usage or input error.
 """
 from __future__ import annotations
 
-import argparse, json, math, os, subprocess, sys
+import argparse, json, math, sys
 
 import btk
-from btklib.measure_tools import _launch_flags, _no_sandbox, _null_serve, _page_href, _target_url, _wait_devtools, parse_size
+from btklib.measure_tools import chromium_page, parse_size
 from btklib.platform_adapter import _positive_box
 
 SCHEMA = "btk-ellipse-sides/1"
@@ -116,41 +116,23 @@ _PROBE_JS = r"""([selector, points]) => {
 
 
 def check_page(target: str, selector: str, *, width=800, height=600, inset=1, timeout_s=30.0) -> dict:
-    resolved = btk.resolve_chromium()
-    page, root = _target_url(target, None)
-    server = btk.serve_static(root) if root is not None else None
-    with (server or _null_serve()) as base:
-        url = _page_href(page, base)
-        with btk._chromium_profile() as profile_dir:
-            cmd = [resolved["path"], f"--user-data-dir={profile_dir}",
-                   *_launch_flags(headed=False, width=width, height=height, no_sandbox=_no_sandbox()),
-                   "about:blank"]
-            proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                                    start_new_session=os.name == "posix")
-            client = None
-            try:
-                client = btk._CdpLiteClient(_wait_devtools(profile_dir, proc, timeout_s), timeout_s=timeout_s)
-                btk._cdp_viewport(client, width, height)
-                btk._cdp_navigate(client, url, timeout_s=timeout_s)
-                measured = btk._cdp_eval(client, f"(() => {{ const el = document.querySelector({json.dumps(selector)}); if (!el) return null; const r = el.getBoundingClientRect(); return {{x:r.x,y:r.y,width:r.width,height:r.height}}; }})()")
-                geometry = inscribed(measured or {"x": 0, "y": 0, "width": 0, "height": 0})
-                if measured is None or geometry["status"] != "observed":
-                    return {"schema": SCHEMA, "url": url, "selector": selector, "status": "unobserved",
-                            "geometry": geometry, "hits": None, "pass": False,
-                            "viewport": {"width": width, "height": height}, "chromium": resolved}
-                points = probe_points(geometry, inset=inset)
-                probed = btk._cdp_eval(client, f"({_PROBE_JS})({json.dumps([selector, points])})")
-                hits = probed["hits"]
-                passed = geometry["sides_touch"] and all(hits[side]["hit"] for side in SIDES)
-                return {"schema": SCHEMA, "url": url, "selector": selector,
-                        "status": "pass" if passed else "fail",
-                        "geometry": geometry, "inset": inset, "hits": hits, "pass": passed,
-                        "viewport": {"width": width, "height": height}, "chromium": resolved,
-                        "failing": [side for side in SIDES if not hits[side]["hit"]]}
-            finally:
-                if client is not None:
-                    client.close()
-                btk._stop_chromium(proc)
+    with chromium_page(target, width=width, height=height, timeout_s=timeout_s) as (client, _proc, url, resolved):
+        btk._cdp_navigate(client, url, timeout_s=timeout_s)
+        measured = btk._cdp_eval(client, f"(() => {{ const el = document.querySelector({json.dumps(selector)}); if (!el) return null; const r = el.getBoundingClientRect(); return {{x:r.x,y:r.y,width:r.width,height:r.height}}; }})()")
+        geometry = inscribed(measured or {"x": 0, "y": 0, "width": 0, "height": 0})
+        if measured is None or geometry["status"] != "observed":
+            return {"schema": SCHEMA, "url": url, "selector": selector, "status": "unobserved",
+                    "geometry": geometry, "hits": None, "pass": False,
+                    "viewport": {"width": width, "height": height}, "chromium": resolved}
+        points = probe_points(geometry, inset=inset)
+        probed = btk._cdp_eval(client, f"({_PROBE_JS})({json.dumps([selector, points])})")
+        hits = probed["hits"]
+        passed = geometry["sides_touch"] and all(hits[side]["hit"] for side in SIDES)
+        return {"schema": SCHEMA, "url": url, "selector": selector,
+                "status": "pass" if passed else "fail",
+                "geometry": geometry, "inset": inset, "hits": hits, "pass": passed,
+                "viewport": {"width": width, "height": height}, "chromium": resolved,
+                "failing": [side for side in SIDES if not hits[side]["hit"]]}
 
 
 def main(argv=None) -> int:

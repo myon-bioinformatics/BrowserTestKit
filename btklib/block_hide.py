@@ -16,12 +16,12 @@ Exit codes: 0 OK or check passed; 1 check failed; 2 usage or input error.
 """
 from __future__ import annotations
 
-import argparse, json, math, os, re, subprocess, sys, time
+import argparse, json, math, re, sys, time
 from pathlib import Path
 
 import btk
 from btklib.element_overlay import overlay_collisions
-from btklib.measure_tools import _launch_flags, _no_sandbox, _null_serve, _page_href, _target_url, _wait_devtools, parse_size
+from btklib.measure_tools import chromium_page, parse_size
 from btklib.platform_adapter import _positive_box, rectangle_agreement
 
 SCHEMA = "btk-block-hide/1"
@@ -102,36 +102,11 @@ def annotate(observation: dict, *, slack: float = 0.5) -> dict:
             "contained": contained, "duplicates": duplicates, "covered_controls": covered, "unset_boxes": skipped}
 
 
-def _session(target: str, *, width: int, height: int, headed: bool, timeout_s: float):
-    resolved = btk.resolve_chromium()
-    page, root = _target_url(target, None)
-    server = btk.serve_static(root) if root is not None else None
-    return resolved, page, root, server
-
-
 def run_page(target: str, action, *, width=800, height=600, headed=False, timeout_s=30.0):
-    resolved, page, root, server = _session(target, width=width, height=height, headed=headed, timeout_s=timeout_s)
-    with (server or _null_serve()) as base:
-        url = _page_href(page, base)
-        with btk._chromium_profile() as profile_dir:
-            cmd = [resolved["path"], f"--user-data-dir={profile_dir}", *_launch_flags(
-                headed=headed, width=width, height=height, no_sandbox=_no_sandbox())]
-            cmd.append(url if headed else "about:blank")
-            proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                                    start_new_session=os.name == "posix")
-            client = None
-            try:
-                ws_url = _wait_devtools(profile_dir, proc, timeout_s)
-                client = btk._CdpLiteClient(ws_url, timeout_s=timeout_s)
-                if not headed:
-                    btk._cdp_viewport(client, width, height)
-                btk._cdp_navigate(client, url, timeout_s=timeout_s)
-                btk._cdp_eval(client, overlay_source())
-                return action(client, proc, url, resolved)
-            finally:
-                if client is not None:
-                    client.close()
-                btk._stop_chromium(proc)
+    with chromium_page(target, width=width, height=height, headed=headed, timeout_s=timeout_s) as (client, proc, url, resolved):
+        btk._cdp_navigate(client, url, timeout_s=timeout_s)
+        btk._cdp_eval(client, overlay_source())
+        return action(client, proc, url, resolved)
 
 
 def observe(client) -> dict:

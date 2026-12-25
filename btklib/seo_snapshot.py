@@ -11,11 +11,11 @@ Exit codes: 0 OK; 2 usage or input error.
 """
 from __future__ import annotations
 
-import argparse, json, os, subprocess, sys
+import argparse, json, sys
 from html.parser import HTMLParser
 
 import btk
-from btklib.measure_tools import _launch_flags, _no_sandbox, _null_serve, _page_href, _target_url, _wait_devtools, parse_size
+from btklib.measure_tools import chromium_page, parse_size
 from btklib.page_text import load as load_html
 
 SCHEMA = "btk-seo-snapshot/1"
@@ -202,32 +202,14 @@ def _document_response(client, navigation, url) -> dict:
 
 
 def rendered_snapshot(target: str, *, width=800, height=600, timeout_s=30.0) -> dict:
-    resolved = btk.resolve_chromium()
-    page, root = _target_url(target, None)
-    server = btk.serve_static(root) if root is not None else None
-    with (server or _null_serve()) as base:
-        url = _page_href(page, base)
-        with btk._chromium_profile() as profile_dir:
-            cmd = [resolved["path"], f"--user-data-dir={profile_dir}",
-                   *_launch_flags(headed=False, width=width, height=height, no_sandbox=_no_sandbox()),
-                   "about:blank"]
-            proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                                    start_new_session=os.name == "posix")
-            client = None
-            try:
-                client = btk._CdpLiteClient(_wait_devtools(profile_dir, proc, timeout_s), timeout_s=timeout_s)
-                btk._cdp_viewport(client, width, height)
-                client.call("Network.enable")
-                navigation = btk._cdp_navigate(client, url, timeout_s=timeout_s)
-                rendered = btk._cdp_eval(client, RENDER_JS)
-                document = _document_response(client, navigation, url)
-                return {"schema": SCHEMA, "kind": "rendered", "chromium": resolved,
-                        "viewport": {"width": width, "height": height},
-                        "document": document, **rendered}
-            finally:
-                if client is not None:
-                    client.close()
-                btk._stop_chromium(proc)
+    with chromium_page(target, width=width, height=height, timeout_s=timeout_s) as (client, _proc, url, resolved):
+        client.call("Network.enable")
+        navigation = btk._cdp_navigate(client, url, timeout_s=timeout_s)
+        rendered = btk._cdp_eval(client, RENDER_JS)
+        document = _document_response(client, navigation, url)
+        return {"schema": SCHEMA, "kind": "rendered", "chromium": resolved,
+                "viewport": {"width": width, "height": height},
+                "document": document, **rendered}
 
 
 def page_snapshot(target: str, *, width=800, height=600, timeout_s=30.0) -> dict:
