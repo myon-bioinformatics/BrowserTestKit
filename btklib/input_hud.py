@@ -24,8 +24,11 @@ import json
 import math
 import re
 import sys
+from itertools import groupby
 from pathlib import Path
 from typing import Any
+
+from btklib.json_structure import parse_toon
 
 SCHEMA = "btk-input-hud/1"
 
@@ -36,101 +39,14 @@ VALID_IME_MODES = ("unknown", "alnum", "hankaku", "zenkaku", "kana")
 VALID_MOUSE_BUTTONS = ("left", "middle", "right")
 VALID_HIT_STATUSES = ("hit", "occluded", "miss")
 
-_KEY_ALIASES: dict[str, str] = {
-    "control": "Ctrl",
-    "ctrl": "Ctrl",
-    "controlormeta": "Ctrl",
-    "primary": "Ctrl",
-    "shift": "Shift",
-    "alt": "Alt",
-    "option": "Alt",
-    "meta": "Meta",
-    "win": "Meta",
-    "super": "Meta",
-    "command": "Meta",
-    "cmd": "Meta",
-    "tab": "Tab",
-    "enter": "Enter",
-    "return": "Enter",
-    "escape": "Esc",
-    "esc": "Esc",
-    " ": "Space",
-    "space": "Space",
-    "spacebar": "Space",
-    "backspace": "BS",
-    "bs": "BS",
-    "delete": "Del",
-    "del": "Del",
-    "arrowup": "Up",
-    "up": "Up",
-    "arrowdown": "Down",
-    "down": "Down",
-    "arrowleft": "Left",
-    "left": "Left",
-    "arrowright": "Right",
-    "right": "Right",
-    "hankaku": "半角",
-    "zenkaku": "半角",
-    "hankakuzenkaku": "半角",
-    "kanji": "半角",
-    "eisu": "英数",
-    "alphanumeric": "英数",
-    "capslock": "英数",
-    "nonconvert": "無変換",
-    "muhenkan": "無変換",
-    "convert": "変換",
-    "henkan": "変換",
-    "home": "Home",
-    "end": "End",
-    "pageup": "PgUp",
-    "pagedown": "PgDn",
-}
-
+# 📜 The key aliases and the keyboard rows (row, key, label, width units) are TOON tables in input_hud.toon,
+# read with Ironmate's parse_toon, as midi_pad_map does.
+_TABLES = parse_toon(Path(__file__).with_name("input_hud.toon").read_text(encoding="utf-8"))
+_KEY_ALIASES: dict[str, str] = _TABLES["key_aliases"]
 # Keyboard rows: (key_id, label, width_units)
-KEYBOARD_ROWS: tuple[tuple[tuple[str, str, float], ...], ...] = (
-    (
-        ("Esc", "Esc", 1.0),
-        ("F1", "F1", 1.0), ("F2", "F2", 1.0), ("F3", "F3", 1.0), ("F4", "F4", 1.0),
-        ("F5", "F5", 1.0), ("F6", "F6", 1.0), ("F7", "F7", 1.0), ("F8", "F8", 1.0),
-        ("F9", "F9", 1.0), ("F10", "F10", 1.0), ("F11", "F11", 1.0), ("F12", "F12", 1.0),
-        ("Del", "Del", 1.2),
-    ),
-    (
-        ("半角", "半角", 1.1),
-        ("1", "1", 1.0), ("2", "2", 1.0), ("3", "3", 1.0), ("4", "4", 1.0), ("5", "5", 1.0),
-        ("6", "6", 1.0), ("7", "7", 1.0), ("8", "8", 1.0), ("9", "9", 1.0), ("0", "0", 1.0),
-        ("-", "-", 1.0), ("BS", "BS", 1.5),
-    ),
-    (
-        ("Tab", "Tab", 1.4),
-        ("Q", "Q", 1.0), ("W", "W", 1.0), ("E", "E", 1.0), ("R", "R", 1.0), ("T", "T", 1.0),
-        ("Y", "Y", 1.0), ("U", "U", 1.0), ("I", "I", 1.0), ("O", "O", 1.0), ("P", "P", 1.0),
-        ("Enter", "Enter", 1.8),
-    ),
-    (
-        ("英数", "英数", 1.6),
-        ("A", "A", 1.0), ("S", "S", 1.0), ("D", "D", 1.0), ("F", "F", 1.0), ("G", "G", 1.0),
-        ("H", "H", 1.0), ("J", "J", 1.0), ("K", "K", 1.0), ("L", "L", 1.0),
-        ("Home", "Home", 1.3), ("End", "End", 1.3),
-    ),
-    (
-        ("Shift", "Shift", 1.9),
-        ("Z", "Z", 1.0), ("X", "X", 1.0), ("C", "C", 1.0), ("V", "V", 1.0), ("B", "B", 1.0),
-        ("N", "N", 1.0), ("M", "M", 1.0), (",", ",", 1.0), (".", ".", 1.0),
-        ("Up", "↑", 1.0), ("PgUp", "PgU", 1.3),
-    ),
-    (
-        ("Ctrl", "Ctrl", 1.4),
-        ("Meta", "◆", 1.1),
-        ("Alt", "Alt", 1.1),
-        ("無変換", "無変換", 1.4),
-        ("Space", "Space", 3.3),
-        ("変換", "変換", 1.3),
-        ("Left", "←", 1.0),
-        ("Down", "↓", 1.0),
-        ("Right", "→", 1.0),
-        ("PgDn", "PgD", 1.0),
-    ),
+KEYBOARD_ROWS: tuple[tuple[tuple[str, str, float], ...], ...] = tuple(
+    tuple((cell["key"], cell["label"], float(cell["units"])) for cell in cells)
+    for _, cells in groupby(_TABLES["keyboard"], key=lambda cell: cell["row"])
 )
 
 

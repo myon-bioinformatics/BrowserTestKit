@@ -5,6 +5,7 @@ import tomllib
 
 import pytest
 
+from btklib.json_structure import parse_toon
 from btklib.vendor_sources import cli_args
 import fleet_check
 
@@ -80,8 +81,7 @@ def test_built_wheel_image_diff_outside_checkout(tmp_path, layout):
         # -S bypasses site packages; only the distribution just installed is visible.
         env = cli_args.build_env({'PYTHONPATH': str(module_path)})
         fixtures = ROOT / 'tests/fixtures/image_diff'
-        import json
-        golden = json.loads((fixtures / 'golden.json').read_text())
+        golden = parse_toon((fixtures / 'golden.toon').read_text(encoding='utf-8'))
         for name, left, right in [('identical', 'identical_a.png', 'identical_b.png'),
                                   ('red_rect', 'red_rect_a.png', 'red_rect_b.png')]:
             result = cli_args.run_cli('btklib.image_diff', fixtures / left, fixtures / right,
