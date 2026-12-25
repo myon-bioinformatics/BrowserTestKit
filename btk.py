@@ -5656,7 +5656,7 @@ def _observe_storage(resolved, client, url) -> dict:
     }
 
 
-def _cdp_eval(client, expression):
+def _cdp_eval(client, expression, label="JS exception"):
     res = client.call("Runtime.evaluate", {
         "expression": expression,
         "returnByValue": True,
@@ -5664,7 +5664,7 @@ def _cdp_eval(client, expression):
     })
     if "exceptionDetails" in res:
         desc = res["exceptionDetails"].get("exception", {}).get("description") or res["exceptionDetails"].get("text")
-        raise RuntimeError(f"JS exception: {desc}")
+        raise RuntimeError(f"{label}: {desc}")
     return res.get("result", {}).get("value")
 
 
@@ -6177,16 +6177,10 @@ def chrome_query(
         f"}})({json.dumps(selector)}, {int(limit)})"
     )
     with _open_cdp_page(executable=executable, no_sandbox=no_sandbox, timeout_s=timeout_s) as (resolved, client):
-        client.call("Emulation.setDeviceMetricsOverride", {
-            "width": int(width), "height": int(height), "deviceScaleFactor": 1, "mobile": False,
-        })
+        _cdp_viewport(client, width, height)
         client.call("Runtime.enable")
         _cdp_navigate(client, url, budget_ms=budget_ms, timeout_s=timeout_s)
-        res = client.call("Runtime.evaluate", {"expression": js, "returnByValue": True})
-        if "exceptionDetails" in res:
-            desc = res["exceptionDetails"].get("exception", {}).get("description") or res["exceptionDetails"].get("text")
-            raise RuntimeError(f"query failed: {desc}")
-        val = res.get("result", {}).get("value") or {}
+        val = _cdp_eval(client, js, "query failed") or {}
         return {
             **resolved,
             "target": url,
@@ -6240,16 +6234,10 @@ def chrome_style(
         f"}})({json.dumps(selector)}, {json.dumps(prop_list)}, {int(limit)})"
     )
     with _open_cdp_page(executable=executable, no_sandbox=no_sandbox, timeout_s=timeout_s) as (resolved, client):
-        client.call("Emulation.setDeviceMetricsOverride", {
-            "width": int(width), "height": int(height), "deviceScaleFactor": 1, "mobile": False,
-        })
+        _cdp_viewport(client, width, height)
         client.call("Runtime.enable")
         _cdp_navigate(client, url, budget_ms=budget_ms, timeout_s=timeout_s)
-        res = client.call("Runtime.evaluate", {"expression": js, "returnByValue": True})
-        if "exceptionDetails" in res:
-            desc = res["exceptionDetails"].get("exception", {}).get("description") or res["exceptionDetails"].get("text")
-            raise RuntimeError(f"style failed: {desc}")
-        val = res.get("result", {}).get("value") or {}
+        val = _cdp_eval(client, js, "style failed") or {}
         return {
             **resolved,
             "target": url,
@@ -6291,8 +6279,7 @@ def chrome_perf(
         _cdp_navigate(client, url, budget_ms=budget_ms, timeout_s=timeout_s)
         metrics_raw = client.call("Performance.getMetrics").get("metrics", [])
         metrics = {m["name"]: m["value"] for m in metrics_raw if "name" in m and "value" in m}
-        res = client.call("Runtime.evaluate", {"expression": js, "returnByValue": True})
-        timing = res.get("result", {}).get("value") or {}
+        timing = _cdp_eval(client, js, "perf failed") or {}
         return {
             **resolved,
             "target": url,
@@ -6343,11 +6330,7 @@ def chrome_links(
     with _open_cdp_page(executable=executable, no_sandbox=no_sandbox, timeout_s=timeout_s) as (resolved, client):
         client.call("Runtime.enable")
         _cdp_navigate(client, url, budget_ms=budget_ms, timeout_s=timeout_s)
-        res = client.call("Runtime.evaluate", {"expression": js, "returnByValue": True})
-        if "exceptionDetails" in res:
-            desc = res["exceptionDetails"].get("exception", {}).get("description") or res["exceptionDetails"].get("text")
-            raise RuntimeError(f"links failed: {desc}")
-        val = res.get("result", {}).get("value") or {}
+        val = _cdp_eval(client, js, "links failed") or {}
         items = val.get("items", [])
         return {
             **resolved,
@@ -6405,11 +6388,7 @@ def chrome_forms(
     with _open_cdp_page(executable=executable, no_sandbox=no_sandbox, timeout_s=timeout_s) as (resolved, client):
         client.call("Runtime.enable")
         _cdp_navigate(client, url, budget_ms=budget_ms, timeout_s=timeout_s)
-        res = client.call("Runtime.evaluate", {"expression": js, "returnByValue": True})
-        if "exceptionDetails" in res:
-            desc = res["exceptionDetails"].get("exception", {}).get("description") or res["exceptionDetails"].get("text")
-            raise RuntimeError(f"forms failed: {desc}")
-        val = res.get("result", {}).get("value") or {}
+        val = _cdp_eval(client, js, "forms failed") or {}
         return {**resolved, "target": url, **val}
 
 
@@ -6446,11 +6425,7 @@ def chrome_meta(
     with _open_cdp_page(executable=executable, no_sandbox=no_sandbox, timeout_s=timeout_s) as (resolved, client):
         client.call("Runtime.enable")
         _cdp_navigate(client, url, budget_ms=budget_ms, timeout_s=timeout_s)
-        res = client.call("Runtime.evaluate", {"expression": js, "returnByValue": True})
-        if "exceptionDetails" in res:
-            desc = res["exceptionDetails"].get("exception", {}).get("description") or res["exceptionDetails"].get("text")
-            raise RuntimeError(f"meta failed: {desc}")
-        val = res.get("result", {}).get("value") or {}
+        val = _cdp_eval(client, js, "meta failed") or {}
         return {**resolved, "target": url, **val}
 
 
@@ -6498,11 +6473,7 @@ def chrome_media(
     with _open_cdp_page(executable=executable, no_sandbox=no_sandbox, timeout_s=timeout_s) as (resolved, client):
         client.call("Runtime.enable")
         _cdp_navigate(client, url, budget_ms=budget_ms, timeout_s=timeout_s)
-        res = client.call("Runtime.evaluate", {"expression": js, "returnByValue": True})
-        if "exceptionDetails" in res:
-            desc = res["exceptionDetails"].get("exception", {}).get("description") or res["exceptionDetails"].get("text")
-            raise RuntimeError(f"media failed: {desc}")
-        val = res.get("result", {}).get("value") or {}
+        val = _cdp_eval(client, js, "media failed") or {}
         return {**resolved, "target": url, **val}
 
 
@@ -6538,11 +6509,7 @@ def chrome_fonts(
     with _open_cdp_page(executable=executable, no_sandbox=no_sandbox, timeout_s=timeout_s) as (resolved, client):
         client.call("Runtime.enable")
         _cdp_navigate(client, url, budget_ms=budget_ms, timeout_s=timeout_s)
-        res = client.call("Runtime.evaluate", {"expression": js, "returnByValue": True, "awaitPromise": True})
-        if "exceptionDetails" in res:
-            desc = res["exceptionDetails"].get("exception", {}).get("description") or res["exceptionDetails"].get("text")
-            raise RuntimeError(f"fonts failed: {desc}")
-        val = res.get("result", {}).get("value") or {}
+        val = _cdp_eval(client, js, "fonts failed") or {}
         return {**resolved, "target": url, **val}
 
 
@@ -6633,12 +6600,7 @@ def chrome_probe(
                 "   return Promise.reject(new TypeError('btk: injected fetch failure')); }"
                 "  return real.apply(this, arguments); }; })()")})
         _cdp_navigate(client, url, budget_ms=budget_ms, timeout_s=timeout_s)
-        res = client.call("Runtime.evaluate", {"expression": f"{js}({args})", "returnByValue": True,
-                                               "awaitPromise": True})
-        if "exceptionDetails" in res:
-            desc = res["exceptionDetails"].get("exception", {}).get("description") or res["exceptionDetails"].get("text")
-            raise RuntimeError(f"{kind} failed: {desc}")
-        val = res.get("result", {}).get("value") or {}
+        val = _cdp_eval(client, f"{js}({args})", f"{kind} failed") or {}
         return {**resolved, "target": url, "kind": kind, **val}
 
 
