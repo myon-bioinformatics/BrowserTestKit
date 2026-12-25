@@ -1035,16 +1035,15 @@ def test_scheduled_revision_is_shared_by_all_existing_ci_producers():
                  "stdlib", "development-floor"):
         producer = jobs[name]
         assert "follow-main" in producer["needs"]
-        reject = _step(producer, "Reject missing or mismatched scheduled checkout")
-        assert "needs.follow-main.outputs.result-commit-sha == ''" in reject["if"]
-        assert "steps.checkout.outputs.commit != needs.follow-main.outputs.result-commit-sha" in reject["if"]
-        assert reject["run"] == "exit 1"
+        # 🕒 The parent's shared action refuses a missing or other commit/tree, right after the checkout.
+        verify = _step(producer, "Verify scheduled checkout tree")
+        assert verify == {"name": "Verify scheduled checkout tree", "if": "github.event_name == 'schedule'",
+                          "uses": "myon-bioinformatics/myon-bioinformatics/.github/actions/scheduled-checkout@main",
+                          "with": {"commit-sha": "${{ needs.follow-main.outputs.result-commit-sha }}",
+                                   "tree-sha": "${{ needs.follow-main.outputs.result-tree-sha }}"}}
         actual = next(step for step in producer["steps"] if step.get("id") == "checkout")
         assert actual["with"]["ref"] == ref
-    for name in ("python", "stdlib"):
-        tree = _step(jobs[name], "Verify scheduled checkout tree")
-        assert tree["env"]["EXPECTED_TREE"] == "${{ needs.follow-main.outputs.result-tree-sha }}"
-        assert tree["run"] == """git diff --exit-code "$EXPECTED_TREE" 'HEAD^{tree}'"""
+        assert producer["steps"].index(verify) == producer["steps"].index(actual) + 1
     for name in ("python", "vendor-locked", "python-browser", "python-browser-optional", "node-browserless", "node"):
         assert "needs.follow-main.outputs.result-commit-sha != github.sha" in jobs[name]["if"]
     for name in ("python-browser", "python-browser-optional", "node"):
