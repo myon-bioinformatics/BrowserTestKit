@@ -21,6 +21,7 @@ from btk import serve_static
 from btklib.vendor_sources import cli_args
 from btklib import btk_events
 from btklib import evidence_board
+from btklib.json_structure import parse_toon
 from btklib.xml_structure import parse_xml_element
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -2547,7 +2548,7 @@ def test_keyboard_interrupt_is_reported_as_interrupted_at_session_finish(tmp_pat
 # ═══ · browser test kit image diff ═══════════════════════════════════════════════════════════════════════
 
 FIXTURES = ROOT / "tests" / "fixtures" / "image_diff"
-GOLDEN = json.loads((FIXTURES / "golden.json").read_text(encoding="utf-8"))
+GOLDEN = parse_toon((FIXTURES / "golden.toon").read_text(encoding="utf-8"))
 BROWSER_TEST_KIT_IMAGE_DIFF_SCRIPT = ROOT / "btklib" / "image_diff.py"
 from btklib import image_backend, image_diff
 pillow_min = image_backend.load_backend()

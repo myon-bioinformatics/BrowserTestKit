@@ -358,10 +358,6 @@ STEP_ACTIONS = {
 }
 ACT_ACTIONS = set(STEP_ACTIONS) | {"wait_for_timeout"}
 VALUE_ACTIONS = {"type", "fill", "select"}
-LOCATOR_ACTIONS = {
-    "click", "dblclick", "rightclick", "hover", "scroll-into-view", "clear",
-    "focus", "blur", "check", "uncheck", "submit", "tap", "long-press", "swipe", "touch-scroll",
-}
 TAP_NEEDS_TOUCH = "tap needs a hasTouch context; a mouse click was not substituted"
 KEY_MODIFIERS = {"Primary", "Control", "Ctrl", "Meta", "Command", "Alt", "Shift", "ControlOrMeta"}
 PAGE_LOAD_STATES = {"load", "domcontentloaded", "networkidle", "commit"}
@@ -369,7 +365,6 @@ LOCATOR_STATES = {"attached", "detached", "visible", "hidden"}
 ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 VIEWPORT_RE = re.compile(r"^([1-9][0-9]{0,4})x([1-9][0-9]{0,4})$")
 MAX_STEPS = 64
-ACT_TEXT_ACTIONS = {"fill", "press", "select", "goto"}
 MAX_VALUE_CHARS = 65536
 # Stagehand quietWait (packages/integrations/core/src/facade/runtime.ts): past "loading",
 # then 400 ms with no DOM mutation, polled every 100 ms. A timeout is quiet:false.
@@ -3716,19 +3711,6 @@ def _side(left_shadow, right_shadow, key):
 
 def dumps(payload: dict) -> str:
     return json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
-
-
-# Ported from Stagehand's sanitizeErrorMessage (packages/integrations/core/src/harness/redact.ts).
-# Playwright exception text can carry URLs with keys, bearer tokens, or provider keys.
-REDACTIONS = (
-    (re.compile(r"([?&](?:signingKey|apiKey|api_key|token|key)=)[^&\s\"']+", re.IGNORECASE), r"\1[redacted]"),
-    (re.compile(r"\b(sk-[A-Za-z0-9_-]{6})[A-Za-z0-9_-]+"), r"\1[redacted]"),
-    (re.compile(r"\b(bb_(?:live|test)_[A-Za-z0-9]{4})[A-Za-z0-9_-]+"), r"\1[redacted]"),
-    (re.compile(r"\bAIza[0-9A-Za-z_-]{30,}"), "AIza[redacted]"),
-    (re.compile(r"\b(Bearer\s+)[A-Za-z0-9._~+/=-]{8,}", re.IGNORECASE), r"\1[redacted]"),
-)
-
-
 
 
 # Ported from Playwright's resolveSmartModifierString (packages/playwright-core/src/server/input.ts).
