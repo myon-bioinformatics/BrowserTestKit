@@ -59,9 +59,6 @@ from btklib import btk_events
 
 SOURCE = "pytest-btk-events"
 
-# Report phases that can end a test without a "call" phase ever running.
-_TERMINAL_NONCALL_OUTCOMES = {"failed": "error", "skipped": "skipped"}
-
 
 def pytest_addoption(parser: Any) -> None:
     group = parser.getgroup("btk-events", "btk-event/1 JSONL recording (opt-in)")

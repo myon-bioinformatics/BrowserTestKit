@@ -10,20 +10,13 @@ from pathlib import Path
 import pytest
 
 import btk
+from tests.python._helpers import have_chrome
 from btklib.block_hide import SCHEMA, annotate, judge_display, overlay_source
 from btklib.kagebunshin import worker_budget
 from btklib.platform_adapter import rectangle_agreement
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURE = ROOT / "fixtures" / "block_hide.html"
-
-
-def _have_chrome() -> bool:
-    try:
-        btk.resolve_chromium()
-        return True
-    except FileNotFoundError:
-        return False
 
 
 def test_annotate_reports_overlap_duplicates_and_unset_zero_area():
@@ -72,7 +65,7 @@ def test_cli_help_and_overlay_source():
 
 
 @pytest.mark.browser
-@pytest.mark.skipif(not _have_chrome(), reason="needs Chromium")
+@pytest.mark.skipif(not have_chrome(), reason="needs Chromium")
 def test_scan_hides_cover_and_restores_save_hit():
     from btklib.block_hide import scan_page
     report = scan_page(str(FIXTURE), width=800, height=600)
@@ -148,7 +141,7 @@ def test_judge_display_uses_tolerance_and_leaves_unset_ratios():
 
 
 @pytest.mark.browser
-@pytest.mark.skipif(not _have_chrome(), reason="needs Chromium")
+@pytest.mark.skipif(not have_chrome(), reason="needs Chromium")
 def test_check_hide_add_predicted_and_expected_coordinates():
     from btklib.block_hide import check_page
 
@@ -294,7 +287,7 @@ def _run_check_case(case):
 
 
 @pytest.mark.browser
-@pytest.mark.skipif(not _have_chrome(), reason="needs Chromium")
+@pytest.mark.skipif(not have_chrome(), reason="needs Chromium")
 def test_cdp_boxes_hits_and_restore_match_the_check():
     from btklib.block_hide import add_tag, hide_selector, mark_boxes, measure, restore, run_page
 
@@ -355,7 +348,7 @@ def test_cdp_boxes_hits_and_restore_match_the_check():
 
 
 @pytest.mark.browser
-@pytest.mark.skipif(not _have_chrome(), reason="needs Chromium")
+@pytest.mark.skipif(not have_chrome(), reason="needs Chromium")
 def test_parallel_chromium_checks_match_serial_receipts():
     workers = min(4, worker_budget(), len(CHECK_CASES))
     assert workers >= 2
@@ -372,7 +365,7 @@ def test_parallel_chromium_checks_match_serial_receipts():
 
 
 @pytest.mark.browser
-@pytest.mark.skipif(not _have_chrome(), reason="needs Chromium")
+@pytest.mark.skipif(not have_chrome(), reason="needs Chromium")
 def test_cli_check_exit_codes_follow_the_display_case():
     passed = _cli_check("--hide", "#cover", "--watch", "#save")
     assert passed.returncode == 0

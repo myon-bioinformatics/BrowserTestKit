@@ -17,7 +17,6 @@ Exit codes: 0 pass or geometry only; 1 a side miss; 2 usage or input error.
 from __future__ import annotations
 
 import argparse, json, math, os, subprocess, sys
-from pathlib import Path
 
 import btk
 from btklib.measure_tools import _launch_flags, _no_sandbox, _null_serve, _page_href, _target_url, _wait_devtools, parse_size

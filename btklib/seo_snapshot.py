@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import argparse, json, os, subprocess, sys
 from html.parser import HTMLParser
-from pathlib import Path
 
 import btk
 from btklib.measure_tools import _launch_flags, _no_sandbox, _null_serve, _page_href, _target_url, _wait_devtools, parse_size
