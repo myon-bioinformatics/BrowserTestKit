@@ -1358,10 +1358,8 @@ def test_step_and_budget_checks():
     assert shots[0]["hold"] == 900 and eg.static_frames(shots) == 1 + 1 + 6 + 1
 
 
-# Not on WebKit: one more test item in the WebKit lane (-n auto) starved test_layout_checkpoint's 300 ms frame window three runs
-# in a row (51777285658 / 51779209445 / 51783681690); it passed there in each of those runs before being taken out.
 @pytest.mark.browser
-@pytest.mark.parametrize("browser_name", ["chromium", "firefox"])
+@pytest.mark.parametrize("browser_name", ["chromium", "firefox", "webkit"])
 def test_action_frames_mark_their_own_target(browser_name):
     """🔲 A click / fill / select frame marks its target where it is after the step; a target that is gone is not marked."""
     from playwright.sync_api import sync_playwright
