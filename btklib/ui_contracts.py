@@ -9,6 +9,18 @@ Library (the caller owns Playwright, the browser context and the Page; nothing i
     records = run(page, [{"contract": "tabs"},
                          {"gesture": "swipe:css:.row", "alternative": "click:role:button[name=削除]"}])
 
+For a layout-only switch, capture and compare the same native control nodes (not their
+DOM order). The snapshot is browser-side and the result names differences without
+recording input values. Keep actual save/model checks separate:
+
+    before = capture_native_controls(page.locator("#workshop"), exclude=".design-picker",
+                                     attributes=("data-act", "data-param"))
+    try:
+        page.locator(".design-picker select").select_option("compact")
+        assert compare_native_controls(before)["ok"]
+    finally:
+        before.dispose()
+
 Contracts (one `ui-contract/1` record each): dialog, drawer, disclosure, tabs, gesture.
 Each is judged on the state right after each action. Nothing waits for, samples, or
 compares transitions, so animations neither help nor hurt. A control that only
@@ -126,6 +138,82 @@ _CLOSE = "([d, o]) => {" + _JS + """
   return named || null;
 }"""
 _USABLE = "(el) => {" + _JS + " return {shown: shown(el), usable: usable(el)}; }"
+
+# Keep the snapshot in a browser-side closure, not a receipt containing customer field values.
+_NATIVE_CONTROLS = "button, input, select, textarea, a[href], summary"
+_CONTROL_ATTRIBUTES = (
+    "id", "name", "type", "role", "aria-label", "aria-controls", "aria-expanded", "aria-pressed",
+    "href", "download", "accept", "min", "max", "step", "pattern", "minlength", "maxlength",
+    "form", "formaction", "formmethod", "formtarget", "tabindex", "data-testid",
+)
+_CAPTURE_CONTROLS = "(root, {selector, exclude, attributes}) => {" + _JS + """
+  const nodes = () => (root.isConnected ? [...(root.matches(selector) ? [root] : []),
+      ...root.querySelectorAll(selector)] : []).filter(el => !exclude || !el.closest(exclude));
+  const state = el => ({
+      shown: shown(el), usable: usable(el),
+      enabled: !el.matches(':disabled') && !el.closest('[aria-disabled="true"]'),
+      required: !!el.required, readonly: !!el.readOnly, multiple: !!el.multiple,
+      checked: !!el.checked, indeterminate: !!el.indeterminate,
+      value: 'value' in el ? el.value : null,
+      options: el.options ? [...el.options].map(o => [o.value, o.selected, o.disabled]) : null,
+      files: el.files ? [...el.files].map(f => [f.name, f.type, f.size, f.lastModified]) : null,
+      open: el.localName === 'summary' ? !!el.parentElement?.open : null,
+      ...Object.fromEntries(attributes.map(name => ['attr:' + name, el.getAttribute(name)]))
+  });
+  const before = new Map(nodes().map(el => [el, {state: state(el), form: el.form}]));
+  if (!before.size) throw new Error('no scoped native controls');
+  return () => {
+      const after = new Set(nodes()), changes = [];
+      let index = 0, added = 0;
+      for (const [el, saved] of before) {
+          let fields;
+          if (!after.has(el)) fields = ['missing'];
+          else {
+              const current = state(el);
+              fields = Object.keys(saved.state).filter(k => JSON.stringify(saved.state[k]) !== JSON.stringify(current[k]));
+              if (saved.form !== el.form) fields.push('form_owner');
+          }
+          if (fields.length) changes.push({index, fields});
+          index++;
+      }
+      for (const el of after) if (!before.has(el)) added++;
+      return {ok: root.isConnected && !added && !changes.length, before: before.size,
+              after: after.size, added, changes};
+  };
+}"""
+
+
+def capture_native_controls(scope, *, exclude=None, attributes=()):
+    """Capture one rendered scope using its Playwright Locator (also works inside a frame).
+
+    Exclude a design chooser or a region whose operation legitimately changes with mode;
+    supply application operation attribute names in addition to the native defaults.
+    Hidden/disabled controls are inventoried too. Keep the returned JSHandle only for the
+    same page and dispose it after comparisons. Raw input values never leave the page.
+    """
+    if scope.count() != 1:
+        raise ValueError("native control scope must match exactly one element")
+    if exclude is not None and (not isinstance(exclude, str) or not exclude.strip()):
+        raise ValueError("native control exclusion must be a nonempty CSS selector")
+    if not isinstance(attributes, (list, tuple)) or any(
+        not isinstance(name, str) or not re.fullmatch(r"[a-zA-Z_:][a-zA-Z0-9_.:-]*", name) for name in attributes
+    ):
+        raise ValueError("native control attributes must be attribute names")
+    return scope.evaluate_handle(_CAPTURE_CONTROLS, {
+        "selector": _NATIVE_CONTROLS, "exclude": exclude,
+        "attributes": list(dict.fromkeys((*_CONTROL_ATTRIBUTES, *attributes))),
+    })
+
+
+def compare_native_controls(snapshot):
+    """Return identity/state differences, with only field names and indices, not input values.
+
+    DOM order and coordinates may change. Same node references, effective availability,
+    native operation attributes, values, option and form state must be retained.
+    This does not replace hit testing or application-specific save/model checks.
+    """
+    return snapshot.evaluate("compare => compare()")
+
 # Two forms of tabs: ARIA (tablist/tab/tabpanel, aria-controls) and radio tabs (radios sharing a name, each with a
 # label, and the container's other element children as the panels in the same order; they work with no script).
 _TABS = "(tl, panelSelector) => {" + _JS + """
