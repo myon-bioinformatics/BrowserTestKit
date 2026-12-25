@@ -1,0 +1,8 @@
+[7:]{returncode,stdout,stderr}:
+  identical: 0,"size=(100, 50) changed=0 ratio=0.0 bbox=None max_delta=0 same_size=True differs=False",""
+  red_rect: 1,"size=(100, 50) changed=50 ratio=0.01 bbox=(20, 10, 30, 15) max_delta=255 same_size=True differs=True",""
+  clip_exclude: 0,"size=(20, 50) changed=0 ratio=0.0 bbox=None max_delta=0 same_size=True differs=False",""
+  viewport: 0,"size=(780, 120) changed=0 ratio=0.0 bbox=None max_delta=0 same_size=True differs=False",""
+  tol5: 0,"size=(2, 1) changed=0 ratio=0.0 bbox=None max_delta=5 same_size=True differs=False",""
+  tol4: 1,"size=(2, 1) changed=1 ratio=0.5 bbox=(0, 0, 1, 1) max_delta=5 same_size=True differs=True",""
+  diff_size: 1,"size_a=(10, 10) size_b=(11, 10) same_size=False differs=True",""
