@@ -2583,7 +2583,7 @@ FIXTURES = ROOT / "tests" / "fixtures" / "image_diff"
 GOLDEN = parse_toon((FIXTURES / "golden.toon").read_text(encoding="utf-8"))
 BROWSER_TEST_KIT_IMAGE_DIFF_SCRIPT = ROOT / "btklib" / "image_diff.py"
 from btklib import image_backend, image_diff
-png = image_backend.load_backend()
+png_module = image_backend.load_backend()
 
 
 def run_image_diff(*argv: str) -> cli_args.CliResult:
@@ -2866,7 +2866,7 @@ def test_negative_clip_coordinate_exit_two():
 @pytest.mark.parametrize("channel", range(4), ids=["red", "green", "blue", "alpha"])
 @pytest.mark.parametrize("tolerance,changed", [(4, 1), (5, 0), (6, 0)])
 def test_each_rgba_channel_tolerance_metrics(channel, tolerance, changed):
-    base = png.Image.new("RGBA", (2, 1), (100, 100, 100, 100))
+    base = png_module.Image.new("RGBA", (2, 1), (100, 100, 100, 100))
     altered = base.copy()
     pixel = [100, 100, 100, 100]
     pixel[channel] += 5
@@ -2923,7 +2923,7 @@ def test_vendored_png_matches_lock() -> None:
     assert entry["ref"] == "main"  # 🔁 own sources follow main
 
 def _tiny_png(width, height, color):
-    return png.Image.new("RGBA", (width, height), color)
+    return png_module.Image.new("RGBA", (width, height), color)
 
 
 def test_side_by_side_svg_puts_the_same_labels_on_both_panels():
