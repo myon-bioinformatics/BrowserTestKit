@@ -1358,6 +1358,38 @@ def test_step_and_budget_checks():
     assert shots[0]["hold"] == 900 and eg.static_frames(shots) == 1 + 1 + 6 + 1
 
 
+@pytest.mark.browser
+@pytest.mark.parametrize("browser_name", ["chromium", "firefox", "webkit"])
+def test_action_frames_mark_their_own_target(browser_name):
+    """🔲 A click / fill / select frame marks its target where it is after the step; a target that is gone is not marked."""
+    from playwright.sync_api import sync_playwright
+    with sync_playwright() as pw:
+        browser = getattr(pw, browser_name).launch()
+        page = browser.new_page(viewport={"width": 400, "height": 300})
+        page.set_content("<button id=b style='position:absolute;left:40px;top:50px;width:120px;height:30px'>go</button>"
+                         "<input id=i style='position:absolute;left:40px;top:120px'><select id=s style='position:absolute;left:40px;top:180px'>"
+                         "<option>a<option>b</select><button id=gone onclick='this.remove()'>x</button><p id=hid hidden>h</p>")
+        marks = "() => [...document.querySelectorAll('svg[data-btk-frame=once]')].map(e => e.outerHTML)"
+        for step, selector in (({"click": "#b"}, "#b"), ({"fill": ["#i", "abc"]}, "#i"), ({"select": ["#s", "b"]}, "#s")):
+            eg.clear_frame(page)
+            eg.run_step(page, step)
+            assert eg.mark_action(page, step) is True
+            drawn, box = page.evaluate(marks), page.locator(selector).bounding_box()
+            assert len(drawn) == 1 and "#e53935" in drawn[0] and "<rect" in drawn[0]             # the 🔲 default: one red rect
+            rect = page.evaluate("() => { const r = document.querySelector('svg[data-btk-frame] rect').getBoundingClientRect();"
+                                 " return [r.left, r.top, r.right, r.bottom] }")
+            assert rect[0] <= box["x"] and rect[1] <= box["y"] and rect[2] >= box["x"] + box["width"] and rect[3] >= box["y"] + box["height"]
+            assert page.evaluate("() => getComputedStyle(document.querySelector('svg[data-btk-frame]')).pointerEvents") == "none"
+        eg.clear_frame(page)
+        assert page.evaluate(marks) == []                                  # the next step starts without it
+        eg.run_step(page, {"click": "#gone"})
+        assert eg.mark_action(page, {"click": "#gone"}) is False and page.evaluate(marks) == []      # gone: nothing to mark
+        assert eg.mark_action(page, {"click": "#hid"}) is False and page.evaluate(marks) == []       # hidden: unknown place, no mark
+        for other in ({"scroll": 0}, {"wait": 1}, {"press": "Tab"}, {"eval": "1"}):
+            assert eg.mark_action(page, other) is False and page.evaluate(marks) == []
+        browser.close()
+
+
 def test_frame_step_checks_marks():
     mark = {"selector": "#x", "shape": "rect", "color": "#e53935", "width": 4, "pad": 8, "label": None, "number": None, "spotlight": False}
     assert eg.check_step({"frame": "#x"})["frame"] == {"marks": [mark], "keep": False}
