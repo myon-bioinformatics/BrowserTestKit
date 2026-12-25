@@ -460,7 +460,7 @@ Replay that fixture from a checkout (exit code 1 is expected for the injected fa
 
 ```bash
 uv run --locked --no-dev --group browser-test --group pages python -m btklib.evidence_gif \
-  test-results/layout-pulse.gif --serve fixtures --plan fixtures/layout-pulse-plan.json \
+  test-results/layout-pulse.gif --serve fixtures --plan fixtures/layout-pulse-plan.toon \
   --width 392 --height 848
 ```
 

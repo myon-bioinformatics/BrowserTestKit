@@ -1894,6 +1894,28 @@ def _plan(tmp_path, shots):
     return path
 
 
+def test_plan_reads_toon_and_json_receipts(tmp_path, monkeypatch):
+    """📜 --plan takes a hand-written TOON plan; a JSON plan or receipt (CI passes receipts back) reads the same."""
+    from btklib import mechanical_evidence as me
+    toon = ROOT / "fixtures" / "layout-pulse-plan.toon"
+    receipt = tmp_path / "receipt.json"
+    receipt.write_text(json.dumps({"schema": "btk-evidence-gif/2", "plan": me.parse_json_or_toon(toon.read_text("utf-8"))}), encoding="utf-8")
+    seen = []
+
+    def record(out, shots, **options):
+        seen.append((shots, options.get("plan")))
+        raise RuntimeError("recorded")
+    monkeypatch.setattr(eg, "record", record)
+    monkeypatch.setattr(me, "record", record)
+    for plan in (toon, _plan(tmp_path, json.loads(receipt.read_text("utf-8"))["plan"]), receipt):
+        with pytest.raises(SystemExit):
+            eg.main([str(tmp_path / "a.gif"), "--plan", str(plan)])
+        assert me.main([str(tmp_path / "m.gif"), "--plan", str(plan)]) == 1
+    assert len(seen) == 6 and all(raw == seen[0][1] for _, raw in seen[2::2])
+    assert seen[0][1][0]["steps"][1] == {"layout": {"selectors": ["#a", "#b"], "duration_ms": 350}}
+    assert all(shots[0]["label"] == "100 ms partial cover" and shots[0]["url"] == "/layout-pulse.html" for shots, _ in seen)
+
+
 # ═══ · jsonl digest ══════════════════════════════════════════════════════════════════════════════════════
 
 SCRIPT = ROOT / "btklib" / "jsonl_digest.py"
@@ -3316,10 +3338,10 @@ def test_layout_records_recovered_100ms_overlap(tmp_path):
     # the runner. Keep it with the CI evidence so the receipt can be replayed.
     demo = Path(os.environ.get("BTK_LAYOUT_DEMO_DIR", tmp_path)).resolve() / "pulse"
     demo.mkdir(parents=True, exist_ok=True)
-    for name in ("layout-pulse.html", "layout-pulse-plan.json"):
+    for name in ("layout-pulse.html", "layout-pulse-plan.toon"):
         (demo / name).write_bytes((ROOT / "fixtures" / name).read_bytes())
     out = demo / "pulse.gif"
-    assert eg.main([str(out), "--serve", str(demo), "--plan", str(demo / "layout-pulse-plan.json"),
+    assert eg.main([str(out), "--serve", str(demo), "--plan", str(demo / "layout-pulse-plan.toon"),
                     "--width", "392", "--height", "848", "--max-frames", "1"]) == 1
     receipt = json.loads(out.with_suffix(".json").read_text(encoding="utf-8"))
     shot, = receipt["shots"]
