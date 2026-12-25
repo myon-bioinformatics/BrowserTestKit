@@ -17,7 +17,9 @@ from (or the recorded repository's) when that repository exists, else the PyPI n
 
 A shot is ``label|url|WIDTHxHEIGHT`` or, in a ``--plan`` (📜 TOON or JSON), ``{"label", "url", "viewport", "steps", "hold", "allow"}``. A step is
 ``{"click": sel}``, ``{"fill": [sel, text]}``, ``{"select": [sel, value]}``, ``{"press": key}``, ``{"scroll": y}``, ``{"wait": ms}``,
-``{"eval": js}`` (each adds a frame showing what it did), and steps that shape the GIF itself:
+``{"eval": js}`` (each adds a frame showing what it did), and steps that shape the GIF itself. 🔲 A click / fill / select
+frame marks its target by itself with the 🔲 default (a red rect, where the element is after the step; nothing when it is gone or
+hidden), so every plan shows where each step landed without writing a ``frame``; ``--no-mark-actions`` records without it.
 
 * 🔲 ``{"frame": sel}`` or ``{"frame": {"selector": sel, "shape": "rect", "color": "#e53935", "width": 4, "pad": 8, "keep": false}}``
   — one frame with the element marked by a coloured shape (``rect`` / ``ellipse`` / ``triangle`` around it, ``arrow``
@@ -114,6 +116,7 @@ import btk
 
 SCHEMA = "btk-evidence-gif/2"
 STEP_KEYS = ("click", "fill", "select", "press", "scroll", "wait", "eval", "record", "zoom", "frame", "overlay", "pointer", "layout")
+ACTION_MARKS = ("click", "fill", "select")  # 🔲 steps whose frame marks its own target (mark_action)
 FRAME_MARK = "data-btk-frame"         # the overlay's attribute: what clear_frame removes
 CAPTURE_FRAME = "btk-capture"         # 🎬 the name of the iframe that holds PySaiyanWeBoo's capture overlay
 DETECTIONS = ("waiting", "found", "missing")
@@ -267,6 +270,24 @@ def draw_frame(page, frame: dict) -> str:
     clear_frame(page, kept=True)
     draw_marks(page, marks, keep=frame["keep"])
     return "🔲 " + " ".join(m.get("label") or m["selector"] for m in frame["marks"])
+
+
+def mark_action(page, step: dict) -> bool:
+    """🔲 Mark where a click / fill / select landed: its target's box after the step, with the default mark, on this step's frame only.
+
+    False (nothing drawn) for another kind of step, or when the target is gone or hidden afterwards (the click left the page)."""
+    kind, value = next(iter(step.items()))
+    if kind not in ACTION_MARKS:
+        return False
+    try:
+        target = page.locator(value if kind == "click" else value[0]).first
+        box = target.bounding_box(timeout=1000) if target.is_visible() else None
+    except Exception:  # noqa: BLE001 - the step itself succeeded; a target that cannot be measured now is simply not marked
+        box = None
+    if not box:
+        return False
+    draw_marks(page, [{**overlay.check_mark({}), "box": box}])
+    return True
 
 
 def draw_marks(page, marks, *, keep=False):
@@ -914,7 +935,7 @@ def record(out: Path, shots: list[dict], *, serve_dir: Path | None = None, width
            sha: str | None = None, plan: list | None = None, maps: list[tuple[str, Path]] | None = None,
            browser_name: str = "chromium", colors: int = 255, max_bytes: int | None = None, max_frames: int = 300,
            last_hold: int = 2000, stills: Path | None = None, stills_prefix: str = "", stills_suffix: str = "",
-           executable: str = "auto", still_paths: dict | None = None, show_input_hud: bool = False) -> dict:
+           executable: str = "auto", still_paths: dict | None = None, show_input_hud: bool = False, mark_actions: bool = True) -> dict:
     """Run every shot in ``browser_name``, write ``out`` (GIF) and ``out.with_suffix('.json')`` (receipt); returns the receipt.
 
     📸 ``stills``: also write the page as loaded, every 🔲 frame and each layout checkpoint as a PNG there (``still_paths`` from
@@ -1075,6 +1096,8 @@ def record(out: Path, shots: list[dict], *, serve_dir: Path | None = None, width
                                 note, extra["pointer"] = point_at(page, step["pointer"])
                             else:
                                 note = run_step(page, step)
+                                if mark_actions:
+                                    mark_action(page, step)             # 🔲 where the step landed, on its own frame
                             done.append(note)
                             step_ok = not ("pointer" in step and "action" in step["pointer"] and "pointer" not in extra)
                             show.after(step, ok=step_ok)
@@ -1234,6 +1257,7 @@ def main(argv: list[str] | None = None) -> int:
                         help="🧭 auto (default): Playwright's browser, or one already on disk when its revision is missing; "
                              "bundled: Playwright's only; PATH: that browser")
     parser.add_argument("--last-hold", type=int, default=2000, help="ms the last frame stays before the loop restarts (default 2000)")
+    parser.add_argument("--no-mark-actions", action="store_true", help="🔲 do not mark the target of each click / fill / select on its frame")
     parser.add_argument("--input-hud", action="store_true", help="⌨️ mount the test-only input & state HUD on each shot step")
     args = parser.parse_args(argv)
     if argv is None and (command := fetch_command(args, sys.argv[1:])):     # ⬇️ a shell run: fetch what is missing, once
@@ -1277,7 +1301,7 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace, stack: conte
         receipt = record(out, shots, serve_dir=args.serve, width=args.width, height=args.height, sha=args.sha, plan=raw, maps=maps,
                          browser_name=args.browser, colors=args.colors, max_bytes=max_bytes, max_frames=args.max_frames, last_hold=args.last_hold,
                          stills=args.stills, stills_prefix=args.stills_prefix, stills_suffix=args.stills_suffix, executable=args.executable,
-                         still_paths=still_paths, show_input_hud=args.input_hud)
+                         still_paths=still_paths, show_input_hud=args.input_hud, mark_actions=not args.no_mark_actions)
     except RuntimeError as exc:
         parser.exit(2, f"⛔ {exc}\n")
     for shot in receipt["shots"]:
