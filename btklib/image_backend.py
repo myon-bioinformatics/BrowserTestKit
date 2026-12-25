@@ -8,7 +8,7 @@ from btklib.vendor_sources import cli_args, source_path
 
 @cache
 def _backend_path():
-    return source_path("png/png.py", "png/png.py")
+    return source_path("png.py", "png/png.py")
 
 
 def load_backend():

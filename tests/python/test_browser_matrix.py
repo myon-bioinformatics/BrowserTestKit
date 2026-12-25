@@ -30,7 +30,7 @@ def test_image_consumers_use_one_locked_backend(tmp_path, monkeypatch):
 
     backend = image_backend.load_backend()
     assert bm.load_backend() is image_diff.load_backend() is backend
-    assert Path(backend.__file__).resolve() == ROOT / "vendor/png/png.py"
+    assert Path(backend.__file__).resolve() == ROOT / "vendor/png.py"
     raw = _solid_png(2, 2, (1, 2, 3, 255))
     image_path = tmp_path / "input.png"
     image_path.write_bytes(raw)
