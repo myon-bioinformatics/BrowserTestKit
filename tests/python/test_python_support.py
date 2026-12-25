@@ -49,9 +49,9 @@ def test_built_wheel_metadata_when_present():
             metadata = Parser().parsestr(archive.read(path).decode())
             backend = next(p for p in archive.namelist()
                            if p.endswith('/share/browsertestkit/png/png.py'))
-            license_path = backend.rsplit('/', 1)[0] + '/myon-bioinformatics-LICENSE'
-            assert archive.read(backend) == (ROOT / 'vendor/png/png.py').read_bytes()
-            assert archive.read(license_path) == (ROOT / 'vendor/png/myon-bioinformatics-LICENSE').read_bytes()
+            license_path = backend.rsplit('/', 1)[0] + '/png-LICENSE'
+            assert archive.read(backend) == (ROOT / 'vendor/png.py').read_bytes()
+            assert archive.read(license_path) == (ROOT / 'vendor/png-LICENSE').read_bytes()
             observer = next(p for p in archive.namelist()
                             if p.endswith('/share/browsertestkit/yourself/yourself.py'))
             observer_license = observer.rsplit('/', 1)[0] + '/yourself-LICENSE'

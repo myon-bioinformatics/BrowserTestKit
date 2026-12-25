@@ -2915,9 +2915,9 @@ def test_vendored_png_matches_lock() -> None:
     lock = json.loads((ROOT / "vendor.lock.json").read_text(encoding="utf-8"))
     entry = next(
         e for e in lock["files"]
-        if e["destination"] == "vendor/png/png.py"
+        if e["destination"] == "vendor/png.py"
     )
-    data = (ROOT / "vendor/png/png.py").read_bytes()
+    data = (ROOT / "vendor/png.py").read_bytes()
     import hashlib
     assert entry["sha256"] == hashlib.sha256(data).hexdigest()
     assert entry["ref"] == "main"  # 🔁 own sources follow main

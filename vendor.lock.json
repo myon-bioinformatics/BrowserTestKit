@@ -24,7 +24,7 @@
       "ref": "main",
       "commit": "cfed3deb25656920289549d57045895ae3fe44d7",
       "source": "dragolib/png.py",
-      "destination": "vendor/png/png.py",
+      "destination": "vendor/png.py",
       "blob_sha": "f5e76c9811c27d6669b7b81f0efc5dd06ef6e420",
       "sha256": "61f3426573acfeabbbe04c056fef8bfbb3ad19ccc0ae3a6fad3a1d6c4f047f62"
     },
@@ -33,7 +33,7 @@
       "ref": "main",
       "commit": "cfed3deb25656920289549d57045895ae3fe44d7",
       "source": "LICENSE",
-      "destination": "vendor/png/myon-bioinformatics-LICENSE",
+      "destination": "vendor/png-LICENSE",
       "blob_sha": "4ec4989b801bf1a3df6184d21f79e6e7ed5931f6",
       "sha256": "15f66204c4a6a1ce0c94f0ed4319ff9400f872e85fd32c95f21695c2f231af59"
     },

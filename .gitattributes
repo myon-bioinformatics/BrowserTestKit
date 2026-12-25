@@ -1,7 +1,7 @@
 tests/vendor/xprobe/xprobe.py -text
 tests/vendor/xprobe/LICENSE -text
-vendor/png/png.py -text
-vendor/png/myon-bioinformatics-LICENSE -text
+vendor/png.py -text
+vendor/png-LICENSE -text
 vendor/fleet_check.py -text
 vendor/cli_args.py -text
 vendor/cli_args-LICENSE -text
