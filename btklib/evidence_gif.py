@@ -15,7 +15,7 @@ or the last receipt's plan, Chromium fetched on a first run):
 ``uv run --with`` both, each link assembled, not written down (link): github.com/<owner>/<module> for the owner this kit came
 from (or the recorded repository's) when that repository exists, else the PyPI name.
 
-A shot is ``label|url|WIDTHxHEIGHT`` or, in ``--plan`` JSON, ``{"label", "url", "viewport", "steps", "hold", "allow"}``. A step is
+A shot is ``label|url|WIDTHxHEIGHT`` or, in a ``--plan`` (📜 TOON or JSON), ``{"label", "url", "viewport", "steps", "hold", "allow"}``. A step is
 ``{"click": sel}``, ``{"fill": [sel, text]}``, ``{"select": [sel, value]}``, ``{"press": key}``, ``{"scroll": y}``, ``{"wait": ms}``,
 ``{"eval": js}`` (each adds a frame showing what it did), and steps that shape the GIF itself:
 
@@ -108,6 +108,7 @@ import time
 CAPTION = 32
 PACKAGE = Path(__file__).resolve().parent
 from btklib import element_overlay as overlay, input_hud, platform_adapter
+from btklib.json_structure import parse_json_or_toon  # 📜 Ironmate's reader: a plan is TOON or JSON (a receipt)
 from btklib.vendor_sources import cli_args
 import btk
 
@@ -1206,7 +1207,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.suggest_on_error = True  # 🤔 argparse 3.14+: "maybe you meant" for --browser; older Pythons ignore it
     parser.add_argument("out", type=Path, help="GIF to write; the receipt goes next to it as .json")
     parser.add_argument("--shot", action="append", default=[], metavar="LABEL|URL|WxH", help="one shot (repeatable)")
-    parser.add_argument("--plan", type=Path, help="JSON list of shots (with steps); a receipt is one. 🧾 Without --shot/--plan: <out>.json's plan")
+    parser.add_argument("--plan", type=Path, help="📜 TOON or JSON list of shots (with steps); a receipt is one. 🧾 Without --shot/--plan: <out>.json's plan")
     parser.add_argument("--serve", type=Path, metavar="DIR", help="serve DIR on 127.0.0.1 for URLs starting with /")
     parser.add_argument("--guide", nargs="?", const="", metavar="PAGE",
                         help="📘 build and serve the guide the Pages workflow publishes (PAGE: its spec when not the workflow's); no plan: a tour of its tabs")
@@ -1246,7 +1247,7 @@ def _run(parser: argparse.ArgumentParser, args: argparse.Namespace, stack: conte
     try:
         raw = [parse_shot(s) for s in args.shot]
         if args.plan:
-            loaded = json.loads(args.plan.read_text(encoding="utf-8"))
+            loaded = parse_json_or_toon(args.plan.read_text(encoding="utf-8"))
             raw += loaded["plan"] if isinstance(loaded, dict) else loaded     # a receipt is also a plan
         tour = None
         if args.guide is not None:

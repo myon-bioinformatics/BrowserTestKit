@@ -35,6 +35,7 @@ import btk
 from btklib import route_trail
 from btklib.evidence_gif import parse_shot, parse_viewport
 from btklib.image_backend import load_backend
+from btklib.json_structure import parse_json_or_toon
 from btklib.vendor_sources import cli_args
 
 SCHEMA = "btk-mechanical-evidence/1"
@@ -362,7 +363,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("out", type=Path, help="output GIF path")
     parser.add_argument("--shot", action="append", default=[], help="label|url|WIDTHxHEIGHT")
-    parser.add_argument("--plan", type=Path, help="JSON list of shots or a receipt with plan[]")
+    parser.add_argument("--plan", type=Path, help="📜 TOON or JSON list of shots or a receipt with plan[]")
     parser.add_argument("--serve", type=Path, help="directory to serve on loopback for relative urls")
     parser.add_argument("--paged-html", type=Path, help="print HTML to split into page/block shots (B)")
     parser.add_argument("--pdf", type=Path, help="also write Chromium print-to-PDF of the paged HTML")
@@ -392,7 +393,7 @@ def main(argv: list[str] | None = None) -> int:
     paged_url = None
     serve = args.serve
     if args.plan:
-        data = json.loads(args.plan.read_text(encoding="utf-8"))
+        data = parse_json_or_toon(args.plan.read_text(encoding="utf-8"))
         shots.extend(data["plan"] if isinstance(data, dict) and "plan" in data else data)
     page_tmpdir = None
     if args.paged_html:
