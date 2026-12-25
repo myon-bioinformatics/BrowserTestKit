@@ -5368,6 +5368,47 @@ class _CdpLiteClient:
             self._sock.settimeout(prev_timeout)
 
 
+def _devtools_ws(profile_dir: str, proc, timeout_s: float, *, stderr=None, browser: bool = False) -> str:
+    """The DevTools WebSocket URL of a Chromium started with ``--remote-debugging-port=0`` on ``profile_dir``: its first
+    page target, or the browser itself with ``browser``. An early exit raises with the captured ``stderr`` text, if any."""
+    port_file = Path(profile_dir) / "DevToolsActivePort"
+    deadline = time.monotonic() + min(timeout_s, 15.0)
+    port = None
+    while time.monotonic() < deadline:
+        if proc.poll() is not None:
+            err = ""
+            if stderr is not None:
+                stderr.seek(0)
+                err = stderr.read()
+            raise RuntimeError(err.strip() or f"chromium exited early ({proc.returncode})")
+        if port_file.is_file():
+            lines = port_file.read_text(encoding="utf-8", errors="replace").splitlines()
+            if lines and lines[0].strip().isdigit():
+                port = int(lines[0].strip())
+                break
+        time.sleep(0.05)
+    if port is None:
+        raise RuntimeError("timed out waiting for Chromium DevToolsActivePort")
+    ws_url = None
+    while time.monotonic() < deadline and ws_url is None:
+        with contextlib.suppress(OSError):
+            endpoint = "version" if browser else "list"
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/json/{endpoint}", timeout=2.0) as resp:
+                targets = json.loads(resp.read().decode("utf-8"))
+                if browser:
+                    ws_url = targets.get("webSocketDebuggerUrl")
+                else:
+                    for item in targets:
+                        if item.get("type") == "page" and item.get("webSocketDebuggerUrl"):
+                            ws_url = item["webSocketDebuggerUrl"]
+                            break
+        if ws_url is None:
+            time.sleep(0.05)
+    if ws_url is None:
+        raise RuntimeError("no page target found on Chromium DevTools endpoint")
+    return ws_url
+
+
 @contextlib.contextmanager
 def _open_cdp_page(*, executable: Path | None = None, no_sandbox: bool = False, timeout_s: float = 30.0,
                    browser: bool = False):
@@ -5385,40 +5426,8 @@ def _open_cdp_page(*, executable: Path | None = None, no_sandbox: bool = False, 
                                     start_new_session=os.name == "posix")
             client = None
             try:
-                port_file = Path(profile_dir) / "DevToolsActivePort"
-                deadline = time.monotonic() + min(timeout_s, 15.0)
-                port = None
-                while time.monotonic() < deadline:
-                    if proc.poll() is not None:
-                        stderr.seek(0)
-                        err = stderr.read()
-                        raise RuntimeError(err.strip() or f"chromium exited early ({proc.returncode})")
-                    if port_file.is_file():
-                        lines = port_file.read_text(encoding="utf-8", errors="replace").splitlines()
-                        if lines and lines[0].strip().isdigit():
-                            port = int(lines[0].strip())
-                            break
-                    time.sleep(0.05)
-                if port is None:
-                    raise RuntimeError("timed out waiting for Chromium DevToolsActivePort")
-                ws_url = None
-                while time.monotonic() < deadline and ws_url is None:
-                    with contextlib.suppress(OSError):
-                        endpoint = "version" if browser else "list"
-                        with urllib.request.urlopen(f"http://127.0.0.1:{port}/json/{endpoint}", timeout=2.0) as resp:
-                            targets = json.loads(resp.read().decode("utf-8"))
-                            if browser:
-                                ws_url = targets.get("webSocketDebuggerUrl")
-                            else:
-                                for item in targets:
-                                    if item.get("type") == "page" and item.get("webSocketDebuggerUrl"):
-                                        ws_url = item["webSocketDebuggerUrl"]
-                                        break
-                    if ws_url is None:
-                        time.sleep(0.05)
-                if ws_url is None:
-                    raise RuntimeError("no page target found on Chromium DevTools endpoint")
-                client = _CdpLiteClient(ws_url, timeout_s=timeout_s)
+                client = _CdpLiteClient(_devtools_ws(profile_dir, proc, timeout_s, stderr=stderr, browser=browser),
+                                        timeout_s=timeout_s)
                 yield resolved, client
             finally:
                 if client is not None:
