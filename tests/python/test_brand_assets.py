@@ -8,11 +8,11 @@ sys.path.insert(0, str(ROOT))
 from btklib.json_structure import parse_toon  # 📜 the crop record is a TOON original
 MANIFEST = parse_toon((BRAND / "manifest.toon").read_text(encoding="utf-8"))
 from btklib.image_backend import load_backend
-pillow_min = load_backend()
-Image = pillow_min.Image
+png = load_backend()
+Image = png.Image
 
 # Frozen decoded RGB baselines for the reviewed artwork in PR #111. These are
-# not generated during tests. pillow_min decodes/crops but does not implement
+# not generated during tests. png decodes/crops but does not implement
 # resize/LANCZOS, so validate the published derivatives without recreating them.
 DERIVATIVE_BASELINES = {
     "fixtures/icons/favicon-16.png": (
@@ -113,7 +113,7 @@ def test_fixture_icons_are_local_and_match_declared_dimensions():
     assert len(parser.links) == len(expected)
     for attrs in parser.links:
         path = fixture.parent / attrs["href"]
-        assert path.read_bytes().startswith(pillow_min.PNG_SIGNATURE)
+        assert path.read_bytes().startswith(png.PNG_SIGNATURE)
         with Image.open(path) as icon:
             assert attrs["sizes"] == f"{icon.width}x{icon.height}"
         if attrs["rel"] == "icon":

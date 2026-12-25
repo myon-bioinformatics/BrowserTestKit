@@ -157,7 +157,7 @@ def _absolute_url(url: str, origin: str | None) -> str:
 
 
 def png_rgba(png: bytes) -> tuple[int, int, bytes]:
-    """Decode PNG to contiguous RGBA bytes via the locked pillow_min backend."""
+    """Decode PNG to contiguous RGBA bytes via the locked png backend."""
     backend = load_backend()
     width, height, rows = backend.decode_png_rgba(png)
     return width, height, b"".join(rows)
