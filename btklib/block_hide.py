@@ -22,7 +22,7 @@ from pathlib import Path
 import btk
 from btklib.element_overlay import overlay_collisions
 from btklib.measure_tools import _launch_flags, _no_sandbox, _null_serve, _page_href, _target_url, _wait_devtools, parse_size
-from btklib.platform_adapter import rectangle_agreement
+from btklib.platform_adapter import _positive_box, rectangle_agreement
 
 SCHEMA = "btk-block-hide/1"
 PACKAGE = Path(__file__).resolve().parent
@@ -35,12 +35,6 @@ DEFAULT_SLACK = 0.5
 
 def overlay_source() -> str:
     return OVERLAY_JS.read_text(encoding="utf-8")
-
-
-def _positive_box(box) -> bool:
-    return (isinstance(box, dict)
-            and all(type(box.get(k)) in (int, float) and math.isfinite(box[k]) for k in ("x", "y", "width", "height"))
-            and box["width"] > 0 and box["height"] > 0)
 
 
 def annotate(observation: dict, *, slack: float = 0.5) -> dict:

@@ -8,19 +8,11 @@ from pathlib import Path
 
 import pytest
 
-import btk
+from tests.python._helpers import have_chrome
 from btklib.seo_snapshot import SCHEMA, compare_fields, parse_source, source_snapshot
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURE = ROOT / "fixtures" / "seo_snapshot.html"
-
-
-def _have_chrome() -> bool:
-    try:
-        btk.resolve_chromium()
-        return True
-    except FileNotFoundError:
-        return False
 
 
 def test_parse_source_reads_declared_fields_and_gaps():
@@ -59,7 +51,7 @@ def test_cli_source_and_help():
 
 
 @pytest.mark.browser
-@pytest.mark.skipif(not _have_chrome(), reason="needs Chromium")
+@pytest.mark.skipif(not have_chrome(), reason="needs Chromium")
 def test_rendered_page_sees_script_rewritten_title_and_description():
     from btklib.seo_snapshot import page_snapshot
     report = page_snapshot(str(FIXTURE), width=800, height=600)

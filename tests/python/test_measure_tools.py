@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 import btk
+from tests.python._helpers import have_chrome
 from btklib.image_backend import load_backend
 from btklib.measure_tools import (
     SCHEMA,
@@ -26,14 +27,6 @@ from btklib.measure_tools import (
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURE = ROOT / "fixtures" / "measure_regions.html"
-
-
-def _have_chrome() -> bool:
-    try:
-        btk.resolve_chromium()
-        return True
-    except FileNotFoundError:
-        return False
 
 
 def _png(tmp_path: Path) -> Path:
@@ -172,7 +165,7 @@ def test_cli_reading_trace_and_help(tmp_path):
 
 
 @pytest.mark.browser
-@pytest.mark.skipif(not _have_chrome(), reason="needs Chromium")
+@pytest.mark.skipif(not have_chrome(), reason="needs Chromium")
 def test_open_injects_instruments_on_the_live_fixture():
     from btklib.measure_tools import open_session
     snapshot = open_session(
@@ -201,7 +194,7 @@ def test_open_injects_instruments_on_the_live_fixture():
 
 
 @pytest.mark.browser
-@pytest.mark.skipif(not _have_chrome(), reason="needs Chromium")
+@pytest.mark.skipif(not have_chrome(), reason="needs Chromium")
 def test_open_color_trace_reads_the_red_chip(tmp_path):
     from btklib.measure_tools import open_session
     snapshot = open_session(str(FIXTURE), width=800, height=600, dump=True, hold=False, timeout_s=30,
