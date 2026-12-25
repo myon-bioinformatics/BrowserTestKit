@@ -264,17 +264,6 @@ def write_lab(target: str, out: Path, *, width=800, height=600, shot: Path | Non
     return {"schema": SCHEMA, "path": str(out.resolve()), "page": page_url, "viewport": {"width": width, "height": height}}
 
 
-def _launch_flags(*, headed: bool, width: int, height: int) -> list[str]:
-    chrome_h = height + (120 if headed else 0)
-    flags = ["--no-first-run", "--no-default-browser-check", "--disable-background-networking", "--disable-sync",
-             f"--window-size={width},{chrome_h}", "--remote-debugging-port=0"]
-    if not headed:
-        flags[0:0] = ["--headless=new", "--disable-gpu"]
-    if os.environ.get("BTK_CHROMIUM_NO_SANDBOX") == "1":
-        flags.append("--no-sandbox")
-    return flags
-
-
 def _png_data_url(client) -> str:
     raw = base64.b64decode(client.call("Page.captureScreenshot", {"format": "png"})["data"], validate=True)
     return "data:image/png;base64," + base64.b64encode(raw).decode("ascii")
@@ -290,8 +279,12 @@ def chromium_page(target: str, *, width=800, height=600, headed=False, timeout_s
     with (btk.serve_static(root) if root is not None else contextlib.nullcontext()) as base:
         url = _page_href(page, base)
         with btk._chromium_profile() as profile_dir:
-            cmd = [resolved["path"], f"--user-data-dir={profile_dir}",
-                   *_launch_flags(headed=headed, width=width, height=height), url if headed else "about:blank"]
+            # btk's Chromium flags (a headed window keeps its GPU and leaves out headless) on a window that fits the
+            # viewport, plus the browser's toolbar when headed.
+            flags = [flag for flag in btk._chromium_base_flags() if not (headed and flag in ("--headless=new", "--disable-gpu"))]
+            cmd = [resolved["path"], f"--user-data-dir={profile_dir}", *flags,
+                   f"--window-size={width},{height + (120 if headed else 0)}", "--remote-debugging-port=0",
+                   url if headed else "about:blank"]
             proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                     start_new_session=os.name == "posix")
             client = None
