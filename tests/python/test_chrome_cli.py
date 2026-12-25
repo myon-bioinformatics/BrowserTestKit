@@ -52,6 +52,36 @@ def _minimal_pdf() -> bytes:
     return bytes(body)
 
 
+class FakeCdpPage:
+    """Scripted CDP page for btk's chrome commands: subclasses answer call(); every load wait succeeds at once."""
+
+    def __init__(self):
+        self.events = []
+
+    def wait_for_event(self, event_name: str, *, timeout_s: float, predicate=None) -> dict | None:
+        params = {"frameId": "main", "loaderId": "loader", "name": "load"}
+        assert predicate is None or predicate(params)
+        return {"method": event_name, "params": params}
+
+    def drain_events(self, wait_s: float) -> None:
+        return None
+
+
+def use_fake_cdp(monkeypatch: pytest.MonkeyPatch, make, lifecycles: list | None = None) -> None:
+    """Route btk's CDP page opener to make() on a system Chrome; lifecycles, when given, records open/close."""
+    @contextlib.contextmanager
+    def fake_open(**kwargs):
+        if lifecycles is not None:
+            lifecycles.append("open")
+        try:
+            yield {"source": "system", "path": "/fake/chrome"}, make()
+        finally:
+            if lifecycles is not None:
+                lifecycles.append("close")
+
+    monkeypatch.setattr(btk, "_open_cdp_page", fake_open)
+
+
 class _FakeProc:
     """Stand-in for Chromium: never exits unless ``exit`` is set."""
 
@@ -173,14 +203,13 @@ def test_chrome_cli_missing_executable_and_invalid_dimensions(tmp_path: Path, mo
 
 
 def test_chrome_cdp_slices_eval_console_layout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
-    import contextlib
     page = tmp_path / "page.html"
     page.write_text("<p>hi</p>", encoding="utf-8")
 
     calls = []
     lifecycles = []
 
-    class FakeCdp:
+    class FakeCdp(FakeCdpPage):
         def __init__(self):
             self.events = []
             self.navigation_events = [
@@ -203,23 +232,7 @@ def test_chrome_cdp_slices_eval_console_layout(tmp_path: Path, monkeypatch: pyte
                 return {"metrics": [{"name": "Nodes", "value": 12}, {"name": "JSHeapUsedSize", "value": 1024}]}
             return {}
 
-        def wait_for_event(self, event_name: str, *, timeout_s: float, predicate=None) -> dict | None:
-            params = {"frameId": "main", "loaderId": "loader", "name": "load"}
-            assert predicate is None or predicate(params)
-            return {"method": event_name, "params": params}
-
-        def drain_events(self, wait_s: float) -> None:
-            return None
-
-    @contextlib.contextmanager
-    def fake_open(**kwargs):
-        lifecycles.append("open")
-        try:
-            yield {"source": "system", "path": "/fake/chrome"}, FakeCdp()
-        finally:
-            lifecycles.append("close")
-
-    monkeypatch.setattr(btk, "_open_cdp_page", fake_open)
+    use_fake_cdp(monkeypatch, FakeCdp, lifecycles)
 
     assert btk.main(["chrome", "eval", str(page), "42 + 1"]) == 0
     assert json.loads(capsys.readouterr().out) == 43
@@ -258,11 +271,10 @@ def test_chrome_cdp_slices_eval_console_layout(tmp_path: Path, monkeypatch: pyte
 
 
 def test_chrome_cdp_slices_a11y_and_net(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
-    import contextlib
     page = tmp_path / "page.html"
     page.write_text("<button>Go</button>", encoding="utf-8")
 
-    class FakeCdp:
+    class FakeCdp(FakeCdpPage):
         def __init__(self):
             self.events = []
             self.navigation_events = [
@@ -284,19 +296,7 @@ def test_chrome_cdp_slices_a11y_and_net(tmp_path: Path, monkeypatch: pytest.Monk
                 ]}
             return {}
 
-        def wait_for_event(self, event_name: str, *, timeout_s: float, predicate=None) -> dict | None:
-            params = {"frameId": "main", "loaderId": "loader", "name": "load"}
-            assert predicate is None or predicate(params)
-            return {"method": event_name, "params": params}
-
-        def drain_events(self, wait_s: float) -> None:
-            return None
-
-    @contextlib.contextmanager
-    def fake_open(**kwargs):
-        yield {"source": "system", "path": "/fake/chrome"}, FakeCdp()
-
-    monkeypatch.setattr(btk, "_open_cdp_page", fake_open)
+    use_fake_cdp(monkeypatch, FakeCdp)
 
     assert btk.main(["chrome", "a11y", str(page), "--role", "button", "--json"]) == 0
     a11y = json.loads(capsys.readouterr().out)
@@ -308,11 +308,10 @@ def test_chrome_cdp_slices_a11y_and_net(tmp_path: Path, monkeypatch: pytest.Monk
 
 
 def test_chrome_security_storage_and_ext(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
-    import contextlib
     page = tmp_path / "page.html"
     page.write_text("<p>s</p>", encoding="utf-8")
 
-    class FakeCdp:
+    class FakeCdp(FakeCdpPage):
         def __init__(self):
             self.events = []
             self.navigation_events = [
@@ -332,19 +331,7 @@ def test_chrome_security_storage_and_ext(tmp_path: Path, monkeypatch: pytest.Mon
                 return {"result": {"value": {"localStorage": ["k1"], "sessionStorage": ["k2"]}}}
             return {}
 
-        def wait_for_event(self, event_name: str, *, timeout_s: float, predicate=None) -> dict | None:
-            params = {"frameId": "main", "loaderId": "loader", "name": "load"}
-            assert predicate is None or predicate(params)
-            return {"method": event_name, "params": params}
-
-        def drain_events(self, wait_s: float) -> None:
-            return None
-
-    @contextlib.contextmanager
-    def fake_open(**kwargs):
-        yield {"source": "system", "path": "/fake/chrome"}, FakeCdp()
-
-    monkeypatch.setattr(btk, "_open_cdp_page", fake_open)
+    use_fake_cdp(monkeypatch, FakeCdp)
 
     assert btk.main(["chrome", "security", str(page), "--json"]) == 0
     sec = json.loads(capsys.readouterr().out)
@@ -378,15 +365,11 @@ def test_chrome_security_storage_and_ext(tmp_path: Path, monkeypatch: pytest.Mon
 
 def test_chrome_patch_and_preview(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     import base64
-    import contextlib
     page = tmp_path / "page.html"
     page.write_text("<div id='box'>old</div>", encoding="utf-8")
     fake_png = base64.b64encode(_minimal_png(390, 844)).decode("ascii")
 
-    class FakeCdp:
-        def __init__(self):
-            self.events = []
-
+    class FakeCdp(FakeCdpPage):
         def call(self, method: str, params: dict | None = None) -> dict:
             if method == "Page.navigate":
                 return {"frameId": "main", "loaderId": "loader"}
@@ -401,19 +384,7 @@ def test_chrome_patch_and_preview(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
                 return {"data": fake_png}
             return {}
 
-        def wait_for_event(self, event_name: str, *, timeout_s: float, predicate=None) -> dict | None:
-            params = {"frameId": "main", "loaderId": "loader", "name": "load"}
-            assert predicate is None or predicate(params)
-            return {"method": event_name, "params": params}
-
-        def drain_events(self, wait_s: float) -> None:
-            return None
-
-    @contextlib.contextmanager
-    def fake_open(**kwargs):
-        yield {"source": "system", "path": "/fake/chrome"}, FakeCdp()
-
-    monkeypatch.setattr(btk, "_open_cdp_page", fake_open)
+    use_fake_cdp(monkeypatch, FakeCdp)
 
     shot = tmp_path / "patched.png"
     assert btk.main(["chrome", "patch", str(page), "#box", "--tag", "section", "--attr", "data-x=1", "--shot", str(shot), "--json"]) == 0
@@ -677,14 +648,10 @@ def test_chromium_cli_screenshot_and_pdf(tmp_path):
 
 
 def test_chrome_query_style_and_perf(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
-    import contextlib
     page = tmp_path / "page.html"
     page.write_text("<button id='go' style='color:red'>Go</button>", encoding="utf-8")
 
-    class FakeCdp:
-        def __init__(self):
-            self.events = []
-
+    class FakeCdp(FakeCdpPage):
         def call(self, method: str, params: dict | None = None) -> dict:
             if method == "Page.navigate":
                 return {"frameId": "main", "loaderId": "loader"}
@@ -699,17 +666,7 @@ def test_chrome_query_style_and_perf(tmp_path: Path, monkeypatch: pytest.MonkeyP
                 return {"result": {"value": {"navigation": {"dom_interactive_ms": 12.5, "dom_content_loaded_ms": 20.0, "load_event_ms": 35.0, "transfer_size": 512}, "resource_count": 2}}}
             return {}
 
-        def wait_for_event(self, event_name: str, *, timeout_s: float, predicate=None) -> dict | None:
-            return {"method": event_name}
-
-        def drain_events(self, wait_s: float) -> None:
-            return None
-
-    @contextlib.contextmanager
-    def fake_open(**kwargs):
-        yield {"source": "system", "path": "/fake/chrome"}, FakeCdp()
-
-    monkeypatch.setattr(btk, "_open_cdp_page", fake_open)
+    use_fake_cdp(monkeypatch, FakeCdp)
 
     assert btk.main(["chrome", "query", str(page), "button", "--json"]) == 0
     q = json.loads(capsys.readouterr().out)
@@ -725,14 +682,10 @@ def test_chrome_query_style_and_perf(tmp_path: Path, monkeypatch: pytest.MonkeyP
 
 
 def test_chrome_links_forms_and_meta(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
-    import contextlib
     page = tmp_path / "page.html"
     page.write_text("<html lang='ja'><title>Demo</title><form><input name='q'></form><a href='https://example.com'>Ex</a></html>", encoding="utf-8")
 
-    class FakeCdp:
-        def __init__(self):
-            self.events = []
-
+    class FakeCdp(FakeCdpPage):
         def call(self, method: str, params: dict | None = None) -> dict:
             if method == "Page.navigate":
                 return {"frameId": "main", "loaderId": "loader"}
@@ -745,17 +698,7 @@ def test_chrome_links_forms_and_meta(tmp_path: Path, monkeypatch: pytest.MonkeyP
                 return {"result": {"value": {"total": 1, "items": [{"kind": "a", "url": "https://example.com/", "label": "Ex", "external": True}]}}}
             return {}
 
-        def wait_for_event(self, event_name: str, *, timeout_s: float, predicate=None) -> dict | None:
-            return {"method": event_name}
-
-        def drain_events(self, wait_s: float) -> None:
-            return None
-
-    @contextlib.contextmanager
-    def fake_open(**kwargs):
-        yield {"source": "system", "path": "/fake/chrome"}, FakeCdp()
-
-    monkeypatch.setattr(btk, "_open_cdp_page", fake_open)
+    use_fake_cdp(monkeypatch, FakeCdp)
 
     assert btk.main(["chrome", "links", str(page), "--kind", "a", "--json"]) == 0
     lk = json.loads(capsys.readouterr().out)
@@ -771,14 +714,10 @@ def test_chrome_links_forms_and_meta(tmp_path: Path, monkeypatch: pytest.MonkeyP
 
 
 def test_chrome_media_fonts_and_headers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
-    import contextlib
     page = tmp_path / "page.html"
     page.write_text("<img src='a.png'><svg></svg>", encoding="utf-8")
 
-    class FakeCdp:
-        def __init__(self):
-            self.events = []
-
+    class FakeCdp(FakeCdpPage):
         def call(self, method: str, params: dict | None = None) -> dict:
             if method == "Page.navigate":
                 self.events.append({
@@ -804,17 +743,7 @@ def test_chrome_media_fonts_and_headers(tmp_path: Path, monkeypatch: pytest.Monk
                 return {"result": {"value": {"image_count": 1, "broken_count": 0, "missing_alt_count": 1, "svg_count": 1, "video_count": 0, "audio_count": 0, "canvas_count": 0, "images": [{"src": "a.png", "alt": "", "missing_alt": True, "complete": True, "natural_width": 10, "natural_height": 10, "rendered_width": 10, "rendered_height": 10, "broken": False}], "canvases": []}}}
             return {}
 
-        def wait_for_event(self, event_name: str, *, timeout_s: float, predicate=None) -> dict | None:
-            return {"method": event_name}
-
-        def drain_events(self, wait_s: float) -> None:
-            return None
-
-    @contextlib.contextmanager
-    def fake_open(**kwargs):
-        yield {"source": "system", "path": "/fake/chrome"}, FakeCdp()
-
-    monkeypatch.setattr(btk, "_open_cdp_page", fake_open)
+    use_fake_cdp(monkeypatch, FakeCdp)
 
     assert btk.main(["chrome", "media", str(page), "--json"]) == 0
     md = json.loads(capsys.readouterr().out)
@@ -1221,7 +1150,7 @@ def test_chrome_coverage_emulate_and_act_cli(
     fake_png = base64.b64encode(_minimal_png(10, 10)).decode("ascii")
     calls: list[tuple[str, dict | None]] = []
 
-    class FakeCdp:
+    class FakeCdp(FakeCdpPage):
         def __init__(self):
             self.events = []
             self.overflow = False
@@ -1279,19 +1208,9 @@ def test_chrome_coverage_emulate_and_act_cli(
                 return {"result": {"value": "done"}}
             return {}
 
-        def wait_for_event(self, event_name: str, *, timeout_s: float, predicate=None) -> dict | None:
-            return {"method": event_name}
-
-        def drain_events(self, wait_s: float) -> None:
-            return None
-
     fake = FakeCdp()
 
-    @contextlib.contextmanager
-    def fake_open(**kwargs):
-        yield {"source": "system", "path": "/fake/chrome"}, fake
-
-    monkeypatch.setattr(btk, "_open_cdp_page", fake_open)
+    use_fake_cdp(monkeypatch, lambda: fake)
 
     assert btk.main(["chrome", "coverage", str(page), "--min-js", "50", "--min-css", "40", "--json"]) == 0
     cov = json.loads(capsys.readouterr().out)
@@ -1390,10 +1309,7 @@ def test_chrome_emulate_device_presets(tmp_path: Path, monkeypatch: pytest.Monke
 
     seen_calls: list[tuple[str, dict | None]] = []
 
-    class FakeCdp:
-        def __init__(self):
-            self.events = []
-
+    class FakeCdp(FakeCdpPage):
         def call(self, method: str, params: dict | None = None) -> dict:
             seen_calls.append((method, params))
             if method == "Page.navigate":
@@ -1405,17 +1321,7 @@ def test_chrome_emulate_device_presets(tmp_path: Path, monkeypatch: pytest.Monke
                 return {"result": {"value": {"matched": {"dark": False}, "root_style": {"color_scheme": "normal"}}}}
             return {}
 
-        def wait_for_event(self, event_name: str, *, timeout_s: float, predicate=None) -> dict | None:
-            return {"method": event_name}
-
-        def drain_events(self, wait_s: float) -> None:
-            return None
-
-    @contextlib.contextmanager
-    def fake_open(**kwargs):
-        yield {"source": "system", "path": "/fake/chrome"}, FakeCdp()
-
-    monkeypatch.setattr(btk, "_open_cdp_page", fake_open)
+    use_fake_cdp(monkeypatch, FakeCdp)
 
     assert btk.main(["chrome", "emulate", str(page), "--device", "pixel", "--json"]) == 0
     res = json.loads(capsys.readouterr().out)
@@ -1449,7 +1355,6 @@ def test_chrome_emulate_batch_desktop_and_mobile_real_chromium(tmp_path: Path, c
 
 def test_chrome_probe_kinds_scripts_and_cli(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     """🧪 #737 §2: one CDP evaluation per probe kind; fetch-failure installs its fetch stub before navigation."""
-    import contextlib
     page = tmp_path / "page.html"
     page.write_text("<div id='metadata'>Loading...</div>", encoding="utf-8")
     calls: list[tuple[str, dict]] = []
@@ -1460,10 +1365,7 @@ def test_chrome_probe_kinds_scripts_and_cli(tmp_path: Path, monkeypatch: pytest.
         "location.hash = h": {"steps": [{"hash": ""}, {"hash": "#a"}], "final_delta": {"style": 1, "duplicate_ids": 0}},
     }
 
-    class FakeCdp:
-        def __init__(self):
-            self.events = []
-
+    class FakeCdp(FakeCdpPage):
         def call(self, method: str, params: dict | None = None) -> dict:
             calls.append((method, params or {}))
             if method == "Page.navigate":
@@ -1473,17 +1375,7 @@ def test_chrome_probe_kinds_scripts_and_cli(tmp_path: Path, monkeypatch: pytest.
                 return {"result": {"value": next(v for k, v in values.items() if k in expr)}}
             return {}
 
-        def wait_for_event(self, event_name: str, *, timeout_s: float, predicate=None) -> dict | None:
-            return {"method": event_name}
-
-        def drain_events(self, wait_s: float) -> None:
-            return None
-
-    @contextlib.contextmanager
-    def fake_open(**kwargs):
-        yield {"source": "system", "path": "/fake/chrome"}, FakeCdp()
-
-    monkeypatch.setattr(btk, "_open_cdp_page", fake_open)
+    use_fake_cdp(monkeypatch, FakeCdp)
 
     assert btk.main(["chrome", "probe", "card-heights", str(page), "--json"]) == 0
     assert json.loads(capsys.readouterr().out)["max_spread"] == 16
