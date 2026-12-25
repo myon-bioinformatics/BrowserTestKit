@@ -369,18 +369,24 @@ def _cmd_collect_platform_matrix(args: argparse.Namespace) -> int:
 
 
 def _cmd_verify_offline_recovery(args: argparse.Namespace) -> int:
-    report = Path(args.report)
+    # Resolve once in the caller's cwd: pytest runs in ROOT, but the receipt is read here.
+    report = Path(args.report).absolute()
+    test_name = "test_offline_is_observed_and_restored_in_each_engine[chromium]"
     _cli_args.run_command(
         _cli_args.Command([
             sys.executable, "-m", "pytest", "-q",
-            "tests/python/test_page_inspect_scenarios.py::test_offline_is_observed_and_restored_in_each_engine[chromium]",
+            f"tests/python/test_page_inspect_scenarios.py::{test_name}",
             f"--junitxml={report}",
         ]),
         cwd=ROOT, capture=False, check=True,
     )
-    from btklib.xml_structure import parse_xml_element   # 🌳 XML is read through Ironmate's bounded parser (the pin this repository holds)
-    cases = parse_xml_element(Path(report).read_bytes()).findall(".//testcase")
-    if len(cases) != 1 or any(cases[0].find(tag) is not None for tag in ("skipped", "failure", "error")):
+    from btklib.xml_structure import MAX_XML_BYTES, parse_xml_element
+    with report.open("rb") as stream:
+        root = parse_xml_element(stream.read(MAX_XML_BYTES + 1))
+    cases = root.findall(".//testcase")
+    if (root.tag not in ("testsuite", "testsuites") or len(cases) != 1
+            or cases[0].get("name") != test_name
+            or any(cases[0].find(tag) is not None for tag in ("skipped", "failure", "error"))):
         raise RuntimeError("expected one passing offline/recovery test")
     return 0
 

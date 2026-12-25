@@ -96,6 +96,52 @@ class StdlibSupport(unittest.TestCase):
         self.assertIs(test_js_search.cli_args, cli_args)
         self.assertEqual(pathlib.Path(cli_args.__file__).resolve(), ROOT / "vendor/cli_args.py")
 
+    def test_offline_recovery_receipt_from_relocated_cwd(self):
+        import argparse
+        import os
+        import tempfile
+        from unittest.mock import patch
+        from scripts import ci_checks
+
+        name = "test_offline_is_observed_and_restored_in_each_engine[chromium]"
+        good = f'<testsuites><testsuite><testcase name="{name}"/></testsuite></testsuites>'
+        bad = (
+            '<testsuite><testcase name="unrelated"/></testsuite>',
+            '<testsuite/>',
+            f'<other><testcase name="{name}"/></other>',
+            f'<testsuite><testcase name="{name}"/><testcase name="{name}"/></testsuite>',
+            *(f'<testsuite><testcase name="{name}"><{tag}/></testcase></testsuite>'
+              for tag in ("skipped", "failure", "error")),
+        )
+
+        with tempfile.TemporaryDirectory() as directory:
+            caller = pathlib.Path(directory)
+            report = caller / "receipt.xml"
+            previous = pathlib.Path.cwd()
+            try:
+                os.chdir(caller)
+                for payload in (good, *bad):
+                    with self.subTest(payload=payload):
+                        report.write_text('<testsuite><testcase name="stale"/></testsuite>', encoding="utf-8")
+
+                        def produce(command, *, cwd, capture, check):
+                            self.assertEqual(cwd, ROOT)
+                            self.assertTrue(check)
+                            output = pathlib.Path(command.argv[-1].split("=", 1)[1])
+                            self.assertEqual(output, report)
+                            output.write_text(payload, encoding="utf-8")
+
+                        with patch.object(ci_checks._cli_args, "run_command", side_effect=produce) as run:
+                            args = argparse.Namespace(report="receipt.xml")
+                            if payload == good:
+                                self.assertEqual(ci_checks._cmd_verify_offline_recovery(args), 0)
+                            else:
+                                with self.assertRaisesRegex(RuntimeError, "one passing offline/recovery"):
+                                    ci_checks._cmd_verify_offline_recovery(args)
+                            self.assertEqual(run.call_count, 1)
+            finally:
+                os.chdir(previous)
+
     def test_representative_cli_help(self):
         for name in ("btk", "page_text", "image_diff"):
             with self.subTest(module=name):
