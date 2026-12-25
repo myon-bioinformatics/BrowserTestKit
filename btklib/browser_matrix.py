@@ -2,7 +2,7 @@
 
 Transferred from Ironmate's ``browser_matrix.py`` so BrowserTestKit owns the
 cross-browser screenshot matrix, tiling, and RGB MAE/RMSE tile comparison
-directly using its vendored ``pillow_min`` (stdlib only).
+directly using its vendored ``png`` (stdlib only).
 
 Reads a BrowserTestKit ``platform-apps`` result tree (any depth), where each
 screenshot sits at ``.../<page>/<OS>-<browser>-<profile>/<shot>.png``, and writes:

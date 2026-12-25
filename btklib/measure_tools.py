@@ -6,7 +6,7 @@ they do not decide whether a layout passes. Color trace flood-fills a connected
 region of one screenshot color (optional channel tolerance) and reports the
 pixel bbox. Missing or zero-area boxes leave IoU unset.
 
-Stdlib-only overlay and math; PNG loading uses the locked pillow_min backend::
+Stdlib-only overlay and math; PNG loading uses the locked png backend::
 
     python -S -m btklib.measure_tools reading --kind ruler --x 10 --y 20 --length 160 --angle 0
     python -S -m btklib.measure_tools html fixtures/index.html --out /tmp/measure.html

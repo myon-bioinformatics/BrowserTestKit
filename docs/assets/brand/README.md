@@ -44,7 +44,7 @@ Only these derivative files were resampled when the artwork was prepared. The
 Pillow instructions above document that authoring procedure, not a runtime or
 development dependency. Do not regenerate the reviewed PNGs during tests.
 
-`tests/python/test_brand_assets.py` uses the stdlib-only `pillow_min` decoder pinned
+`tests/python/test_brand_assets.py` uses the stdlib-only `png` decoder pinned
 in `vendor.lock.json`. It checks every lossless crop against the original pixels,
 and checks all four resized derivatives against frozen decoded RGB SHA-256
 baselines from the reviewed artwork. It also checks encoded file hashes,

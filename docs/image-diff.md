@@ -2,7 +2,7 @@
 
 Compare two screenshots (`PATH` or `ZIP::member`) and print one line: size, changed pixels, bbox, max channel delta.
 
-Canonical implementation lives in this repository (`btklib/image_diff.py`). Python 3.12+ is required. PNG decoding and pixel comparison use the vendored `pillow_min.py` from DRAgoWing [`dragolib/pillow_min.py`](https://github.com/myon-bioinformatics/DRAgoWing/blob/main/dragolib/pillow_min.py) (recorded in `vendor.lock.json`); no third-party Python packages are needed.
+Canonical implementation lives in this repository (`btklib/image_diff.py`). Python 3.12+ is required. PNG decoding and pixel comparison use the vendored `png.py` from DRAgoWing [`dragolib/png.py`](https://github.com/myon-bioinformatics/DRAgoWing/blob/main/dragolib/png.py) (recorded in `vendor.lock.json`); no third-party Python packages are needed.
 
 ```bash
 python -m btklib.image_diff a.png b.png [--clip X,Y,W,H] [--viewport-width CSS_PX] [--tolerance N]
@@ -51,7 +51,7 @@ python -S -m btklib.image_diff --compose before-after.svg before.png after.png
 python -S -m btklib.image_diff --compose on-off.svg a.png b.png --left-label on --right-label off --label-at bottom-right
 ```
 
-出力は SVG です。各パネルは PNG の data URI として埋め、ラベルは Meiryo の不透明なピルです。vendored の `pillow_min` には文字を画像へ焼き込むフォントの仕組みが無いため、合成結果は SVG にします。 ラベルに制御文字が含まれるとき、XML 1.0 の Char の範囲外の文字（U+FFFE やサロゲートなど）が含まれるとき、またはピルがパネルに収まらないとき（隣の画像にはみ出すとき）は ValueError にします。文字幅の見積もりは、実測より短くならないように、字の種類ごとの安全側の上限で取ります。幅 0 の文字（Mn / Me / Cf、ZWJ、異体字セレクタ）は 0、半角カナ（East Asian Width H）は 0.6em、絵文字・記号は 1.3em、その他の全角は 1.1em です。英字は、I / i / l / j と狭い記号（. , ' : ;）と空白が 0.4em、- と / が 0.42em、括弧や ! が 0.46em、f / t / r が 0.5em、J と引用符・*・?・_・バックスラッシュ・| が 0.62em、バッククォートが 0.63em、そのほかの小文字が 0.72em、そのほかの大文字が 0.85em、数字が 0.70em、m / w / M / W が 1.13em、そのほかの記号が 1.1em です。CI が測るのは Noto Sans CJK JP だけです。DejaVu Sans Bold と Noto Sans Bold は手元での測定です。絵文字の並び（肌の色、国旗、キーキャップ、ZWJ）は、一番広くなる場合で見積もります（幅が 0 でない絵文字は 1 つ分として数え、キーキャップは 1 つの絵文字幅にします）。`textLength` は使わず、文字は本来の形のまま、`text-anchor="middle"` でピルの中央に置きます。ピルがパネルに収まらないときは、これまでどおり ValueError です。
+出力は SVG です。各パネルは PNG の data URI として埋め、ラベルは Meiryo の不透明なピルです。vendored の `png` には文字を画像へ焼き込むフォントの仕組みが無いため、合成結果は SVG にします。 ラベルに制御文字が含まれるとき、XML 1.0 の Char の範囲外の文字（U+FFFE やサロゲートなど）が含まれるとき、またはピルがパネルに収まらないとき（隣の画像にはみ出すとき）は ValueError にします。文字幅の見積もりは、実測より短くならないように、字の種類ごとの安全側の上限で取ります。幅 0 の文字（Mn / Me / Cf、ZWJ、異体字セレクタ）は 0、半角カナ（East Asian Width H）は 0.6em、絵文字・記号は 1.3em、その他の全角は 1.1em です。英字は、I / i / l / j と狭い記号（. , ' : ;）と空白が 0.4em、- と / が 0.42em、括弧や ! が 0.46em、f / t / r が 0.5em、J と引用符・*・?・_・バックスラッシュ・| が 0.62em、バッククォートが 0.63em、そのほかの小文字が 0.72em、そのほかの大文字が 0.85em、数字が 0.70em、m / w / M / W が 1.13em、そのほかの記号が 1.1em です。CI が測るのは Noto Sans CJK JP だけです。DejaVu Sans Bold と Noto Sans Bold は手元での測定です。絵文字の並び（肌の色、国旗、キーキャップ、ZWJ）は、一番広くなる場合で見積もります（幅が 0 でない絵文字は 1 つ分として数え、キーキャップは 1 つの絵文字幅にします）。`textLength` は使わず、文字は本来の形のまま、`text-anchor="middle"` でピルの中央に置きます。ピルがパネルに収まらないときは、これまでどおり ValueError です。
 
 ## Shared intensity-wave observation
 

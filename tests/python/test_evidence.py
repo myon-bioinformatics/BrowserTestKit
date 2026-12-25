@@ -2583,7 +2583,7 @@ FIXTURES = ROOT / "tests" / "fixtures" / "image_diff"
 GOLDEN = parse_toon((FIXTURES / "golden.toon").read_text(encoding="utf-8"))
 BROWSER_TEST_KIT_IMAGE_DIFF_SCRIPT = ROOT / "btklib" / "image_diff.py"
 from btklib import image_backend, image_diff
-pillow_min = image_backend.load_backend()
+png = image_backend.load_backend()
 
 
 def run_image_diff(*argv: str) -> cli_args.CliResult:
@@ -2781,24 +2781,24 @@ def test_tolerance_out_of_range_exit_two() -> None:
     assert run_image_diff(str(left), str(left), "--tolerance", "-1").returncode == 2
 
 
-def test_missing_pillow_min_fails_closed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_missing_png_fails_closed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     left = FIXTURES / "square_4.png"
-    missing = tmp_path / "missing_pillow_min.py"
+    missing = tmp_path / "missing_png.py"
     monkeypatch.setattr(image_backend, "_backend_path", lambda: missing)
-    with pytest.raises(ValueError, match="vendored pillow_min.py is missing"):
+    with pytest.raises(ValueError, match="vendored png.py is missing"):
         image_diff.load(str(left))
 
 
 def test_locked_image_backend_rejects_a_different_source(tmp_path, monkeypatch):
     image_backend.load_backend()
-    other = tmp_path / "pillow_min.py"
+    other = tmp_path / "png.py"
     other.write_text("raise AssertionError('must not execute the other source')")
     monkeypatch.setattr(image_backend, "_backend_path", lambda: other)
     with pytest.raises(ValueError, match="already bound to another source"):
         image_backend.load_backend()
 
 
-def test_missing_pillow_min_cli_exit_two() -> None:
+def test_missing_png_cli_exit_two() -> None:
     left = FIXTURES / "square_4.png"
     code = textwrap.dedent(
         f"""
@@ -2810,13 +2810,13 @@ def test_missing_pillow_min_cli_exit_two() -> None:
         assert spec.loader
         spec.loader.exec_module(mod)
         from btklib import image_backend
-        image_backend._backend_path = lambda: Path({repr(str(ROOT / "missing-pillow-min.py"))})
+        image_backend._backend_path = lambda: Path({repr(str(ROOT / "missing-png.py"))})
         raise SystemExit(mod.main([{repr(str(left))}, {repr(str(left))}]))
         """
     )
     proc = cli_args.run_command(cli_args.Command((sys.executable, "-c", code)), cwd=ROOT)
     assert proc.returncode == 2
-    assert "pillow_min" in proc.stderr
+    assert "png" in proc.stderr
 
 
 @pytest.mark.parametrize("flag,value", [
@@ -2866,7 +2866,7 @@ def test_negative_clip_coordinate_exit_two():
 @pytest.mark.parametrize("channel", range(4), ids=["red", "green", "blue", "alpha"])
 @pytest.mark.parametrize("tolerance,changed", [(4, 1), (5, 0), (6, 0)])
 def test_each_rgba_channel_tolerance_metrics(channel, tolerance, changed):
-    base = pillow_min.Image.new("RGBA", (2, 1), (100, 100, 100, 100))
+    base = png.Image.new("RGBA", (2, 1), (100, 100, 100, 100))
     altered = base.copy()
     pixel = [100, 100, 100, 100]
     pixel[channel] += 5
@@ -2911,19 +2911,19 @@ def test_unsupported_python_fails_before_backend(monkeypatch, capsys, version):
     resolve.assert_not_called()
 
 
-def test_vendored_pillow_min_matches_lock() -> None:
+def test_vendored_png_matches_lock() -> None:
     lock = json.loads((ROOT / "vendor.lock.json").read_text(encoding="utf-8"))
     entry = next(
         e for e in lock["files"]
-        if e["destination"] == "vendor/pillow_min/pillow_min.py"
+        if e["destination"] == "vendor/png/png.py"
     )
-    data = (ROOT / "vendor/pillow_min/pillow_min.py").read_bytes()
+    data = (ROOT / "vendor/png/png.py").read_bytes()
     import hashlib
     assert entry["sha256"] == hashlib.sha256(data).hexdigest()
     assert entry["ref"] == "main"  # 🔁 own sources follow main
 
 def _tiny_png(width, height, color):
-    return pillow_min.Image.new("RGBA", (width, height), color)
+    return png.Image.new("RGBA", (width, height), color)
 
 
 def test_side_by_side_svg_puts_the_same_labels_on_both_panels():
