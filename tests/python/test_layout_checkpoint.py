@@ -227,27 +227,38 @@ def test_recovered_100ms_ancestor_transparency_remains_a_failure(checkpoint_page
       const request = window.requestAnimationFrame.bind(window);
       let frame = 0;
       window.fade = {started: null, ended: null};
+      const recover = () => {
+        const at = performance.now();
+        if (window.fade.started !== null && window.fade.ended === null && at - window.fade.started >= 100) {
+          document.body.style.removeProperty('opacity');
+          window.fade.ended = at;
+        }
+      };
       window.requestAnimationFrame = callback => request(now => {
-        if (++frame === 3) {
+        // The first sample is the visible baseline. Start the blackout just before the second sample.
+        if (++frame === 2) {
           document.body.style.opacity = '0';
           window.fade.started = performance.now();
-          setTimeout(() => {
-            document.body.style.removeProperty('opacity');
-            window.fade.ended = performance.now();
-          }, 100);
+          setTimeout(recover, 100);
+        } else {
+          // Under runner contention a due timer may not run before the next paint. Recover in that frame too,
+          // but never before the same clock has observed 100ms of real opacity loss.
+          recover();
         }
         callback(now);
       });
     }""")
-    result = pa.layout_checkpoint(page, ["#a"], duration_ms=300)
+    # Leave room for a recovered frame even when the runner's early frame delivery is delayed.
+    # The blackout remains 100ms; no sampler threshold or failure condition is relaxed.
+    result = pa.layout_checkpoint(page, ["#a"], duration_ms=500)
     assert result["complete"] and not result["ok"] and result["failed"] == ["invisible:#a"]
     assert result["boxes"] == result["final_boxes"] == [BOX]
     event, = result["events"]
-    assert 1 < event["frame"] <= event["last_frame"] < result["frames"]
+    assert 2 == event["frame"] <= event["last_frame"] < result["frames"]
     assert event["affected_frames"] >= 1 and event["boxes"] == [BOX]
     assert 0 <= event["elapsed_ms"] <= event["last_elapsed_ms"] < result["elapsed_ms"]
     fade = page.evaluate("window.fade")
-    assert fade["ended"] is not None and fade["ended"] - fade["started"] >= 90
+    assert fade["ended"] is not None and fade["ended"] - fade["started"] >= 100
     assert pa.layout_checkpoint(page, ["#a"], duration_ms=16)["ok"]
 
 
