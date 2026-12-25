@@ -21,7 +21,7 @@ No GitHub account avatar or repository settings are changed. The supplied sheet'
 ## Files and provenance
 
 `source-sheet.png` is the original 1080 × 720 RGB PNG, retained without byte changes.
-`manifest.json` records its SHA-256, the lossless crop rectangles, resulting sizes,
+`manifest.toon` records its SHA-256, the lossless crop rectangles, resulting sizes,
 and hashes for every output. Crop coordinates use Pillow's `(left, top, right,
 bottom)` convention, with right/bottom exclusive. Crops are saved as RGB PNGs;
 no background removal, redrawing, or generated details are applied.
@@ -62,4 +62,4 @@ existing local-file example as well as a locally served repository. No network
 request to an external asset host is introduced, and the fixture's visible body,
 styles, controls, and script are unchanged.
 
-♻️ The sheet and every crop now live in [CaChereCyCle](https://github.com/myon-bioinformatics/CaChereCyCle) (`BrowserTestKit.source-sheet`, `BrowserTestKit.<mark>.icon` / `.favicon`, the same bytes: `manifest.json` names each one under `store` with its SHA-256). Pages publishes Validation Buddy as `icon.png` / `favicon.png` and the other two marks under `marks/`. The fixture's 16/32/64 px and 180 px derivatives stay in `fixtures/icons/` as test inputs.
+♻️ The sheet and every crop now live in [CaChereCyCle](https://github.com/myon-bioinformatics/CaChereCyCle) (`BrowserTestKit.source-sheet`, `BrowserTestKit.<mark>.icon` / `.favicon`, the same bytes: `manifest.toon` names each one under `store` with its SHA-256). Pages publishes Validation Buddy as `icon.png` / `favicon.png` and the other two marks under `marks/`. The fixture's 16/32/64 px and 180 px derivatives stay in `fixtures/icons/` as test inputs.

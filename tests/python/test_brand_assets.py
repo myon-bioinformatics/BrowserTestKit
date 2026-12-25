@@ -1,11 +1,12 @@
 """Guard source-preserving branding and relative fixture icon references."""
-import json, re, sys, unittest
+import re, sys, unittest
 from hashlib import sha256; from html.parser import HTMLParser; from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 BRAND = ROOT / "docs/assets/brand"
-MANIFEST = json.loads((BRAND / "manifest.json").read_text(encoding="utf-8"))
 sys.path.insert(0, str(ROOT))
+from btklib.json_structure import parse_toon  # 📜 the crop record is a TOON original
+MANIFEST = parse_toon((BRAND / "manifest.toon").read_text(encoding="utf-8"))
 from btklib.image_backend import load_backend
 pillow_min = load_backend()
 Image = pillow_min.Image
