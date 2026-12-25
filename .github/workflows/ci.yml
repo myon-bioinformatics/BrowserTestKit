@@ -25,9 +25,12 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event_name != 'schedule' && github.sha || needs.follow-main.outputs.result-commit-sha }}
-      - name: Reject missing or mismatched scheduled checkout
-        if: github.event_name == 'schedule' && (needs.follow-main.outputs.result-commit-sha == '' || needs.follow-main.outputs.result-tree-sha == '' || steps.checkout.outputs.commit != needs.follow-main.outputs.result-commit-sha)
-        run: exit 1
+      - name: Verify scheduled checkout tree
+        if: github.event_name == 'schedule'
+        uses: myon-bioinformatics/myon-bioinformatics/.github/actions/scheduled-checkout@main
+        with:
+          commit-sha: ${{ needs.follow-main.outputs.result-commit-sha }}
+          tree-sha: ${{ needs.follow-main.outputs.result-tree-sha }}
       - name: Compare Python 3.15 and 3.12 results
         uses: myon-bioinformatics/myon-bioinformatics/.github/actions/compare-python-results@main
         with:
@@ -67,9 +70,12 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event_name != 'schedule' && github.sha || needs.follow-main.outputs.result-commit-sha }}
-      - name: Reject missing or mismatched scheduled checkout
-        if: github.event_name == 'schedule' && (needs.follow-main.outputs.result-commit-sha == '' || needs.follow-main.outputs.result-tree-sha == '' || steps.checkout.outputs.commit != needs.follow-main.outputs.result-commit-sha)
-        run: exit 1
+      - name: Verify scheduled checkout tree
+        if: github.event_name == 'schedule'
+        uses: myon-bioinformatics/myon-bioinformatics/.github/actions/scheduled-checkout@main
+        with:
+          commit-sha: ${{ needs.follow-main.outputs.result-commit-sha }}
+          tree-sha: ${{ needs.follow-main.outputs.result-tree-sha }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '26.15.1'
@@ -108,9 +114,12 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event_name != 'schedule' && github.sha || needs.follow-main.outputs.result-commit-sha }}
-      - name: Reject missing or mismatched scheduled checkout
-        if: github.event_name == 'schedule' && (needs.follow-main.outputs.result-commit-sha == '' || needs.follow-main.outputs.result-tree-sha == '' || steps.checkout.outputs.commit != needs.follow-main.outputs.result-commit-sha)
-        run: exit 1
+      - name: Verify scheduled checkout tree
+        if: github.event_name == 'schedule'
+        uses: myon-bioinformatics/myon-bioinformatics/.github/actions/scheduled-checkout@main
+        with:
+          commit-sha: ${{ needs.follow-main.outputs.result-commit-sha }}
+          tree-sha: ${{ needs.follow-main.outputs.result-tree-sha }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '26.15.1'
@@ -171,14 +180,12 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event_name != 'schedule' && github.sha || needs.follow-main.outputs.result-commit-sha }}
-      - name: Reject missing or mismatched scheduled checkout
-        if: github.event_name == 'schedule' && (needs.follow-main.outputs.result-commit-sha == '' || needs.follow-main.outputs.result-tree-sha == '' || steps.checkout.outputs.commit != needs.follow-main.outputs.result-commit-sha)
-        run: exit 1
       - name: Verify scheduled checkout tree
         if: github.event_name == 'schedule'
-        env:
-          EXPECTED_TREE: ${{ needs.follow-main.outputs.result-tree-sha }}
-        run: git diff --exit-code "$EXPECTED_TREE" 'HEAD^{tree}'
+        uses: myon-bioinformatics/myon-bioinformatics/.github/actions/scheduled-checkout@main
+        with:
+          commit-sha: ${{ needs.follow-main.outputs.result-commit-sha }}
+          tree-sha: ${{ needs.follow-main.outputs.result-tree-sha }}
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "latest"
@@ -236,9 +243,12 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event_name != 'schedule' && github.sha || needs.follow-main.outputs.result-commit-sha }}
-      - name: Reject missing or mismatched scheduled checkout
-        if: github.event_name == 'schedule' && (needs.follow-main.outputs.result-commit-sha == '' || needs.follow-main.outputs.result-tree-sha == '' || steps.checkout.outputs.commit != needs.follow-main.outputs.result-commit-sha)
-        run: exit 1
+      - name: Verify scheduled checkout tree
+        if: github.event_name == 'schedule'
+        uses: myon-bioinformatics/myon-bioinformatics/.github/actions/scheduled-checkout@main
+        with:
+          commit-sha: ${{ needs.follow-main.outputs.result-commit-sha }}
+          tree-sha: ${{ needs.follow-main.outputs.result-tree-sha }}
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "latest"
@@ -379,9 +389,12 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event_name != 'schedule' && github.sha || needs.follow-main.outputs.result-commit-sha }}
-      - name: Reject missing or mismatched scheduled checkout
-        if: github.event_name == 'schedule' && (needs.follow-main.outputs.result-commit-sha == '' || needs.follow-main.outputs.result-tree-sha == '' || steps.checkout.outputs.commit != needs.follow-main.outputs.result-commit-sha)
-        run: exit 1
+      - name: Verify scheduled checkout tree
+        if: github.event_name == 'schedule'
+        uses: myon-bioinformatics/myon-bioinformatics/.github/actions/scheduled-checkout@main
+        with:
+          commit-sha: ${{ needs.follow-main.outputs.result-commit-sha }}
+          tree-sha: ${{ needs.follow-main.outputs.result-tree-sha }}
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "latest"
@@ -513,9 +526,12 @@ jobs:
       with:
         persist-credentials: false
         ref: ${{ github.event_name != 'schedule' && github.sha || needs.follow-main.outputs.result-commit-sha }}
-    - name: Reject missing or mismatched scheduled checkout
-      if: github.event_name == 'schedule' && (needs.follow-main.outputs.result-commit-sha == '' || needs.follow-main.outputs.result-tree-sha == '' || steps.checkout.outputs.commit != needs.follow-main.outputs.result-commit-sha)
-      run: exit 1
+    - name: Verify scheduled checkout tree
+      if: github.event_name == 'schedule'
+      uses: myon-bioinformatics/myon-bioinformatics/.github/actions/scheduled-checkout@main
+      with:
+        commit-sha: ${{ needs.follow-main.outputs.result-commit-sha }}
+        tree-sha: ${{ needs.follow-main.outputs.result-tree-sha }}
     - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       with:
         node-version: '26.15.1'
@@ -606,14 +622,12 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event_name != 'schedule' && github.sha || needs.follow-main.outputs.result-commit-sha }}
-      - name: Reject missing or mismatched scheduled checkout
-        if: github.event_name == 'schedule' && (needs.follow-main.outputs.result-commit-sha == '' || needs.follow-main.outputs.result-tree-sha == '' || steps.checkout.outputs.commit != needs.follow-main.outputs.result-commit-sha)
-        run: exit 1
       - name: Verify scheduled checkout tree
         if: github.event_name == 'schedule'
-        env:
-          EXPECTED_TREE: ${{ needs.follow-main.outputs.result-tree-sha }}
-        run: git diff --exit-code "$EXPECTED_TREE" 'HEAD^{tree}'
+        uses: myon-bioinformatics/myon-bioinformatics/.github/actions/scheduled-checkout@main
+        with:
+          commit-sha: ${{ needs.follow-main.outputs.result-commit-sha }}
+          tree-sha: ${{ needs.follow-main.outputs.result-tree-sha }}
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "latest"
@@ -653,9 +667,12 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event_name != 'schedule' && github.sha || needs.follow-main.outputs.result-commit-sha }}
-      - name: Reject missing or mismatched scheduled checkout
-        if: github.event_name == 'schedule' && (needs.follow-main.outputs.result-commit-sha == '' || needs.follow-main.outputs.result-tree-sha == '' || steps.checkout.outputs.commit != needs.follow-main.outputs.result-commit-sha)
-        run: exit 1
+      - name: Verify scheduled checkout tree
+        if: github.event_name == 'schedule'
+        uses: myon-bioinformatics/myon-bioinformatics/.github/actions/scheduled-checkout@main
+        with:
+          commit-sha: ${{ needs.follow-main.outputs.result-commit-sha }}
+          tree-sha: ${{ needs.follow-main.outputs.result-tree-sha }}
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "latest"
