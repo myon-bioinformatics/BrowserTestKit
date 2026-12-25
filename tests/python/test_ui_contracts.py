@@ -300,6 +300,97 @@ def _assert_pass(record):
     assert uc.validate(json.loads(json.dumps(record))) == "pass"
 
 
+def test_native_control_capture_checks_scope_and_keeps_values_in_the_browser():
+    class Scope:
+        def __init__(self, count):
+            self.matches = count
+        def count(self):
+            return self.matches
+        def evaluate_handle(self, script, options):
+            assert script == uc._CAPTURE_CONTROLS
+            assert options["exclude"] == ".design"
+            assert options["attributes"].count("id") == 1 and "data-act" in options["attributes"]
+            return self
+        def evaluate(self, script):
+            assert script == "compare => compare()"
+            return {"ok": True}
+
+    for count in (0, 2):
+        with pytest.raises(ValueError, match="exactly one"):
+            uc.capture_native_controls(Scope(count))
+    for args in ({"exclude": ""}, {"attributes": "id"}, {"attributes": ("unsafe name",)}):
+        with pytest.raises(ValueError):
+            uc.capture_native_controls(Scope(1), **args)
+    snapshot = uc.capture_native_controls(Scope(1), exclude=".design", attributes=("id", "data-act"))
+    assert uc.compare_native_controls(snapshot) == {"ok": True}
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize("viewport", list(uc.VIEWPORTS))
+@pytest.mark.parametrize("browser_name", ENGINES)
+def test_native_controls_survive_layout_switch_but_not_state_damage(browsers, browser_name, viewport):
+    context, page = _page(browsers, browser_name, viewport)
+    fixture = """
+      <main id="workshop">
+        <div id="design"><select id="preset"><option>standard</option><option>compact</option></select></div>
+        <form id="form"><section id="tools">
+          <button id="save" type="button" data-act="save">💾 保存</button>
+          <input id="name" value="synthetic private draft" required>
+          <input id="tick" type="checkbox" checked>
+          <select id="kind"><option value="a" selected>A</option><option value="b">B</option></select>
+          <textarea id="notes" readonly>private fixture</textarea>
+          <button id="hidden" hidden type="button">Initially hidden</button>
+          <button id="disabled" disabled type="button">Initially disabled</button>
+        </section></form>
+      </main>"""
+    try:
+        for script, expected in (
+            ("tools.append(save); save.textContent='保存'; preset.value='compact'", None),
+            ("save.remove()", "missing"),
+            ("tools.append(save.cloneNode(true))", "added"),
+            ("save.replaceWith(save.cloneNode(true))", "missing"),
+            ("save.disabled=true", "enabled"),
+            ("save.hidden=true", "shown"),
+            ("save.style.visibility='hidden'", "shown"),
+            ("save.style.pointerEvents='none'", "usable"),
+            ("nameField.value='another private draft'", "value"),
+            ("nameField.required=false", "required"),
+            ("tick.checked=false", "checked"),
+            ("kind.value='b'", "options"),
+            ("notes.readOnly=false", "readonly"),
+            ("save.dataset.act='other'", "attr:data-act"),
+            ("hidden.hidden=false", "shown"),
+        ):
+            page.set_content(fixture)
+            before = uc.capture_native_controls(page.locator("#workshop"), exclude="#design",
+                                               attributes=("data-act",))
+            try:
+                page.evaluate("""script => {
+                  const tools=document.querySelector('#tools'), save=document.querySelector('#save'),
+                    preset=document.querySelector('#preset'), nameField=document.querySelector('#name'),
+                    tick=document.querySelector('#tick'), kind=document.querySelector('#kind'),
+                    notes=document.querySelector('#notes'), hidden=document.querySelector('#hidden');
+                  eval(script);
+                }""", script)
+                record = uc.compare_native_controls(before)
+                assert record["before"] == 7
+                assert "private" not in json.dumps(record) and "another" not in json.dumps(record)
+                if expected is None:
+                    assert record == {"ok": True, "before": 7, "after": 7, "added": 0, "changes": []}
+                else:
+                    assert not record["ok"], script
+                    if expected == "added":
+                        assert record["added"] == 1
+                    else:
+                        assert any(expected in row["fields"] for row in record["changes"]), (script, record)
+                    if script.startswith("save.replaceWith"):
+                        assert record["added"] == 1 and record["after"] == 7
+            finally:
+                before.dispose()
+    finally:
+        context.close()
+
+
 DIALOG = {"contract": "dialog", "opener": "css:#open"}
 
 

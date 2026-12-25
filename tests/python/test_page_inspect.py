@@ -1,14 +1,12 @@
 """page-inspect: offline operations, the CLI, browser actions, events, frames, shadow roots, settle, steps and URL privacy."""
 
-import functools
 import importlib.util
 import json
 import os
 import platform
 import sys
-import threading
 import time
-from http.server import BaseHTTPRequestHandler, SimpleHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler, SimpleHTTPRequestHandler
 from pathlib import Path
 
 import pytest
@@ -20,6 +18,7 @@ import btk
 import btk as page_inspect
 from btklib.vendor_sources import cli_args
 import fleet_check
+from tests.python._helpers import loopback as serve
 
 
 # ═══ · page inspect ══════════════════════════════════════════════════════════════════════════════════════
@@ -1052,9 +1051,6 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(FIXTURE)
 
-    def log_message(self, fmt, *args):
-        return
-
 
 def notice(capsys, title, text):
     if os.environ.get("GITHUB_ACTIONS"):
@@ -1063,11 +1059,8 @@ def notice(capsys, title, text):
 
 
 def loopback():
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    yield f"http://127.0.0.1:{server.server_address[1]}/page"
-    server.shutdown()
+    with serve(Handler) as server:
+        yield f"http://127.0.0.1:{server.server_address[1]}/page"
 
 
 loopback = pytest.fixture(scope="module")(loopback)
@@ -2362,18 +2355,8 @@ def private_site(tmp_path):
                 return
             super().do_GET()
 
-        def log_message(self, *_):
-            pass
-
-    server = ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Handler, directory=str(tmp_path)))
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    try:
+    with serve(Handler, directory=str(tmp_path)) as server:
         yield f"http://127.0.0.1:{server.server_port}", received
-    finally:
-        server.shutdown()
-        server.server_close()
-        thread.join()
 
 
 @pytest.mark.browser
