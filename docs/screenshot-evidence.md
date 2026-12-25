@@ -239,6 +239,9 @@ page ──📸 PNG──▶ Python ──(identical? ♻️ skip)──▶ enco
   `number` badge and `"spotlight": true` (everything else dimmed); a list of up to 8 marks draws them together,
   numbered ① ② … . The drawing is `element_overlay.mark_svg()` — the same marks `element_overlay.py --format svg
   --shape` writes from a DOM capture.
+- 🔲 A `click` / `fill` / `select` frame marks its own target with the 🔲 default (a red `rect`, where the element is after
+  the step), so every plan shows where each step landed without a `frame` step. A target that is gone or hidden after the
+  step is not marked. The mark goes when the next step starts; `--no-mark-actions` records without it.
 - 👆 `{"pointer": "#save"}` adds an arrow for one GIF frame. For a finger use
   `{"pointer": {"selector": "#save", "preset": "finger"}}`. For a speech bubble use
   `{"pointer": {"selector": "#save", "preset": "callout", "label": "保存する"}}` with 1–40 characters on one line.

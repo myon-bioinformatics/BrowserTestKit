@@ -6,8 +6,7 @@ import importlib.util
 import json
 import os
 import socket
-import threading
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 
 import pytest
@@ -16,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[2]
 from btklib.vendor_sources import cli_args
 from btk import serve_static
 from btklib import element_overlay
+from tests.python._helpers import loopback
 
 
 # ═══ · page text ═════════════════════════════════════════════════════════════════════════════════════════
@@ -316,17 +316,8 @@ def server(monkeypatch):
             self.end_headers()
             self.wfile.write(body)
 
-        def log_message(self, *args) -> None:
-            pass
-
-    httpd = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
-    thread.start()
-    try:
+    with loopback(Handler) as httpd:
         yield f"http://127.0.0.1:{httpd.server_address[1]}"
-    finally:
-        httpd.shutdown()
-        httpd.server_close()
 
 
 def test_http_redirect_reports_final_url_and_decodes_header_charset(server, capsys) -> None:
@@ -817,9 +808,6 @@ def test_cli_preflight_without_browser(args,code,tmp_path):
 
 @pytest.mark.parametrize('kind', ['file', 'directory', 'dangling_symlink', 'missing_parent'])
 def test_unusable_output_rejected_before_browser_import_or_network(tmp_path, kind):
-    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-    import threading
-
     requests = []
 
     class Handler(BaseHTTPRequestHandler):
@@ -828,9 +816,6 @@ def test_unusable_output_rejected_before_browser_import_or_network(tmp_path, kin
             self.send_response(200)
             self.end_headers()
             self.wfile.write(b'<main>must not be fetched</main>')
-
-        def log_message(self, *args):
-            pass
 
     output = tmp_path / 'capture.json'
     if kind == 'file':
@@ -848,10 +833,7 @@ def test_unusable_output_rejected_before_browser_import_or_network(tmp_path, kin
     (package / '__init__.py').write_text(
         'from pathlib import Path\nPath(' + repr(str(marker)) + ').touch()\n'
         'raise AssertionError("Playwright must not be imported")\n', encoding='utf-8')
-    server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    try:
+    with loopback(Handler) as server:
         run = cli_args.run_cli(BROWSER_CAPTURE_CLI_SCRIPT, f'http://127.0.0.1:{server.server_port}/', '--output', output,
                                python_options=('-S',), env=cli_args.build_env({'PYTHONPATH': str(tmp_path)}), timeout=10)
         assert run.returncode == 2
@@ -866,10 +848,6 @@ def test_unusable_output_rejected_before_browser_import_or_network(tmp_path, kin
             assert output.is_symlink() and not output.exists()
         else:
             assert not output.parent.exists()
-    finally:
-        server.shutdown()
-        server.server_close()
-        thread.join(timeout=5)
 
 
 # ═══ · element overlay ═══════════════════════════════════════════════════════════════════════════════════

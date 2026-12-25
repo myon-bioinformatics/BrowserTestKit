@@ -2,8 +2,7 @@
 
 import json
 import sys
-import threading
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -15,6 +14,7 @@ sys.path.insert(0, str(ROOT))
 import btk as api
 from btklib.vendor_sources import cli_args
 import fleet_check
+from tests.python._helpers import loopback
 from btklib import page_inspect_scenarios as scenario
 from btklib import page_inspect_scenarios as scenarios
 
@@ -101,18 +101,8 @@ def server():
             self.end_headers()
             self.wfile.write(body)
 
-        def log_message(self, *args):
-            return
-
-    http = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    thread = threading.Thread(target=http.serve_forever, daemon=True)
-    thread.start()
-    try:
+    with loopback(Handler) as http:
         yield "http://127.0.0.1:%d/scenarios?token=PRIVATE" % http.server_port, state
-    finally:
-        http.shutdown()
-        http.server_close()
-        thread.join(timeout=2)
 
 
 def run(url, case, browser="chromium", *extra, host="python"):
@@ -279,20 +269,11 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def log_message(self, fmt, *args):
-        return
-
 
 @pytest.fixture(scope="module")
 def url():
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-    try:
+    with loopback(Handler) as server:
         yield "http://127.0.0.1:%d/scenarios?token=redact-me" % server.server_port
-    finally:
-        server.shutdown()
-        server.server_close()
 
 
 @PAGE_INSPECT_SCENARIOS_BROWSER_MARK
