@@ -6961,6 +6961,25 @@ def _emulate_document(
     }
 
 
+def _emulate_features(color_scheme, reduced_motion, contrast, media, budget_ms, timeout_s) -> list[dict[str, str]]:
+    """Validate the shared emulation options and return the CSS media features they set."""
+    if color_scheme not in ("", "light", "dark"):
+        raise ValueError("color-scheme must be light or dark")
+    if reduced_motion not in ("", "no-preference", "reduce"):
+        raise ValueError("reduced-motion must be no-preference or reduce")
+    if contrast not in ("", "no-preference", "more", "less"):
+        raise ValueError("contrast must be no-preference, more, or less")
+    if media not in ("", "screen", "print"):
+        raise ValueError("media must be screen or print")
+    if type(timeout_s) is bool or not math.isfinite(timeout_s) or timeout_s <= 0:
+        raise ValueError("timeout-s must be finite and positive")
+    if budget_ms is not None and budget_ms < 0:
+        raise ValueError("budget-ms must be nonnegative")
+    return [{"name": f"prefers-{name}", "value": value}
+            for name, value in (("color-scheme", color_scheme), ("reduced-motion", reduced_motion), ("contrast", contrast))
+            if value]
+
+
 def chrome_emulate(
     target: str,
     *,
@@ -6982,30 +7001,12 @@ def chrome_emulate(
     no_sandbox: bool = False,
 ) -> dict:
     """Test CSS media features, preset devices, color-scheme, motion, print, and mobile metrics via CDP."""
-    if color_scheme not in ("", "light", "dark"):
-        raise ValueError("color-scheme must be light or dark")
-    if reduced_motion not in ("", "no-preference", "reduce"):
-        raise ValueError("reduced-motion must be no-preference or reduce")
-    if contrast not in ("", "no-preference", "more", "less"):
-        raise ValueError("contrast must be no-preference, more, or less")
-    if media not in ("", "screen", "print"):
-        raise ValueError("media must be screen or print")
-    if type(timeout_s) is bool or not math.isfinite(timeout_s) or timeout_s <= 0:
-        raise ValueError("timeout-s must be finite and positive")
-    if budget_ms is not None and budget_ms < 0:
-        raise ValueError("budget-ms must be nonnegative")
+    features = _emulate_features(color_scheme, reduced_motion, contrast, media, budget_ms, timeout_s)
 
     dev_name, eff_w, eff_h, eff_scale, eff_mobile, eff_ua = _resolve_emulate_profile(
         device, width, height, scale, mobile, user_agent
     )
     url = _chromium_target(target)
-    features: list[dict[str, str]] = []
-    if color_scheme:
-        features.append({"name": "prefers-color-scheme", "value": color_scheme})
-    if reduced_motion:
-        features.append({"name": "prefers-reduced-motion", "value": reduced_motion})
-    if contrast:
-        features.append({"name": "prefers-contrast", "value": contrast})
 
     with _open_cdp_page(executable=executable, no_sandbox=no_sandbox, timeout_s=timeout_s) as (resolved, client):
         return _emulate_document(
@@ -7034,30 +7035,12 @@ def chrome_emulate_batch(
     no_sandbox: bool = False,
 ) -> dict:
     """Compare multiple device presets (e.g. desktop and pixel) in one Chromium launch."""
-    if color_scheme not in ("", "light", "dark"):
-        raise ValueError("color-scheme must be light or dark")
-    if reduced_motion not in ("", "no-preference", "reduce"):
-        raise ValueError("reduced-motion must be no-preference or reduce")
-    if contrast not in ("", "no-preference", "more", "less"):
-        raise ValueError("contrast must be no-preference, more, or less")
-    if media not in ("", "screen", "print"):
-        raise ValueError("media must be screen or print")
-    if type(timeout_s) is bool or not math.isfinite(timeout_s) or timeout_s <= 0:
-        raise ValueError("timeout-s must be finite and positive")
-    if budget_ms is not None and budget_ms < 0:
-        raise ValueError("budget-ms must be nonnegative")
+    features = _emulate_features(color_scheme, reduced_motion, contrast, media, budget_ms, timeout_s)
     if isinstance(devices, (str, bytes)) or not isinstance(devices, (list, tuple)) or not devices:
         raise ValueError("devices must be a nonempty sequence of preset names")
 
     profiles = [_resolve_emulate_profile(d) for d in devices]
     url = _chromium_target(target)
-    features: list[dict[str, str]] = []
-    if color_scheme:
-        features.append({"name": "prefers-color-scheme", "value": color_scheme})
-    if reduced_motion:
-        features.append({"name": "prefers-reduced-motion", "value": reduced_motion})
-    if contrast:
-        features.append({"name": "prefers-contrast", "value": contrast})
 
     rows: list[dict] = []
     with _open_cdp_page(executable=executable, no_sandbox=no_sandbox, timeout_s=timeout_s, browser=True) as (resolved, browser):
