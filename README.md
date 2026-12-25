@@ -27,7 +27,7 @@ The kit's center is browser testing: Playwright lanes, evidence acquisition and 
 This supplied panel is an orientation aid, not a complete execution diagram.
 [`evidence_board.py`](btklib/evidence_board.py) summarizes event logs rather than validating screenshot
 pixels. Screenshot validation is a separate check, and Stagehand/Replay remain
-optional lanes. [Crop provenance](docs/assets/repository-concept.json).
+optional lanes. [Crop provenance](docs/assets/repository-concept.toon).
 
 ### Challenges, roles, and outcomes
 
@@ -36,7 +36,7 @@ optional lanes. [Crop provenance](docs/assets/repository-concept.json).
 This additional supplied panel complements the workflow view above; it does not
 replace it. The outcomes describe the kit's intended uses, not a guarantee
 that every browser or environment has been tested.
-[Additional panel provenance](docs/assets/repository-concept-v2.json).
+[Additional panel provenance](docs/assets/repository-concept-v2.toon).
 
 ## 🎞️ Browser evidence
 
