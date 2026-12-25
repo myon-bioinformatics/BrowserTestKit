@@ -21,7 +21,6 @@ import sys
 import tempfile
 import time
 import urllib.request
-import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -379,7 +378,8 @@ def _cmd_verify_offline_recovery(args: argparse.Namespace) -> int:
         ]),
         cwd=ROOT, capture=False, check=True,
     )
-    cases = ET.parse(report).findall(".//testcase")
+    from btklib.xml_structure import parse_xml_element   # 🌳 XML is read through Ironmate's bounded parser (the pin this repository holds)
+    cases = parse_xml_element(Path(report).read_bytes()).findall(".//testcase")
     if len(cases) != 1 or any(cases[0].find(tag) is not None for tag in ("skipped", "failure", "error")):
         raise RuntimeError("expected one passing offline/recovery test")
     return 0
