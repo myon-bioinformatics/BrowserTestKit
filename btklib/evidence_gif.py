@@ -294,8 +294,15 @@ def draw_marks(page, marks, *, keep=False):
     size = page.evaluate("() => [document.documentElement.clientWidth, document.documentElement.clientHeight]")
     svg = overlay.mark_svg(marks, size, attributes=f' {FRAME_MARK}="{"keep" if keep else "once"}"')
     page.evaluate("""svg => { document.documentElement.insertAdjacentHTML('beforeend', svg);
-        Object.assign(document.documentElement.lastElementChild.style, { position: 'fixed', left: '0', top: '0', zIndex: '2147483647',
-                                                                         pointerEvents: 'none', overflow: 'visible' }); }""", svg)
+        const mark = document.documentElement.lastElementChild;
+        Object.assign(mark.style, {position: 'fixed', left: '0', top: '0', zIndex: '2147483647',
+                                   pointerEvents: 'none', overflow: 'visible'});
+        // A site's responsive SVG sizing must not change the screenshot coordinate system.
+        for (const axis of ['width', 'height']) {
+            mark.style.setProperty(axis, `${mark.getAttribute(axis)}px`, 'important');
+            mark.style.setProperty(`min-${axis}`, '0', 'important');
+            mark.style.setProperty(`max-${axis}`, 'none', 'important');
+        } }""", svg)
 
 
 
