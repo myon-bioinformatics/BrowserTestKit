@@ -130,17 +130,10 @@ def _assert_browser_groups(workflow):
     optional = workflow["jobs"]["python-browser-optional"]
     assert optional["strategy"]["fail-fast"] is False
     lanes = optional["strategy"]["matrix"]["include"]
+    # Each engine gets exactly one setup and discovers every browser-marked module.
     assert [(entry["engine"], entry["lane"]) for entry in lanes] == [
-        ("firefox", "firefox"), ("firefox", "firefox-contracts"), ("webkit", "webkit")]
-    # The two Firefox selections must be disjoint and exhaustive, including newly added files.
-    excluded = [part.removeprefix("--ignore=") for part in lanes[0]["files"].split()[1:]]
-    dedicated = lanes[1]["files"].split()
-    assert lanes[0]["files"].split() == ["tests/python", *["--ignore=" + path for path in excluded]]
-    assert set(excluded) == set(dedicated) == {"tests/python/test_evidence.py", "tests/python/test_ui_contracts.py"}
-    assert len(excluded) == len(dedicated) == len(set(dedicated))
-    assert set(dedicated) <= marked
-    assert lanes[2]["files"] == "tests/python"
-    assert "tests/python/test_smoke.py" not in dedicated
+        ("firefox", "firefox"), ("webkit", "webkit")]
+    assert all(entry["files"] == "tests/python" for entry in lanes)
     assert optional["name"] == "Python browser integration (${{ matrix.lane }})"
     run = _step(optional, "Run optional browser tests with JUnit")
     assert run["env"]["BTK_BROWSER_ENGINES"] == "${{ matrix.engine }}"
@@ -156,9 +149,12 @@ def _assert_browser_groups(workflow):
         assert check["run"].endswith(f"--expect {engine}-desktop,{engine}-mobile")
         assert not check.get("continue-on-error")
     evidence = _upload(optional, "python-browser-${{ matrix.engine }}-evidence")
-    assert evidence["if"] == "${{ always() && matrix.lane != 'firefox-contracts' }}"
+    assert evidence["if"] == "always()"
     assert evidence["with"]["if-no-files-found"] == "error"
-    assert "matrix.lane != 'firefox-contracts'" in _step(optional, "Save apt downloads (main only, when they changed)")["if"]
+    assert _step(optional, "Save apt downloads (main only, when they changed)")["if"] == (
+        "steps.apt.outputs.changed == 'true' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'")
+    setup = next(step for step in optional["steps"] if step.get("uses", "").startswith("astral-sh/setup-uv@"))
+    assert setup["with"]["save-cache"] == "${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}"
     for name in ("Python Playwright CLI screenshot (WebKit)", "Validate Python Playwright CLI screenshot (WebKit)"):
         assert _step(optional, name)["if"] == "matrix.engine == 'webkit'"
     gate = workflow["jobs"]["python-browser-optional-gate"]
@@ -241,16 +237,17 @@ def test_browser_contract_rejects_missing_pages_or_masked_tests():
             job["name"] = "Python browser integration (Chromium shard 1)"
         with pytest.raises(AssertionError):
             _assert_browser_groups(broken)
-    for mutation in ("cancel sibling", "drop engine", "drop shard", "overlap shard", "mask gate"):
+    for mutation in ("cancel sibling", "drop engine", "narrow Firefox", "duplicate Firefox", "mask gate"):
         broken = deepcopy(workflow)
         if mutation == "cancel sibling":
             broken["jobs"]["python-browser-optional"]["strategy"]["fail-fast"] = True
         elif mutation == "drop engine":
             broken["jobs"]["python-browser-optional"]["strategy"]["matrix"]["include"].pop()
-        elif mutation == "drop shard":
-            broken["jobs"]["python-browser-optional"]["strategy"]["matrix"]["include"][1]["files"] = "tests/python/test_evidence.py"
-        elif mutation == "overlap shard":
-            broken["jobs"]["python-browser-optional"]["strategy"]["matrix"]["include"][0]["files"] = "tests/python"
+        elif mutation == "narrow Firefox":
+            broken["jobs"]["python-browser-optional"]["strategy"]["matrix"]["include"][0]["files"] = "tests/python/test_evidence.py"
+        elif mutation == "duplicate Firefox":
+            lanes = broken["jobs"]["python-browser-optional"]["strategy"]["matrix"]["include"]
+            lanes.append(deepcopy(lanes[0]))
         else:
             _step(broken["jobs"]["python-browser-optional-gate"], "Reject incomplete optional browser matrix")["run"] = "exit 0"
         with pytest.raises(AssertionError):
@@ -340,7 +337,7 @@ def _assert_contract(workflow):
                   "junit-node-browserless/browserless-node.xml",
                   "junit-python-browser-chromium-3.15/python-browser-chromium-3.15.xml"]
     assert full == pr + [f"junit-python-browser-{engine}-3.15/python-browser-{engine}-3.15.xml"
-                         for engine in ("firefox", "firefox-contracts", "webkit")]
+                         for engine in ("firefox", "webkit")]
     assert follow == ["junit-follow-main-{0}/follow-main-junit.xml"]
     assert scheduled == full + follow and empty == []
     browser = _upload(workflow["jobs"]["python-browser"], "python-browser-evidence")
