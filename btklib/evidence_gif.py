@@ -303,6 +303,10 @@ def draw_marks(page, marks, *, keep=False):
         })) {
             mark.style.setProperty(property, value, 'important');
         }
+        // SVG descendants can override inherited pointer-events (including with !important).
+        for (const child of mark.querySelectorAll('*')) {
+            child.style.setProperty('pointer-events', 'none', 'important');
+        }
         // A site's responsive SVG sizing must not change the screenshot coordinate system.
         for (const axis of ['width', 'height']) {
             mark.style.setProperty(axis, `${mark.getAttribute(axis)}px`, 'important');
