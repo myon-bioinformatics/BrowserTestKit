@@ -1568,3 +1568,106 @@ def test_chrome_inspect_read_only_slices_real_chromium(capsys: pytest.CaptureFix
         server.shutdown()
         server.server_close()
 
+
+def test_chrome_inspect_device_query_style(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    page = tmp_path / "card.html"
+    page.write_text("<div class='card'>Hi</div>", encoding="utf-8")
+    calls: list[tuple[str, dict | None]] = []
+    lifecycles: list[str] = []
+
+    class FakeCdp(FakeCdpPage):
+        def __init__(self):
+            self.events = []
+
+        def call(self, method: str, params: dict | None = None) -> dict:
+            calls.append((method, params))
+            if method == "Page.navigate":
+                return {"frameId": "main", "loaderId": "loader"}
+            if method == "Performance.getMetrics":
+                return {"metrics": [{"name": "Nodes", "value": 4}]}
+            if method == "Page.getLayoutMetrics":
+                return {"cssContentSize": {"width": 412, "height": 900}, "cssLayoutViewport": {"clientWidth": 412, "clientHeight": 915}}
+            if method == "Runtime.evaluate":
+                expr = (params or {}).get("expression", "")
+                if "inline_style" in expr:
+                    return {"result": {"value": {"matched": 1, "elements": [{"index": 0, "tag": "div", "id": "", "classes": ["card"], "inline_style": "", "rect": {"x": 0, "y": 0, "width": 100, "height": 20}, "computed": {"color": "rgb(0, 0, 0)"}}]}}}
+                if "document.querySelectorAll" in expr:
+                    return {"result": {"value": {"matched": 1, "elements": [{"index": 0, "tag": "div", "id": "", "classes": ["card"], "attrs": {"class": "card"}, "text": "Hi", "visible": True, "rect": {"x": 0, "y": 0, "width": 100, "height": 20}}]}}}
+            return {}
+
+    use_fake_cdp(monkeypatch, FakeCdp, lifecycles)
+
+    rc = btk.main([
+        "chrome", "inspect", str(page),
+        "--device", "pixel",
+        "--checks", "layout", "query", "style",
+        "--selector", ".card", "--prop", "color",
+    ])
+    assert rc == 0
+    out = json.loads(capsys.readouterr().out)
+    assert list(out) == ["layout", "query", "style"]
+    assert lifecycles == ["open", "close"]
+    by_method = dict(calls)
+    assert by_method["Emulation.setDeviceMetricsOverride"]["width"] == 412
+    assert by_method["Emulation.setDeviceMetricsOverride"]["height"] == 915
+    assert by_method["Emulation.setDeviceMetricsOverride"]["mobile"] is True
+    assert "Emulation.setTouchEmulationEnabled" in by_method
+    assert "Emulation.setUserAgentOverride" in by_method
+    assert out["query"]["matched"] == 1 and out["query"]["elements"][0]["text"] == "Hi"
+    assert out["style"]["properties"] == ["color"]
+    assert out["style"]["elements"][0]["computed"] == {"color": "rgb(0, 0, 0)"}
+
+    for bad in (
+        {"checks": ("query",)},
+        {"checks": ("style",)},
+        {"checks": ("layout",), "selector": ".card"},
+        {"checks": ("layout",), "device": "nokia"},
+        {"checks": ("query",), "selector": ".card", "limit": 0},
+    ):
+        with pytest.raises(ValueError):
+            btk.chrome_inspect(str(page), **bad)
+    assert lifecycles == ["open", "close"]
+
+
+@pytest.mark.browser
+def test_chrome_inspect_batch_real_chromium(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    ok_page = tmp_path / "ok.html"
+    ok_page.write_text(
+        "<!doctype html><html lang='ja'><head><meta charset='utf-8'>"
+        "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+        "<title>OK Page</title><link rel='icon' href='data:,'>"
+        "<style>body{margin:0}h1{font-size:24px}</style></head>"
+        "<body><h1>Responsive</h1></body></html>",
+        encoding="utf-8",
+    )
+    wide_page = tmp_path / "wide.html"
+    wide_page.write_text(
+        "<!doctype html><html lang='en'><head><meta charset='utf-8'>"
+        "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+        "<title>Wide Page</title><link rel='icon' href='data:,'>"
+        "<style>body{margin:0}h1{font-size:32px}.wide{width:900px}</style></head>"
+        "<body><h1 class='wide'>Overflow</h1></body></html>",
+        encoding="utf-8",
+    )
+    rc = btk.main([
+        "chrome", "inspect", str(ok_page), str(wide_page),
+        "--site-root", str(tmp_path),
+        "--device", "pixel",
+        "--checks", "layout", "meta", "query", "style",
+        "--selector", "h1", "--prop", "fontSize",
+        "--budget-ms", "100",
+    ])
+    assert rc == 0
+    rows = json.loads(capsys.readouterr().out)
+    assert len(rows) == 2
+    assert rows[0]["html_path"] == str(ok_page.resolve())
+    assert rows[1]["html_path"] == str(wide_page.resolve())
+    assert rows[0]["layout"]["horizontal_overflow"] is False
+    assert rows[1]["layout"]["horizontal_overflow"] is True
+    assert rows[0]["meta"]["title"] == "OK Page" and rows[1]["meta"]["title"] == "Wide Page"
+    assert rows[0]["query"]["elements"][0]["text"] == "Responsive"
+    assert rows[1]["query"]["elements"][0]["text"] == "Overflow"
+    assert rows[0]["style"]["elements"][0]["computed"]["fontSize"] == "24px"
+    assert rows[1]["style"]["elements"][0]["computed"]["fontSize"] == "32px"
+
+

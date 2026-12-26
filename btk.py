@@ -5905,9 +5905,86 @@ def _observe_headers(resolved, client, url, navigation) -> dict:
     }
 
 
+_DEFAULT_STYLE_PROPS = (
+    "display", "position", "width", "height", "margin", "padding",
+    "color", "backgroundColor", "fontSize", "fontFamily", "visibility", "opacity", "zIndex",
+)
+
+
+def _observe_query(resolved, client, url, selector: str, limit: int) -> dict:
+    """Query DOM elements matching ``selector`` with attributes, text, visibility, and rect."""
+    js = (
+        "(function(sel, lim){"
+        " const all = Array.from(document.querySelectorAll(sel));"
+        " const elements = all.slice(0, lim).map((el, index) => {"
+        "  const r = el.getBoundingClientRect();"
+        "  const attrs = {};"
+        "  for (const a of Array.from(el.attributes)) { attrs[a.name] = a.value; }"
+        "  const visible = !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length);"
+        "  return {"
+        "   index,"
+        "   tag: el.tagName.toLowerCase(),"
+        "   id: el.id || '',"
+        "   classes: Array.from(el.classList || []),"
+        "   attrs,"
+        "   text: (el.textContent || '').trim().slice(0, 200),"
+        "   visible,"
+        "   rect: {x: r.x, y: r.y, width: r.width, height: r.height}"
+        "  };"
+        " });"
+        " return {matched: all.length, elements};"
+        f"}})({json.dumps(selector)}, {int(limit)})"
+    )
+    val = _cdp_eval(client, js, "query failed") or {}
+    return {
+        **resolved,
+        "target": url,
+        "selector": selector,
+        "matched": int(val.get("matched", 0)),
+        "elements": val.get("elements", []),
+    }
+
+
+def _observe_style(resolved, client, url, selector: str, props, limit: int) -> dict:
+    """Inspect computed styles and bounding rects for elements matching ``selector``."""
+    prop_list = [p.strip() for p in (props or _DEFAULT_STYLE_PROPS) if p and p.strip()]
+    if not prop_list:
+        prop_list = list(_DEFAULT_STYLE_PROPS)
+    js = (
+        "(function(sel, propNames, lim){"
+        " const all = Array.from(document.querySelectorAll(sel));"
+        " const elements = all.slice(0, lim).map((el, index) => {"
+        "  const cs = window.getComputedStyle(el);"
+        "  const r = el.getBoundingClientRect();"
+        "  const computed = {};"
+        "  for (const p of propNames) { computed[p] = cs[p] !== undefined ? cs[p] : cs.getPropertyValue(p); }"
+        "  return {"
+        "   index,"
+        "   tag: el.tagName.toLowerCase(),"
+        "   id: el.id || '',"
+        "   classes: Array.from(el.classList || []),"
+        "   inline_style: el.getAttribute('style') || '',"
+        "   rect: {x: r.x, y: r.y, width: r.width, height: r.height},"
+        "   computed"
+        "  };"
+        " });"
+        " return {matched: all.length, elements};"
+        f"}})({json.dumps(selector)}, {json.dumps(prop_list)}, {int(limit)})"
+    )
+    val = _cdp_eval(client, js, "style failed") or {}
+    return {
+        **resolved,
+        "target": url,
+        "selector": selector,
+        "properties": prop_list,
+        "matched": int(val.get("matched", 0)),
+        "elements": val.get("elements", []),
+    }
+
+
 # Passive event views precede CDP queries, and arbitrary JavaScript is always last.
 _CHROME_DEFAULT_CHECKS = ("console", "net", "security", "layout", "a11y", "storage")
-_CHROME_CHECKS = (*_CHROME_DEFAULT_CHECKS, "frames", "perf", "links", "forms", "meta", "media", "fonts", "headers", "eval")
+_CHROME_CHECKS = (*_CHROME_DEFAULT_CHECKS, "frames", "perf", "links", "forms", "meta", "media", "fonts", "headers", "query", "style", "eval")
 _CHROME_DOMAINS = {
     "console": ("Runtime", "Log"),
     "net": ("Network",),
@@ -5923,57 +6000,103 @@ _CHROME_DOMAINS = {
     "media": ("Runtime",),
     "fonts": ("Runtime",),
     "headers": ("Network",),
+    "query": ("Runtime",),
+    "style": ("Runtime",),
     "eval": ("Runtime",),
 }
 
 
-def _chrome_observations(target, checks, *, viewport=None, expression=None, role="", limit=200,
-                         link_kind="all", budget_ms=None, timeout_s=30.0, executable=None,
-                         no_sandbox=False) -> dict:
-    """One fresh profile, page and navigation for all selected observations."""
+def _validate_observation_options(checks, *, viewport=None, device="", expression=None, limit=200,
+                                  link_kind="all", selector=None, budget_ms=None, timeout_s=30.0):
     checks = tuple(checks)
     if not checks or len(set(checks)) != len(checks) or set(checks) - set(_CHROME_CHECKS):
         raise ValueError("checks must be a nonempty selection of distinct Chromium observations")
     if ("eval" in checks) != (expression is not None):
         raise ValueError("eval requires an expression and an expression requires eval")
+    needs_selector = bool(set(checks) & {"query", "style"})
+    if needs_selector != (selector is not None):
+        raise ValueError("query/style require selector and selector requires query or style")
     if not math.isfinite(timeout_s) or timeout_s <= 0:
         raise ValueError("timeout-s must be finite and positive")
     if budget_ms is not None and budget_ms < 0:
         raise ValueError("budget-ms must be nonnegative")
-    if set(checks) & {"a11y", "links", "media"} and limit < 1:
+    if set(checks) & {"a11y", "links", "media", "query", "style"} and limit < 1:
         raise ValueError("limit must be positive")
     if "links" in checks and link_kind not in ("all", "a", "link", "script", "img"):
         raise ValueError("kind must be one of: all, a, link, script, img")
-    if viewport is not None and min(viewport) < 1:
+    device_profile = None
+    if device:
+        device_profile = _resolve_emulate_profile(
+            device,
+            width=viewport[0] if viewport is not None else None,
+            height=viewport[1] if viewport is not None else None,
+        )
+    elif viewport is not None and min(viewport) < 1:
         raise ValueError("width and height must be positive")
-
-    url = _chromium_target(target)
     selected = [name for name in _CHROME_CHECKS if name in checks]
+    return selected, device_profile
+
+
+def _run_observations_on_client(resolved, client, url, selected, *, viewport=None, device_profile=None,
+                                expression=None, role="", limit=200, link_kind="all", selector=None,
+                                style_props=None, budget_ms=None, timeout_s=30.0) -> dict:
+    layout_viewport = viewport
+    if device_profile is not None:
+        _dev_name, eff_w, eff_h, eff_scale, eff_mobile, eff_ua = device_profile
+        client.call("Emulation.setDeviceMetricsOverride", {
+            "width": int(eff_w),
+            "height": int(eff_h),
+            "deviceScaleFactor": float(eff_scale),
+            "mobile": bool(eff_mobile),
+        })
+        if eff_mobile:
+            client.call("Emulation.setTouchEmulationEnabled", {"enabled": True})
+        if eff_ua:
+            client.call("Emulation.setUserAgentOverride", {"userAgent": eff_ua})
+        layout_viewport = (eff_w, eff_h)
+    elif viewport is not None:
+        width, height = viewport
+        _cdp_viewport(client, width, height)
+    for domain in dict.fromkeys(domain for name in selected for domain in _CHROME_DOMAINS[name]):
+        client.call(f"{domain}.enable")
+    navigation = _cdp_navigate(client, url, budget_ms=budget_ms, timeout_s=timeout_s)
+    observers = {
+        "console": _observe_console, "net": _observe_net, "security": _observe_security,
+        "layout": _observe_layout, "a11y": _observe_a11y, "storage": _observe_storage,
+        "frames": _observe_frames, "perf": _observe_perf, "links": _observe_links,
+        "forms": _observe_forms, "meta": _observe_meta, "media": _observe_media,
+        "fonts": _observe_fonts, "headers": _observe_headers, "query": _observe_query,
+        "style": _observe_style, "eval": _observe_eval,
+    }
+    extra = {
+        "security": (navigation,),
+        "layout": layout_viewport,
+        "a11y": (role.strip().casefold(), limit),
+        "links": (link_kind, limit),
+        "media": (limit,),
+        "headers": (navigation,),
+        "query": (selector, limit),
+        "style": (selector, style_props, limit),
+        "eval": (expression,),
+    }
+    return {name: observers[name](resolved, client, url, *(extra.get(name) or ())) for name in selected}
+
+
+def _chrome_observations(target, checks, *, viewport=None, device="", expression=None, role="", limit=200,
+                         link_kind="all", selector=None, style_props=None, budget_ms=None,
+                         timeout_s=30.0, executable=None, no_sandbox=False) -> dict:
+    """One fresh profile, page and navigation for all selected observations."""
+    selected, device_profile = _validate_observation_options(
+        checks, viewport=viewport, device=device, expression=expression, limit=limit,
+        link_kind=link_kind, selector=selector, budget_ms=budget_ms, timeout_s=timeout_s,
+    )
+    url = _chromium_target(target)
     with _open_cdp_page(executable=executable, no_sandbox=no_sandbox, timeout_s=timeout_s) as (resolved, client):
-        if viewport is not None:
-            width, height = viewport
-            _cdp_viewport(client, width, height)
-        for domain in dict.fromkeys(domain for name in selected for domain in _CHROME_DOMAINS[name]):
-            client.call(f"{domain}.enable")
-        navigation = _cdp_navigate(client, url, budget_ms=budget_ms, timeout_s=timeout_s)
-        observers = {
-            "console": _observe_console, "net": _observe_net, "security": _observe_security,
-            "layout": _observe_layout, "a11y": _observe_a11y, "storage": _observe_storage,
-            "frames": _observe_frames, "perf": _observe_perf, "links": _observe_links,
-            "forms": _observe_forms, "meta": _observe_meta, "media": _observe_media,
-            "fonts": _observe_fonts, "headers": _observe_headers, "eval": _observe_eval,
-        }
-        extra = {
-            "security": (navigation,),
-            "layout": viewport,
-            "a11y": (role.strip().casefold(), limit),
-            "links": (link_kind, limit),
-            "media": (limit,),
-            "headers": (navigation,),
-            "eval": (expression,),
-        }
-        result = {name: observers[name](resolved, client, url, *(extra.get(name) or ())) for name in selected}
-        return result
+        return _run_observations_on_client(
+            resolved, client, url, selected, viewport=viewport, device_profile=device_profile,
+            expression=expression, role=role, limit=limit, link_kind=link_kind,
+            selector=selector, style_props=style_props, budget_ms=budget_ms, timeout_s=timeout_s,
+        )
 
 
 def chrome_inspect(
@@ -5981,28 +6104,98 @@ def chrome_inspect(
     *,
     checks: tuple[str, ...] | None = None,
     expression: str | None = None,
-    width: int = 1280,
-    height: int = 720,
+    width: int | None = None,
+    height: int | None = None,
+    device: str = "",
     role: str = "",
     limit: int = 200,
     link_kind: str = "all",
+    selector: str | None = None,
+    style_props: tuple[str, ...] | list[str] | None = None,
     budget_ms: int = 200,
     timeout_s: float = 30.0,
     executable: Path | None = None,
     no_sandbox: bool = False,
 ) -> dict:
-    """Observe one document at one viewport and budget, evaluating optional JS last.
+    """Observe one document at one viewport or device preset, evaluating optional JS last.
 
     Default: console, net, security, layout, a11y and storage, plus optional eval.
-    Select frames, perf, links, forms, meta, media, fonts or headers explicitly.
-    Use independent calls for different URLs, viewports or observation budgets.
+    Select frames, perf, links, forms, meta, media, fonts, headers, query or style explicitly.
     Heap and timing counters describe the chosen measurement, and may vary by domain.
     """
     if checks is None:
         checks = (*_CHROME_DEFAULT_CHECKS, "eval") if expression is not None else _CHROME_DEFAULT_CHECKS
-    return _chrome_observations(target, checks, viewport=(width, height), expression=expression,
-                                role=role, limit=limit, link_kind=link_kind, budget_ms=budget_ms,
-                                timeout_s=timeout_s, executable=executable, no_sandbox=no_sandbox)
+    if device:
+        viewport = (width, height) if (width is not None or height is not None) else None
+    else:
+        viewport = (1280 if width is None else width, 720 if height is None else height)
+    return _chrome_observations(
+        target, checks, viewport=viewport, device=device, expression=expression,
+        role=role, limit=limit, link_kind=link_kind, selector=selector, style_props=style_props,
+        budget_ms=budget_ms, timeout_s=timeout_s, executable=executable, no_sandbox=no_sandbox,
+    )
+
+
+def chrome_inspect_batch(
+    targets,
+    *,
+    checks: tuple[str, ...] | None = None,
+    site_root: Path | None = None,
+    expression: str | None = None,
+    width: int | None = None,
+    height: int | None = None,
+    device: str = "",
+    role: str = "",
+    limit: int = 200,
+    link_kind: str = "all",
+    selector: str | None = None,
+    style_props: tuple[str, ...] | list[str] | None = None,
+    budget_ms: int = 200,
+    timeout_s: float = 30.0,
+    executable: Path | None = None,
+    no_sandbox: bool = False,
+) -> list[dict]:
+    """Inspect multiple pages/URLs in one Chromium launch with isolated contexts per target."""
+    if isinstance(targets, (str, bytes)) or not isinstance(targets, (list, tuple)) or not targets:
+        raise ValueError("provide a nonempty sequence of HTML files or URLs")
+    if checks is None:
+        checks = (*_CHROME_DEFAULT_CHECKS, "eval") if expression is not None else _CHROME_DEFAULT_CHECKS
+    if device:
+        viewport = (width, height) if (width is not None or height is not None) else None
+    else:
+        viewport = (1280 if width is None else width, 720 if height is None else height)
+    selected, device_profile = _validate_observation_options(
+        checks, viewport=viewport, device=device, expression=expression, limit=limit,
+        link_kind=link_kind, selector=selector, budget_ms=budget_ms, timeout_s=timeout_s,
+    )
+    root = Path(site_root).resolve(strict=True) if site_root is not None else None
+    prepared = []
+    for target in targets:
+        if root is None:
+            prepared.append((_chromium_target(str(target)), None))
+        else:
+            path = Path(target).resolve(strict=True)
+            if not path.is_file():
+                raise ValueError("inspect target must be a regular file")
+            prepared.append((urllib.parse.quote(path.relative_to(root).as_posix(), safe="/"), path))
+    with contextlib.ExitStack() as stack:
+        base = stack.enter_context(serve_static(root)) if root is not None else None
+        resolved, browser = stack.enter_context(_open_cdp_page(
+            executable=executable, no_sandbox=no_sandbox, timeout_s=timeout_s, browser=True))
+        rows: list[dict] = []
+        for target_entry, local_file in prepared:
+            url = base + "/" + target_entry if base is not None else target_entry
+            with _isolated_preview_page(browser, timeout_s=timeout_s) as client:
+                obs = _run_observations_on_client(
+                    resolved, client, url, selected, viewport=viewport, device_profile=device_profile,
+                    expression=expression, role=role, limit=limit, link_kind=link_kind,
+                    selector=selector, style_props=style_props, budget_ms=budget_ms, timeout_s=timeout_s,
+                )
+            row = {"target": url, **obs}
+            if local_file is not None:
+                row["html_path"] = str(local_file)
+            rows.append(row)
+        return rows
 
 
 def chrome_console(
@@ -6368,12 +6561,6 @@ def chrome_preview_batch(targets, *, site_root=None, site_roots=None, output_dir
         return rows
 
 
-_DEFAULT_STYLE_PROPS = (
-    "display", "position", "width", "height", "margin", "padding",
-    "color", "backgroundColor", "fontSize", "fontFamily", "visibility", "opacity", "zIndex",
-)
-
-
 def chrome_query(
     target: str,
     selector: str,
@@ -6387,45 +6574,10 @@ def chrome_query(
     no_sandbox: bool = False,
 ) -> dict:
     """Query DOM elements matching ``selector`` via CDP with attributes, text, visibility, and rect."""
-    if limit < 1:
-        raise ValueError("limit must be positive")
-    if min(width, height) < 1:
-        raise ValueError("width and height must be positive")
-    url = _chromium_target(target)
-    js = (
-        "(function(sel, lim){"
-        " const all = Array.from(document.querySelectorAll(sel));"
-        " const elements = all.slice(0, lim).map((el, index) => {"
-        "  const r = el.getBoundingClientRect();"
-        "  const attrs = {};"
-        "  for (const a of Array.from(el.attributes)) { attrs[a.name] = a.value; }"
-        "  const visible = !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length);"
-        "  return {"
-        "   index,"
-        "   tag: el.tagName.toLowerCase(),"
-        "   id: el.id || '',"
-        "   classes: Array.from(el.classList || []),"
-        "   attrs,"
-        "   text: (el.textContent || '').trim().slice(0, 200),"
-        "   visible,"
-        "   rect: {x: r.x, y: r.y, width: r.width, height: r.height}"
-        "  };"
-        " });"
-        " return {matched: all.length, elements};"
-        f"}})({json.dumps(selector)}, {int(limit)})"
-    )
-    with _open_cdp_page(executable=executable, no_sandbox=no_sandbox, timeout_s=timeout_s) as (resolved, client):
-        _cdp_viewport(client, width, height)
-        client.call("Runtime.enable")
-        _cdp_navigate(client, url, budget_ms=budget_ms, timeout_s=timeout_s)
-        val = _cdp_eval(client, js, "query failed") or {}
-        return {
-            **resolved,
-            "target": url,
-            "selector": selector,
-            "matched": int(val.get("matched", 0)),
-            "elements": val.get("elements", []),
-        }
+    return _chrome_observations(
+        target, ("query",), viewport=(width, height), selector=selector, limit=limit,
+        budget_ms=budget_ms, timeout_s=timeout_s, executable=executable, no_sandbox=no_sandbox,
+    )["query"]
 
 
 def chrome_style(
@@ -6442,48 +6594,10 @@ def chrome_style(
     no_sandbox: bool = False,
 ) -> dict:
     """Inspect computed styles and bounding rects for elements matching ``selector`` via CDP."""
-    if limit < 1:
-        raise ValueError("limit must be positive")
-    if min(width, height) < 1:
-        raise ValueError("width and height must be positive")
-    prop_list = [p.strip() for p in (props or _DEFAULT_STYLE_PROPS) if p and p.strip()]
-    if not prop_list:
-        prop_list = list(_DEFAULT_STYLE_PROPS)
-    url = _chromium_target(target)
-    js = (
-        "(function(sel, propNames, lim){"
-        " const all = Array.from(document.querySelectorAll(sel));"
-        " const elements = all.slice(0, lim).map((el, index) => {"
-        "  const cs = window.getComputedStyle(el);"
-        "  const r = el.getBoundingClientRect();"
-        "  const computed = {};"
-        "  for (const p of propNames) { computed[p] = cs[p] !== undefined ? cs[p] : cs.getPropertyValue(p); }"
-        "  return {"
-        "   index,"
-        "   tag: el.tagName.toLowerCase(),"
-        "   id: el.id || '',"
-        "   classes: Array.from(el.classList || []),"
-        "   inline_style: el.getAttribute('style') || '',"
-        "   rect: {x: r.x, y: r.y, width: r.width, height: r.height},"
-        "   computed"
-        "  };"
-        " });"
-        " return {matched: all.length, elements};"
-        f"}})({json.dumps(selector)}, {json.dumps(prop_list)}, {int(limit)})"
-    )
-    with _open_cdp_page(executable=executable, no_sandbox=no_sandbox, timeout_s=timeout_s) as (resolved, client):
-        _cdp_viewport(client, width, height)
-        client.call("Runtime.enable")
-        _cdp_navigate(client, url, budget_ms=budget_ms, timeout_s=timeout_s)
-        val = _cdp_eval(client, js, "style failed") or {}
-        return {
-            **resolved,
-            "target": url,
-            "selector": selector,
-            "properties": prop_list,
-            "matched": int(val.get("matched", 0)),
-            "elements": val.get("elements", []),
-        }
+    return _chrome_observations(
+        target, ("style",), viewport=(width, height), selector=selector, style_props=props,
+        limit=limit, budget_ms=budget_ms, timeout_s=timeout_s, executable=executable, no_sandbox=no_sandbox,
+    )["style"]
 
 
 def chrome_perf(
@@ -7414,16 +7528,21 @@ def chrome_cli(argv: list[str]) -> int:
     p_stg.add_argument("--no-sandbox", action="store_true")
     p_stg.add_argument("--json", action="store_true")
 
-    p_inspect = sub.add_parser("inspect", help="share one Chromium navigation across selected CDP observations")
-    p_inspect.add_argument("target", help="URL or local HTML file path")
+    p_inspect = sub.add_parser("inspect", help="share one Chromium launch across selected CDP observations and targets")
+    p_inspect.add_argument("target", nargs="+", help="URL(s) or local HTML file path(s)")
+    p_inspect.add_argument("--site-root", type=Path, help="serve local HTML target(s) over loopback from this root")
     p_inspect.add_argument("--checks", nargs="+", choices=_CHROME_CHECKS)
     p_inspect.add_argument("--expression", help="JavaScript expression (evaluated last)")
-    p_inspect.add_argument("--width", type=int, default=1280)
-    p_inspect.add_argument("--height", type=int, default=720)
+    p_inspect.add_argument("--device", choices=tuple(_CHROME_DEVICE_PRESETS), default="",
+                           help="emulate a preset device (desktop, pixel, iphone, ipad)")
+    p_inspect.add_argument("--width", type=int)
+    p_inspect.add_argument("--height", type=int)
     p_inspect.add_argument("--role", default="")
     p_inspect.add_argument("--limit", type=int, default=200)
     p_inspect.add_argument("--link-kind", choices=("all", "a", "link", "script", "img"), default="all",
                            help="filter for --checks links")
+    p_inspect.add_argument("--selector", help="CSS selector for --checks query / style")
+    p_inspect.add_argument("--prop", action="append", help="CSS property for --checks style (repeatable)")
     p_inspect.add_argument("--budget-ms", type=int, default=200)
     p_inspect.add_argument("--timeout-s", type=float, default=30.0)
     p_inspect.add_argument("--executable", type=Path)
@@ -7645,10 +7764,30 @@ def chrome_cli(argv: list[str]) -> int:
                 print(f"{args.out} ({info['bytes']} B)")
             return 0
         if args.action == "inspect":
-            info = chrome_inspect(args.target, checks=tuple(args.checks) if args.checks is not None else None, expression=args.expression,
-                                  width=args.width, height=args.height, role=args.role, limit=args.limit,
-                                  link_kind=args.link_kind, budget_ms=args.budget_ms, timeout_s=args.timeout_s,
-                                  executable=args.executable, no_sandbox=args.no_sandbox)
+            common = {
+                "checks": tuple(args.checks) if args.checks is not None else None,
+                "expression": args.expression,
+                "width": args.width,
+                "height": args.height,
+                "device": args.device,
+                "role": args.role,
+                "limit": args.limit,
+                "link_kind": args.link_kind,
+                "selector": args.selector,
+                "style_props": args.prop or None,
+                "budget_ms": args.budget_ms,
+                "timeout_s": args.timeout_s,
+                "executable": args.executable,
+                "no_sandbox": args.no_sandbox,
+            }
+            if len(args.target) > 1 or args.site_root is not None:
+                rows = chrome_inspect_batch(args.target, site_root=args.site_root, **common)
+                print(json.dumps(rows, ensure_ascii=False, indent=2))
+                return int(args.fail_on_error and any(
+                    row.get(name, {}).get("error_count", 0)
+                    for row in rows for name in ("console", "net")
+                ))
+            info = chrome_inspect(args.target[0], **common)
             print(json.dumps(info, ensure_ascii=False, indent=2))
             return int(args.fail_on_error and any(info.get(name, {}).get("error_count", 0)
                                                  for name in ("console", "net")))
