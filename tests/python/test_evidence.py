@@ -1402,14 +1402,16 @@ def test_frame_viewport_is_independent_of_page_svg_sizing(browser_name):
             for theme in ("light", "dark"):
                 page.emulate_media(color_scheme=theme)
                 for css in (
-                    "", "min-width:34rem", "min-width:34rem!important;max-height:100px!important",
-                    "border:4px solid blue;padding:8px;margin:12px;box-sizing:content-box",
-                    "border:4px solid blue!important;padding:8px!important;margin:12px!important;box-sizing:border-box!important",
-                    "position:relative!important;left:20px!important", "pointer-events:auto!important",
+                    "", "svg{min-width:34rem}", "svg{min-width:34rem!important;max-height:100px!important}",
+                    "svg{border:4px solid blue;padding:8px;margin:12px;box-sizing:content-box}",
+                    "svg{border:4px solid blue!important;padding:8px!important;margin:12px!important;box-sizing:border-box!important}",
+                    "svg{position:relative!important;left:20px!important}", "svg{pointer-events:auto!important}",
+                    "svg rect{pointer-events:all!important}", "svg *{pointer-events:all!important}",
                 ):
-                    page.set_content(f'<style>svg{{{css}}}</style><svg id="original" width="80" height="50"></svg>'
+                    page.set_content(f'<style>{css}</style><svg id="original" width="80" height="50"><rect width="20" height="20"/></svg>'
                                      '<button id="b" style="position:fixed;left:40px;top:50px;width:120px;height:30px">go</button>')
                     original = page.locator("#original").bounding_box()
+                    original_hit = page.locator("#original rect").evaluate("(e) => getComputedStyle(e).pointerEvents")
                     size = page.evaluate("() => [document.documentElement.clientWidth, document.documentElement.clientHeight]")
                     eg.draw_frame(page, eg.check_step({"frame": "#b"})["frame"])
                     mark, geometry, painted = page.evaluate("""() => {
@@ -1432,6 +1434,7 @@ def test_frame_viewport_is_independent_of_page_svg_sizing(browser_name):
                         baseline = painted
                     assert painted == pytest.approx(baseline, abs=0.1), (width, theme, css)
                     assert page.locator("#original").bounding_box() == original
+                    assert page.locator("#original rect").evaluate("(e) => getComputedStyle(e).pointerEvents") == original_hit
                     # A screenshot annotation must not capture an actual product click.
                     page.locator("#b").evaluate("(b) => b.addEventListener('click', () => b.dataset.clicked = 'yes')")
                     page.mouse.click(100, 65)
