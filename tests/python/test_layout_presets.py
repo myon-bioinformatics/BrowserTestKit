@@ -181,3 +181,69 @@ def test_sweep_and_cli_record_candidates_and_exit_status(tmp_path):
         ])
     assert code == 1
     assert json.loads(out_fail.read_text(encoding="utf-8"))["every_width_has_a_candidate"] is False
+
+
+def _outcome(validate, spec):
+    try:
+        return validate(spec)
+    except ValueError as error:
+        return ("ValueError", str(error))
+
+
+def test_validation_follows_the_schema_owner_pysaiyanweboo():
+    """🧬 PySaiyanWeBoo owns pswb-layout-presets/1; this validator mirrors it for the sweep. Same verdict, same message,
+    on the fixed cases and on seeded random specs that sit on every bound (12 presets, 32-char id, 60-char label,
+    120-char note, 4-digit lengths)."""
+    import random
+
+    owner = pytest.importorskip("pysaiyanweboo")
+    assert (lp.SCHEMA, lp.CANDIDATES, lp.MAX_PRESETS) == (
+        owner.LAYOUT_PRESETS_SCHEMA, owner.LAYOUT_CANDIDATES_SCHEMA, owner.MAX_LAYOUT_PRESETS)
+    rng = random.Random(20261226)
+    ids = ["a", "grid8", "a" * 32, "a" * 33, "A", "8a", "a_b", "", 7, None]
+    labels = ["x", "x" * 60, "x" * 61, "", "   ", 3]
+    names = ["--ui-a", "--ui-" + "a" * 48, "--ui-" + "a" * 49, "--ui-A", "color", "--ui-"]
+    values = ["0", "1px", "9999px", "10000px", "1.125rem", "1.1234rem", "50%", "1fr", "1 px", "red", "1px;}", "", 1]
+    notes = ["", "n" * 120, "n" * 121, None, 5]
+
+    good_ids = ["a", "grid8", "a" * 32, "x-1"]
+    good_values = ["0", "1px", "9999px", "1.125rem", "50%", "1fr"]
+
+    def valid(count):
+        chosen = rng.sample(names[:2] + ["--ui-b"], rng.choice([1, 2]))
+        return {"schema": lp.SCHEMA, "presets": [
+            {"id": f"{rng.choice(good_ids)[:28]}-{index}", "label": rng.choice(labels[:2]),
+             "vars": {name: rng.choice(good_values) for name in chosen},
+             **({"note": rng.choice(notes[:2])} if rng.random() < 0.5 else {})} for index in range(count)]}
+
+    specs = [SPEC, None, [], {}, {**SPEC, "presets": "x"}]
+    specs += [{**SPEC, **change} for change in (
+        {"schema": "other"}, {"presets": []}, {"default": "nope"}, {"default": None},
+        {"presets": SPEC["presets"] * 4}, {"presets": [dict(p, id=f"p{i}") for i, p in enumerate(SPEC["presets"] * 4)]},
+        {"presets": [dict(p, id=f"p{i}") for i, p in enumerate(SPEC["presets"] * 5)][:13]})]
+    for _ in range(600):
+        spec = valid(rng.choice([1, 2, 3, 12, 13, 0]))
+        if spec["presets"] and rng.random() < 0.6:  # one change, at or just past a bound
+            row = rng.choice(spec["presets"])
+            field = rng.choice(["id", "label", "note", "name", "value", "extra", "default", "schema", "row"])
+            if field in ("id", "label", "note"):
+                row[field] = rng.choice({"id": ids, "label": labels, "note": notes}[field])
+            elif field == "name":
+                row["vars"][rng.choice(names)] = "1px"
+            elif field == "value":
+                row["vars"][next(iter(row["vars"]))] = rng.choice(values)
+            elif field == "extra":
+                row["extra"] = 1
+            elif field == "default":
+                spec["default"] = rng.choice(ids + [spec["presets"][-1]["id"]])
+            elif field == "schema":
+                spec["schema"] = "pswb-layout-presets/2"
+            else:
+                spec["presets"][rng.randrange(len(spec["presets"]))] = "not an object"
+        specs.append(spec)
+    seen = {"accepted": 0, "rejected": 0}
+    for spec in specs:
+        mine = _outcome(lp.validate_presets, spec)
+        assert mine == _outcome(owner.validate_layout_presets, spec), spec
+        seen["rejected" if isinstance(mine, tuple) else "accepted"] += 1
+    assert seen["accepted"] >= 100 and seen["rejected"] >= 100, seen  # both sides of the boundary were exercised
