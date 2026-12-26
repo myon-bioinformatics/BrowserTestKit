@@ -321,6 +321,8 @@ def _assert_contract(workflow):
     expression = collector["with"]["expected-reports"]
     cross_engine = ("needs.changes.outputs.run_all == 'true' || "
                     "contains(fromJSON(needs.changes.outputs.selected_suites || '[]'), 'layout-cross-engine')")
+    suite_paths = json.loads(workflow["jobs"]["changes"]["with"]["suite_paths"])
+    assert {"btklib/evidence_gif.py", "tests/python/test_evidence.py"} <= set(suite_paths["layout-cross-engine"])
     # The optional jobs and the collector must agree on layout/full-selection PRs.
     assert f"github.event_name != 'pull_request' || ({cross_engine})" in workflow["jobs"]["python-browser-optional"]["if"]
     ordinary_pr = f"github.event_name == 'pull_request' && !({cross_engine})"
@@ -379,6 +381,10 @@ def test_failure_evidence_contract_rejects_unsafe_mutations():
         ("collector adds write permission", collector_path + ("permissions",),
          {"contents": "write", "actions": "read"}),
         ("collector missing report", collector_path + ("with", "expected-reports"), "[]"),
+        ("evidence overlay loses cross-engine validation", ("jobs", "changes", "with", "suite_paths"),
+         workflow["jobs"]["changes"]["with"]["suite_paths"].replace('"btklib/evidence_gif.py",', "")),
+        ("evidence tests lose cross-engine validation", ("jobs", "changes", "with", "suite_paths"),
+         workflow["jobs"]["changes"]["with"]["suite_paths"].replace('"tests/python/test_evidence.py",', "")),
         ("collector forgets successful candidate", collector_path + ("with", "expected-reports"),
          workflow["jobs"]["failure-identity"]["with"]["expected-reports"].replace(
              ',\"junit-follow-main-{0}/follow-main-junit.xml\"', "")),

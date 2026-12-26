@@ -1390,6 +1390,48 @@ def test_action_frames_mark_their_own_target(browser_name):
         browser.close()
 
 
+@pytest.mark.browser
+@pytest.mark.parametrize("browser_name", ["chromium", "firefox", "webkit"])
+def test_frame_viewport_is_independent_of_page_svg_sizing(browser_name):
+    from playwright.sync_api import sync_playwright
+    with sync_playwright() as pw:
+        browser = getattr(pw, browser_name).launch()
+        page = browser.new_page()
+        for width in (320, 392, 1280):
+            page.set_viewport_size({"width": width, "height": 600})
+            for theme in ("light", "dark"):
+                page.emulate_media(color_scheme=theme)
+                for css in ("", "min-width:34rem", "min-width:34rem!important;max-height:100px!important"):
+                    page.set_content(f'<style>svg{{{css}}}</style><svg id="original" width="80" height="50"></svg>'
+                                     '<button id="b" style="position:fixed;left:40px;top:50px;width:120px;height:30px">go</button>')
+                    original = page.locator("#original").bounding_box()
+                    size = page.evaluate("() => [document.documentElement.clientWidth, document.documentElement.clientHeight]")
+                    eg.draw_frame(page, eg.check_step({"frame": "#b"})["frame"])
+                    mark, geometry, painted = page.evaluate("""() => {
+                        const svg = document.querySelector('svg[data-btk-frame]');
+                        const rect = svg.querySelector('rect');
+                        const bounds = node => {
+                            const r = node.getBoundingClientRect();
+                            return [r.x, r.y, r.width, r.height];
+                        };
+                        const b = rect.getBBox(), m = rect.getScreenCTM();
+                        const p = new DOMPoint(b.x, b.y).matrixTransform(m);
+                        const q = new DOMPoint(b.x + b.width, b.y + b.height).matrixTransform(m);
+                        return [bounds(svg), [p.x, p.y, q.x - p.x, q.y - p.y], bounds(rect)];
+                    }""")
+                    assert mark == pytest.approx([0, 0, *size], abs=0.1), (width, theme, css)
+                    assert geometry == pytest.approx([32, 42, 136, 46], abs=0.1), (width, theme, css)
+                    # Firefox includes the stroke in client bounds; compare painted
+                    # bounds against the same engine's no-CSS control.
+                    if not css:
+                        baseline = painted
+                    assert painted == pytest.approx(baseline, abs=0.1), (width, theme, css)
+                    assert page.locator("#original").bounding_box() == original
+                    eg.clear_frame(page)
+                    assert page.locator("[data-btk-frame]").count() == 0
+        browser.close()
+
+
 def test_frame_step_checks_marks():
     mark = {"selector": "#x", "shape": "rect", "color": "#e53935", "width": 4, "pad": 8, "label": None, "number": None, "spotlight": False}
     assert eg.check_step({"frame": "#x"})["frame"] == {"marks": [mark], "keep": False}
