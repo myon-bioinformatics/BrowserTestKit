@@ -55,7 +55,11 @@ _CHECK_JS = r"""items => {
 
 
 def validate_presets(spec: Any) -> dict[str, Any]:
-    """Validate a ``pswb-layout-presets/1`` document before sweeping in a browser."""
+    """Validate a ``pswb-layout-presets/1`` document before sweeping in a browser.
+
+    🧬 PySaiyanWeBoo owns the schema (``validate_layout_presets``); this is its mirror, kept so that the sweep does not
+    import the page builder. tests/python/test_layout_presets.py fails when the two give different verdicts.
+    """
     if not isinstance(spec, dict) or spec.get("schema") != SCHEMA:
         raise ValueError(f"expected schema {SCHEMA}")
     presets = spec.get("presets")
