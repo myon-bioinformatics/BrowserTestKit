@@ -366,15 +366,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Firefox was the longest full-push lane (300–323 s on four successful runs).
-        # Split the two slow modules; discover all remaining tests, including new ones.
+        # Both engines discover every marked test with the existing xdist runner.
+        # Avoid repeating Firefox's setup now that its modules run in parallel.
         include:
           - engine: firefox
             lane: firefox
-            files: tests/python --ignore=tests/python/test_evidence.py --ignore=tests/python/test_ui_contracts.py
-          - engine: firefox
-            lane: firefox-contracts
-            files: tests/python/test_evidence.py tests/python/test_ui_contracts.py
+            files: tests/python
           - engine: webkit
             lane: webkit
             files: tests/python
@@ -402,7 +399,7 @@ jobs:
           activate-environment: true
           enable-cache: true
           # Pull requests restore the cache and never write it; only main saves it.
-          save-cache: ${{ matrix.lane != 'firefox-contracts' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+          save-cache: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
           prune-cache: true
       - name: Limit apt to the hosted Ubuntu image's Ubuntu sources
         run: sudo install -m 0644 ci/ubuntu-only.conf /etc/apt/apt.conf.d/99-btk-ubuntu
@@ -424,7 +421,7 @@ jobs:
         timeout-minutes: 8
         run: uv run --locked --no-dev --group browser-test --group pages python scripts/ci_checks.py install-playwright-deps --runner python --archives "${{ runner.temp }}/apt-archives" --browsers ${{ matrix.engine }}
       - name: Save apt downloads (main only, when they changed)
-        if: matrix.lane != 'firefox-contracts' && steps.apt.outputs.changed == 'true' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        if: steps.apt.outputs.changed == 'true' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/apt-archives
@@ -487,8 +484,7 @@ jobs:
         if: matrix.engine == 'webkit'
         run: python btk.py check-png test-results/python-cli-webkit-mobile.png
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        # The contracts shard uses temporary evidence; its JUnit is mandatory above.
-        if: ${{ always() && matrix.lane != 'firefox-contracts' }}
+        if: always()
         with:
           name: python-browser-${{ matrix.engine }}-evidence
           path: |
@@ -601,7 +597,7 @@ jobs:
       commit-sha: ${{ github.event_name != 'schedule' && (github.event.pull_request.head.sha || github.sha) || needs.follow-main.outputs.result-commit-sha || needs.follow-main.outputs.tested-commit-sha }}
       log-only: ${{ !((github.event_name == 'schedule' && needs.follow-main.result == 'success' && (needs.follow-main.outputs.result-commit-sha != github.sha || needs.follow-main.outputs.result-tree-sha == '')) || (github.event_name != 'schedule' && needs.changes.result == 'success' && needs.changes.outputs.product_changed == 'true') || (github.event_name == 'schedule' && needs.follow-main.outputs.tested-commit-sha != '')) }}
       producer-failed: ${{ contains(needs.*.result, 'failure') }}
-      expected-reports: ${{ (github.event_name == 'schedule' && needs.follow-main.result == 'success' && (needs.follow-main.outputs.result-commit-sha != github.sha || needs.follow-main.outputs.result-tree-sha == '')) && format('["junit-python-3.15/python-3.15.xml","junit-controlled-python-3.15/junit.xml","junit-node-browserless/browserless-node.xml","junit-python-browser-chromium-3.15/python-browser-chromium-3.15.xml","junit-python-browser-firefox-3.15/python-browser-firefox-3.15.xml","junit-python-browser-firefox-contracts-3.15/python-browser-firefox-contracts-3.15.xml","junit-python-browser-webkit-3.15/python-browser-webkit-3.15.xml","junit-follow-main-{0}/follow-main-junit.xml"]', github.run_attempt) || (github.event_name == 'pull_request' && !(needs.changes.outputs.run_all == 'true' || contains(fromJSON(needs.changes.outputs.selected_suites || '[]'), 'layout-cross-engine')) && needs.changes.result == 'success' && needs.changes.outputs.product_changed == 'true') && '["junit-python-3.15/python-3.15.xml","junit-controlled-python-3.15/junit.xml","junit-node-browserless/browserless-node.xml","junit-python-browser-chromium-3.15/python-browser-chromium-3.15.xml"]' || (github.event_name != 'schedule' && needs.changes.result == 'success' && needs.changes.outputs.product_changed == 'true') && '["junit-python-3.15/python-3.15.xml","junit-controlled-python-3.15/junit.xml","junit-node-browserless/browserless-node.xml","junit-python-browser-chromium-3.15/python-browser-chromium-3.15.xml","junit-python-browser-firefox-3.15/python-browser-firefox-3.15.xml","junit-python-browser-firefox-contracts-3.15/python-browser-firefox-contracts-3.15.xml","junit-python-browser-webkit-3.15/python-browser-webkit-3.15.xml"]' || (github.event_name == 'schedule' && needs.follow-main.outputs.tested-commit-sha != '') && format('["junit-follow-main-{0}/follow-main-junit.xml"]', github.run_attempt) || '[]' }}
+      expected-reports: ${{ (github.event_name == 'schedule' && needs.follow-main.result == 'success' && (needs.follow-main.outputs.result-commit-sha != github.sha || needs.follow-main.outputs.result-tree-sha == '')) && format('["junit-python-3.15/python-3.15.xml","junit-controlled-python-3.15/junit.xml","junit-node-browserless/browserless-node.xml","junit-python-browser-chromium-3.15/python-browser-chromium-3.15.xml","junit-python-browser-firefox-3.15/python-browser-firefox-3.15.xml","junit-python-browser-webkit-3.15/python-browser-webkit-3.15.xml","junit-follow-main-{0}/follow-main-junit.xml"]', github.run_attempt) || (github.event_name == 'pull_request' && !(needs.changes.outputs.run_all == 'true' || contains(fromJSON(needs.changes.outputs.selected_suites || '[]'), 'layout-cross-engine')) && needs.changes.result == 'success' && needs.changes.outputs.product_changed == 'true') && '["junit-python-3.15/python-3.15.xml","junit-controlled-python-3.15/junit.xml","junit-node-browserless/browserless-node.xml","junit-python-browser-chromium-3.15/python-browser-chromium-3.15.xml"]' || (github.event_name != 'schedule' && needs.changes.result == 'success' && needs.changes.outputs.product_changed == 'true') && '["junit-python-3.15/python-3.15.xml","junit-controlled-python-3.15/junit.xml","junit-node-browserless/browserless-node.xml","junit-python-browser-chromium-3.15/python-browser-chromium-3.15.xml","junit-python-browser-firefox-3.15/python-browser-firefox-3.15.xml","junit-python-browser-webkit-3.15/python-browser-webkit-3.15.xml"]' || (github.event_name == 'schedule' && needs.follow-main.outputs.tested-commit-sha != '') && format('["junit-follow-main-{0}/follow-main-junit.xml"]', github.run_attempt) || '[]' }}
       transport-artifacts: ${{ needs.python-browser.result != 'skipped' && '["python-browser-evidence/guide-cli-cli.json"]' || '[]' }}
 
   stdlib:
