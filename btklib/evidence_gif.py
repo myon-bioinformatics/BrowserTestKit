@@ -295,8 +295,14 @@ def draw_marks(page, marks, *, keep=False):
     svg = overlay.mark_svg(marks, size, attributes=f' {FRAME_MARK}="{"keep" if keep else "once"}"')
     page.evaluate("""svg => { document.documentElement.insertAdjacentHTML('beforeend', svg);
         const mark = document.documentElement.lastElementChild;
-        Object.assign(mark.style, {position: 'fixed', left: '0', top: '0', zIndex: '2147483647',
-                                   pointerEvents: 'none', overflow: 'visible'});
+        // Keep the test overlay out of the page's box model and hit testing.
+        for (const [property, value] of Object.entries({
+            position: 'fixed', left: '0', top: '0', right: 'auto', bottom: 'auto',
+            'z-index': '2147483647', 'pointer-events': 'none', overflow: 'visible',
+            'box-sizing': 'content-box', margin: '0', padding: '0', border: '0'
+        })) {
+            mark.style.setProperty(property, value, 'important');
+        }
         // A site's responsive SVG sizing must not change the screenshot coordinate system.
         for (const axis of ['width', 'height']) {
             mark.style.setProperty(axis, `${mark.getAttribute(axis)}px`, 'important');
