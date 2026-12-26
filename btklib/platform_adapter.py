@@ -473,6 +473,96 @@ def layout_checkpoint(page, selectors, *, duration_ms=250, reference=None, targe
     return page.evaluate(FRAME_LAYOUT_JS, {**options, "elements": options["selectors"], "six_points": True})
 
 
+def view_audit_checkpoint(page, view_selector, expected_id, *, ready_attribute=None, scroll_selectors=()):
+    """Observe one joined view after the caller's existing route-ready wait.
+
+    The caller declares the view set, the expected ID and optional readiness marker.
+    Observations are scoped to the active view, not detached templates or hidden
+    siblings. No navigation, new wait or screenshot. Only identity/readiness has an
+    automatic verdict; text, images and scroll extents are evidence for app policy.
+    No image URLs, text, input values or manuscript contents are returned.
+    """
+    if not isinstance(view_selector, str) or not view_selector.strip():
+        raise ValueError("view_selector must be a nonempty CSS selector")
+    if not isinstance(expected_id, str) or not expected_id.strip():
+        raise ValueError("expected_id must be nonempty")
+    if ready_attribute is not None and (
+            not isinstance(ready_attribute, str) or not ready_attribute.strip()
+            or any(c.isspace() for c in ready_attribute)):
+        raise ValueError("ready_attribute must be an attribute name")
+    if (not isinstance(scroll_selectors, (list, tuple))
+            or not all(isinstance(s, str) and s.strip() for s in scroll_selectors)
+            or len(set(scroll_selectors)) != len(scroll_selectors)):
+        raise ValueError("scroll_selectors must be distinct nonempty selectors")
+    return page.evaluate(r"""cfg => {
+        const all = [...document.querySelectorAll(cfg.view_selector)];
+        const matches = all.filter(e => e.id === cfg.expected_id);
+        const visible = e => {
+            const r = e.getBoundingClientRect();
+            return r.width > 0 && r.height > 0 &&
+                (e.checkVisibility ? e.checkVisibility({opacityProperty:true, visibilityProperty:true}) :
+                    !e.closest('[hidden]') && getComputedStyle(e).visibility === 'visible');
+        };
+        const active = all.filter(visible);
+        const root = matches.length === 1 ? matches[0] : null;
+        const ready = root && cfg.ready_attribute ? root.hasAttribute(cfg.ready_attribute) : null;
+        const viewport = {width:document.documentElement.clientWidth,
+            scroll_width:document.documentElement.scrollWidth, height:document.documentElement.clientHeight};
+        const result = {schema:'btk-view-audit/1', expected_id:cfg.expected_id,
+            matched:matches.length, active_ids:active.map(e => e.id), ready,
+            ok:!!root && active.length === 1 && active[0] === root &&
+                !root.closest('[inert]') && (cfg.ready_attribute === null || ready === true),
+            viewport, horizontal_overflow:viewport.scroll_width > viewport.width + .5,
+            observed:false, images:null, headings:null, markup:null, scrollboxes:[]};
+        if (!root || !active.includes(root)) return result;
+        result.observed = true;
+        const images = {loaded:0, pending:0, broken:0, empty:0, hidden:0};
+        for (const im of root.querySelectorAll('img')) {
+            if (!visible(im)) { images.hidden++; continue; }
+            const source = im.currentSrc || (im.getAttribute('src') || '').trim() ||
+                (im.getAttribute('srcset') || '').trim();
+            if (!source) images.empty++;
+            else if (!im.complete) images.pending++;
+            else if (im.naturalWidth === 0) images.broken++;
+            else images.loaded++;
+        }
+        result.images = images;
+        const heads = [...root.querySelectorAll('h1,h2,h3,h4,h5,h6')].filter(visible);
+        const counts = new Map();
+        for (const h of heads) {
+            const label = h.innerText.trim().replace(/\s+/g, ' ');
+            if (label) counts.set(label, (counts.get(label) || 0) + 1);
+        }
+        result.headings = {count:heads.length, h1:heads.filter(e=>e.tagName==='H1').length,
+            duplicate_titles:[...counts.values()].filter(n=>n>1).length};
+        const markup = {math_candidates:0, backtick_candidates:0};
+        const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+        for (let t; (t=walker.nextNode());) {
+            const parent=t.parentElement, content=t.nodeValue || '';
+            if (!content.trim() || !parent ||
+                parent.closest('pre,code,kbd,samp,script,style,textarea,input,math,[contenteditable]') ||
+                !visible(parent)) continue;
+            if (/\\(?:\(|\[|frac\{)|\$\$/.test(content)) markup.math_candidates++;
+            if (/`[^\n`]+`/.test(content)) markup.backtick_candidates++;
+        }
+        result.markup=markup;
+        for (const selector of cfg.scroll_selectors) {
+            const nodes=[...root.querySelectorAll(selector)];
+            const boxes=nodes.filter(visible).map(e=>{
+                const overflow=getComputedStyle(e).overflowX;
+                const client=e.clientWidth, extent=e.scrollWidth;
+                const kind=extent<=client+.5?'fits':
+                    ['auto','scroll'].includes(overflow)?'local_scroll':
+                    ['hidden','clip'].includes(overflow)?'clipped':'uncontained';
+                return {id:e.id,client_width:client,scroll_width:extent,overflow,kind};
+            });
+            result.scrollboxes.push({selector,matched:nodes.length,hidden:nodes.length-boxes.length,boxes});
+        }
+        return result;
+    }""", {"view_selector": view_selector, "expected_id": expected_id,
+           "ready_attribute": ready_attribute, "scroll_selectors": list(scroll_selectors)})
+
+
 def _overlap_matches_event(witness, event):
     """Bind a permitted pair to its observed intersection in the same frame."""
     boxes = event.get("boxes")

@@ -107,6 +107,66 @@ def checkpoint_page(checkpoint_browser):
         page.close()
 
 
+@pytest.mark.parametrize("selectors", ["", None, " "])
+def test_view_audit_rejects_invalid_view_selector(selectors):
+    with pytest.raises(ValueError, match="view_selector"):
+        pa.view_audit_checkpoint(object(), selectors, "a")
+
+
+@pytest.mark.parametrize("options", [
+    {"ready_attribute": ""}, {"ready_attribute": "two words"}, {"ready_attribute": 2},
+    {"scroll_selectors": "#a"}, {"scroll_selectors": ["#a", "#a"]}, {"scroll_selectors": [""]},
+])
+def test_view_audit_rejects_bad_configuration(options):
+    with pytest.raises(ValueError):
+        pa.view_audit_checkpoint(object(), ".view", "a", **options)
+
+
+@pytest.mark.browser
+def test_view_audit_scopes_observations_and_distinguishes_route_readiness(checkpoint_page):
+    page = checkpoint_page
+    page.set_content(r"""<style>
+        .inner {width:80px;white-space:nowrap}.wide{display:inline-block;width:160px}
+        .scroller{overflow:auto}.clipped{overflow:hidden}
+        img{width:16px;height:16px}
+        </style>
+        <section class="view" id="a" data-ran>
+          <h1>title</h1><h2>repeat</h2><h2>repeat</h2>
+          <img src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7">
+          <img src="data:image/png;base64,bad"><img><img hidden src="data:image/png;base64,bad">
+          <p>raw \(x\)</p><p>raw `markup`</p>
+          <pre>example \(x\) `literal`</pre><math><mi>x</mi></math>
+          <div id="scroll" class="inner scroller"><span class="wide">scroll</span></div>
+          <div id="clip" class="inner clipped"><span class="wide">clip</span></div>
+          <div class="inner" hidden><span class="wide">hidden</span></div>
+        </section>
+        <section class="view" id="b" hidden><h1>repeat</h1><img src="data:image/png;base64,bad"></section>""")
+    cfg = {"ready_attribute": "data-ran", "scroll_selectors": [".inner"]}
+    observed = pa.view_audit_checkpoint(page, ".view", "a", **cfg)
+    assert observed["ok"] and observed["ready"] and observed["observed"]
+    assert observed["active_ids"] == ["a"] and observed["matched"] == 1
+    assert observed["images"] == {"loaded": 1, "pending": 0, "broken": 1, "empty": 1, "hidden": 1}
+    assert observed["headings"] == {"count": 3, "h1": 1, "duplicate_titles": 1}
+    assert observed["markup"] == {"math_candidates": 1, "backtick_candidates": 1}
+    assert [box["kind"] for box in observed["scrollboxes"][0]["boxes"]] == ["local_scroll", "clipped"]
+    assert observed["scrollboxes"][0]["hidden"] == 1 and not observed["horizontal_overflow"]
+    assert "repeat" not in str(observed) and "data:image" not in str(observed)
+
+    wrong = pa.view_audit_checkpoint(page, ".view", "b", **cfg)
+    assert not wrong["ok"] and not wrong["observed"] and wrong["images"] is None
+    missing = pa.view_audit_checkpoint(page, ".view", "missing", **cfg)
+    assert not missing["ok"] and missing["matched"] == 0
+    page.evaluate("document.getElementById('b').hidden=false")
+    stale = pa.view_audit_checkpoint(page, ".view", "b", **cfg)
+    assert not stale["ok"] and stale["active_ids"] == ["a", "b"] and not stale["ready"]
+    page.evaluate("document.getElementById('a').hidden=true")
+    waiting = pa.view_audit_checkpoint(page, ".view", "b", **cfg)
+    assert not waiting["ok"] and waiting["active_ids"] == ["b"] and not waiting["ready"]
+    page.evaluate("document.getElementById('b').setAttribute('data-ran','')")
+    ready = pa.view_audit_checkpoint(page, ".view", "b", **cfg)
+    assert ready["ok"] and ready["images"]["broken"] == 1
+
+
 @pytest.mark.browser
 def test_descendants_are_valid_hits_and_completed_window_is_recorded(checkpoint_page):
     page = checkpoint_page
