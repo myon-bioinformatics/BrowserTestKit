@@ -1,8 +1,8 @@
 {
   "schema": "btk-evidence-gif/2",
   "gif": "browser.gif",
-  "bytes": 115070,
-  "sha256": "f701694fb837b7d2ef82a75f8a75e76bf5fd343db7f079780b807e9b9808d87f",
+  "bytes": 115099,
+  "sha256": "8508bd5cee5541586f1cab875ff5c4dc69ec0744adc85e70a291edf221885038",
   "frames": 17,
   "canvas": "720x512",
   "browser": "chromium 160.0.8195.19",
@@ -11,29 +11,29 @@
     "path": null
   },
   "recorded": "2026-12-25",
-  "commit": "c10606a48dc89d480aa3b14434e03f1fd9ca51ab",
+  "commit": "287b19d197470bf4b6d790b09b7a5deaa547be1e",
   "stills": {
     "dir": null,
     "files": []
   },
   "encoder": {
     "module": "PySaiyanWeBoo gif.js",
-    "web_ui": "ce595bc983e8c30bd308b09772b63bff8729d94a",
-    "bytes": 115070,
+    "web_ui": "dd69be5b01dc42c237d5a6d021d96f4b8761ecf9",
+    "bytes": 115099,
     "frames": 17,
     "colors": 255,
     "thin": 0,
     "attempts": 1,
     "stored": 17,
     "merged": 0,
-    "buckets": 13851,
+    "buckets": 13864,
     "overBudget": false,
-    "encodeMs": 208,
+    "encodeMs": 157,
     "images": 17,
     "reused": 0,
     "patches": 0,
     "synthesized": 0,
-    "capture_s": 10.7
+    "capture_s": 10.2
   },
   "limits": {
     "colors": 255,
@@ -43,12 +43,12 @@
   },
   "transfer": {
     "screenshots": 17,
-    "png_bytes": 432576,
+    "png_bytes": 431466,
     "identical": 0,
     "patches": 0,
     "calls": 9,
-    "sent_bytes": 576800,
-    "gif_bytes": 115070
+    "sent_bytes": 575324,
+    "gif_bytes": 115099
   },
   "mapped": [],
   "summary": {
@@ -146,7 +146,7 @@
       "status": "pass",
       "errors": [],
       "allowed": [
-        "console: Failed to find a valid digest in the 'integrity' attribute for resource 'http://127.0.0.1:33475/vendor/js/seedrandom.js' with computed SHA-384 integrity 'Qj6XJWUAR0RXLEb7I9aNoEMBOPRraB1dFw5WXtFDYrLgA3N/qQWVtz9YLeo0IZV+'. The resource has been blocked. @ http://127.0.0.1:33475/fixtures/platform_probe.html"
+        "console: Failed to find a valid digest in the 'integrity' attribute for resource 'http://127.0.0.1:32789/vendor/js/seedrandom.js' with computed SHA-384 integrity 'Qj6XJWUAR0RXLEb7I9aNoEMBOPRraB1dFw5WXtFDYrLgA3N/qQWVtz9YLeo0IZV+'. The resource has been blocked. @ http://127.0.0.1:32789/fixtures/platform_probe.html"
       ],
       "external": [],
       "generator": null,
