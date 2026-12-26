@@ -1434,3 +1434,137 @@ addEventListener("hashchange", () => { const s = document.createElement("style")
     cycle = btk.chrome_probe(str(page), "hash-cycle", hashes=("#a", "#b", "#c"), budget_ms=50)
     assert [s["hash"] for s in cycle["steps"]] == ["", "#a", "#b", "#c"]
     assert cycle["final_delta"]["style"] == 3 and cycle["final_delta"]["duplicate_ids"] == 2
+
+
+def test_chrome_inspect_unifies_read_only_slices(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    page = tmp_path / "all.html"
+    page.write_text("<h1>All</h1>", encoding="utf-8")
+    calls: list[str] = []
+    lifecycles: list[str] = []
+
+    class FakeCdp(FakeCdpPage):
+        def __init__(self):
+            self.events = []
+
+        def call(self, method: str, params: dict | None = None) -> dict:
+            calls.append(method)
+            if method == "Page.navigate":
+                self.events.append({
+                    "method": "Network.responseReceived",
+                    "params": {
+                        "type": "Document",
+                        "frameId": "main",
+                        "response": {
+                            "url": "http://127.0.0.1/all.html",
+                            "status": 200,
+                            "statusText": "OK",
+                            "mimeType": "text/html",
+                            "protocol": "http/1.1",
+                            "headers": {"X-Test": "ok"},
+                        },
+                    },
+                })
+                return {"frameId": "main", "loaderId": "loader"}
+            if method == "Performance.getMetrics":
+                return {"metrics": [{"name": "Nodes", "value": 12}]}
+            if method == "Runtime.evaluate":
+                expr = (params or {}).get("expression", "")
+                if "resource_count" in expr:
+                    return {"result": {"value": {"navigation": None, "resource_count": 2}}}
+                if "external" in expr:
+                    return {"result": {"value": {"total": 1, "items": [{"kind": "a", "url": "http://127.0.0.1/x", "label": "X", "external": False}]}}}
+                if "missing_placeholder_count" in expr:
+                    return {"result": {"value": {"form_count": 1, "forms": [], "field_count": 1, "fields": [], "missing_label_count": 0, "missing_placeholder_count": 0}}}
+                if "headings" in expr:
+                    return {"result": {"value": {"title": "All", "lang": "ja", "charset": "UTF-8", "canonical": "", "icon": "", "metas": {}, "headings": []}}}
+                if "svg_count" in expr:
+                    return {"result": {"value": {"image_count": 0, "broken_count": 0, "missing_alt_count": 0, "svg_count": 1, "video_count": 0, "audio_count": 0, "canvas_count": 0, "images": [], "canvases": []}}}
+                if "used_families" in expr:
+                    return {"result": {"value": {"face_count": 0, "loaded_count": 0, "faces": [], "used_families": ["sans-serif"]}}}
+            return {}
+
+    use_fake_cdp(monkeypatch, FakeCdp, lifecycles)
+
+    rc = btk.main([
+        "chrome", "inspect", str(page),
+        "--checks", "headers", "fonts", "media", "meta", "forms", "links", "perf",
+        "--link-kind", "a", "--limit", "5",
+    ])
+    assert rc == 0
+    out = json.loads(capsys.readouterr().out)
+    assert list(out) == ["perf", "links", "forms", "meta", "media", "fonts", "headers"]
+    assert lifecycles == ["open", "close"]
+    assert calls.count("Performance.enable") == 1
+    assert calls.count("Runtime.enable") == 1
+    assert calls.count("Network.enable") == 1
+    assert out["perf"]["metrics"] == {"Nodes": 12}
+    assert out["links"]["kind"] == "a" and out["links"]["total"] == 1
+    assert out["headers"]["status"] == 200 and out["headers"]["headers"] == {"x-test": "ok"}
+
+    for bad in ({"checks": ("links",), "link_kind": "bad"}, {"checks": ("links",), "limit": 0}, {"checks": ("media",), "limit": 0}):
+        with pytest.raises(ValueError):
+            btk.chrome_inspect(str(page), **bad)
+    assert lifecycles == ["open", "close"]
+
+
+@pytest.mark.browser
+def test_chrome_inspect_read_only_slices_real_chromium(capsys: pytest.CaptureFixture[str]) -> None:
+    import http.server
+    import threading
+
+    html = (
+        "<!doctype html><html lang='ja'><head><meta charset='utf-8'>"
+        "<title>Unified Inspect</title>"
+        "<link rel='icon' href='data:,'>"
+        "<link rel='stylesheet' href='/missing-or-noop.css'>"
+        "<meta name='description' content='single-launch'>"
+        "</head><body><h1>Hello</h1>"
+        "<a href='/next'>Next</a>"
+        "<form><label for='q'>Query</label><input id='q' type='text' placeholder='Search'></form>"
+        "<svg width='8' height='8'></svg>"
+        "</body></html>"
+    ).encode("utf-8")
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path == "/":
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("X-Inspect-Header", "unified")
+                self.send_header("Content-Length", str(len(html)))
+                self.end_headers()
+                self.wfile.write(html)
+            else:
+                self.send_response(200)
+                self.send_header("Content-Type", "text/css")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+        def log_message(self, format, *args):
+            return
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        url = f"http://127.0.0.1:{server.server_port}/"
+        rc = btk.main([
+            "chrome", "inspect", url,
+            "--checks", "perf", "links", "forms", "meta", "media", "fonts", "headers",
+            "--link-kind", "a", "--budget-ms", "100",
+        ])
+        assert rc == 0
+        out = json.loads(capsys.readouterr().out)
+        assert list(out) == ["perf", "links", "forms", "meta", "media", "fonts", "headers"]
+        assert out["headers"]["status"] == 200
+        assert out["headers"]["headers"].get("x-inspect-header") == "unified"
+        assert out["meta"]["title"] == "Unified Inspect" and out["meta"]["lang"] == "ja"
+        assert out["links"]["kind"] == "a" and [i["label"] for i in out["links"]["items"]] == ["Next"]
+        assert out["forms"]["form_count"] == 1 and out["forms"]["missing_placeholder_count"] == 0
+        assert out["media"]["svg_count"] == 1
+        assert isinstance(out["fonts"]["used_families"], list)
+        assert isinstance(out["perf"]["metrics"], dict) and out["perf"]["metrics"]
+    finally:
+        server.shutdown()
+        server.server_close()
+
