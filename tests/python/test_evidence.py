@@ -1401,7 +1401,12 @@ def test_frame_viewport_is_independent_of_page_svg_sizing(browser_name):
             page.set_viewport_size({"width": width, "height": 600})
             for theme in ("light", "dark"):
                 page.emulate_media(color_scheme=theme)
-                for css in ("", "min-width:34rem", "min-width:34rem!important;max-height:100px!important"):
+                for css in (
+                    "", "min-width:34rem", "min-width:34rem!important;max-height:100px!important",
+                    "border:4px solid blue;padding:8px;margin:12px;box-sizing:content-box",
+                    "border:4px solid blue!important;padding:8px!important;margin:12px!important;box-sizing:border-box!important",
+                    "position:relative!important;left:20px!important", "pointer-events:auto!important",
+                ):
                     page.set_content(f'<style>svg{{{css}}}</style><svg id="original" width="80" height="50"></svg>'
                                      '<button id="b" style="position:fixed;left:40px;top:50px;width:120px;height:30px">go</button>')
                     original = page.locator("#original").bounding_box()
@@ -1427,6 +1432,10 @@ def test_frame_viewport_is_independent_of_page_svg_sizing(browser_name):
                         baseline = painted
                     assert painted == pytest.approx(baseline, abs=0.1), (width, theme, css)
                     assert page.locator("#original").bounding_box() == original
+                    # A screenshot annotation must not capture an actual product click.
+                    page.locator("#b").evaluate("(b) => b.addEventListener('click', () => b.dataset.clicked = 'yes')")
+                    page.mouse.click(100, 65)
+                    assert page.locator("#b").get_attribute("data-clicked") == "yes", (width, theme, css)
                     eg.clear_frame(page)
                     assert page.locator("[data-btk-frame]").count() == 0
         browser.close()
