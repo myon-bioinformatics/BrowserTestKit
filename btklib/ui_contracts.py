@@ -34,7 +34,7 @@ any fragment of it (`scope`, default css:body), as it stands, and are meant to r
 
     check(page, {"contract": "contrast", "scope": "css:#sample"})   # WCAG contrast of every visible text, 4.5:1 / 3:1 large
     check(page, {"contract": "tap_target", "min": 44})              # interactive elements at least 44px in both directions
-    check(page, {"contract": "signs", "area": "header"})            # a control whose emoji is a sign's says that sign's words (TaxOntOy's emoji signs)
+    check(page, {"contract": "signs", "area": "header"})            # a control's face agrees with its accessible name (TaxOntOy's emoji signs)
 
 contrast: the effective background of each text element is composited from its ancestors' computed colours
 (group opacity included) on a white canvas; the text colour's alpha and opacity are applied the same way. Large text
@@ -768,24 +768,61 @@ _INPUT_READINESS = "async (root, opts) => {" + _QJS + r"""
 }"""
 
 
-# 🪧 What a control shows and what it is called: a button, summary, link, label or ARIA control that is rendered and shows text.
+# 🪧 Page evidence: the face and the actual control's accessible name are independent.
 SIGN_SELECTOR = "button,summary,a[href],label,[role=button],[role=switch],[role=tab],[role=menuitem]"
 _SIGNS = "async (root, opts) => {" + _QJS + r"""
   const found = new Set(root.matches(opts.selector) ? [root] : []);
   root.querySelectorAll(opts.selector).forEach((e) => found.add(e));
-  const said = (e) => e ? ((e.getAttribute('aria-label') || '').trim() || (e.getAttribute('title') || '').trim()) : '';
+  const visible = (e) => e.checkVisibility({visibilityProperty: true, opacityProperty: true}) && !e.closest('[inert]');
+  // An absolute unique CSS locator for Playwright's own accessible-name computation, not an aria-label guess.
+  const address = (e) => {
+    const steps = [];
+    for (let n = e; n; n = n.parentElement)
+      steps.unshift(n.localName + ':nth-child(' + (n.parentElement ? [...n.parentElement.children].indexOf(n) + 1 : 1) + ')');
+    return steps.join(' > ');
+  };
+  // Evidence for DRAW's two icon forms. Geometry, colour and visibility, not a claimed data-sign ID.
+  const icon = (svg) => {
+    const vb = svg.viewBox.baseVal, style = getComputedStyle(svg);
+    const shapes = [...svg.children].map((n) => {
+      const s = getComputedStyle(n);
+      const valid = visible(n) && s.transform === 'none' && s.filter === 'none' &&
+                    s.stroke === 'none' && Number(s.opacity) === 1 && !n.children.length;
+      return {tag: n.localName, valid, fill: s.fill, alpha: Number(s.fillOpacity),
+              geometry: n.localName === 'rect' ? ['x','y','width','height'].map(k => n[k].baseVal.value) :
+                        n.localName === 'path' ? n.getAttribute('d') : null};
+    });
+    return {box: [vb.x, vb.y, vb.width, vb.height], shapes,
+            valid: visible(svg) && style.transform === 'none' && style.filter === 'none' &&
+                   Number(style.opacity) === 1 && !svg.querySelector('g, use, image, text'),
+            registered: svg.classList.contains('ui-world-switch-icon')};
+  };
   const items = [];
   for (const el of found) {
     if (opts.exclude && el.closest(opts.exclude)) continue;
-    if (!el.checkVisibility({visibilityProperty: true}) || el.closest('[inert]')) continue;
+    if (!visible(el)) continue;
+    const field = el.localName === 'label' ? el.control : null;
+    // The label's face and the field's name are one observation, not a double count.
+    if ([...(el.labels || [])].some(l => found.has(l) && visible(l) && !(opts.exclude && l.closest(opts.exclude)))) continue;
     const text = (el.innerText || '').replace(/\s+/g, ' ').trim();
-    if (!text) continue;                                         // a picture alone shows no emoji to read
-    // its own accessible name, or the name of the one field it labels (a switch's track says the words)
-    const field = el.localName === 'label' ? (el.control || el.querySelector('input, select, textarea')) : null;
-    items.push({path: describe(el), text: text.slice(0, 80), name: (said(el) || said(field)).slice(0, 80)});
+    const icons = [...el.querySelectorAll('svg')].filter(svg => visible(svg) && !svg.parentElement.closest('svg')).map(icon);
+    // Keep blank controls too: a known accessible name without a visible face is a mismatch.
+    items.push({path: describe(el), text, target: address(field || el), target_tag: (field || el).localName, icons});
   }
   return {items, ...unseen(root)};
 }"""
+
+
+def _snapshot_name(snapshot: str) -> str:
+    """The root role's quoted name from Playwright's ARIA snapshot, not a new accessible-name algorithm."""
+    first = snapshot.splitlines()[0] if snapshot else ""
+    match = re.match(r'^- [\w-]+ (")', first)
+    if match:
+        try:
+            return json.JSONDecoder().raw_decode(first[match.start(1):])[0]
+        except ValueError:
+            return ""
+    return ""
 
 
 def _overlay():
@@ -941,47 +978,124 @@ def judge_tap_targets(items, width, minimum=TAP_MIN_PX):
     ], {"total": len(items), "observed": len(live), "skipped": len(items) - len(live), "unchecked": 0}
 
 
-def read_signs(items, table, area=None):
-    """Observed controls → what each is to TaxOntOy's emoji signs (``btklib.emoji_signs``, vendored): the way back from a page
-    to the names its builder wrote. Pure: the page is not needed. Nothing is excepted: a title is judged by its emoji's
-    broad meaning as a button is by its sign.
+def _sign_icon_matches(evidence, icon):
+    """Compare observed SVG cells or path, using TaxOntOy's canonical shape; DRAW owns the drawing."""
+    from btklib import emoji_signs
+    if not evidence.get("valid") or not icon:
+        return False
+    shapes = evidence.get("shapes", [])
+    if any(not shape.get("valid") for shape in shapes):
+        return False
 
-    ``items`` are controls as observed: ``path``, ``text`` (what it shows: ``🔥``, ``🔥 先に温める`` or words) and ``name``
-    (its accessible name). Each comes back with ``verdict`` (``same``: a sign; ``kin``: one of its emoji's kind, with the
-    ``cue`` word that showed it; ``other``: another meaning under one emoji; ``none``: no sign's emoji), ``sign`` (the one
-    name when it is exactly one sign), ``names`` (the signs the emoji or the text belongs to, in ``area`` when given),
-    ``kind`` and ``emoji`` (its leading emoji unless the verdict is ``none``).
+    def colour(shape):
+        rgba = parse_color(shape.get("fill"))
+        return (*rgba[:3], rgba[3] * shape["alpha"]) if rgba is not None else None
+
+    def rgba(value):
+        return (*bytes.fromhex(value[1:7]), int(value[7:9], 16) / 255 if len(value) == 9 else 1)
+
+    if icon["schema"] == emoji_signs.PATH:
+        return (evidence["box"] == [0, 0, icon["size"], icon["size"]] and len(shapes) == 1
+                and shapes[0]["tag"] == "path" and shapes[0]["geometry"] == icon["d"]
+                and colour(shapes[0]) == rgba(icon["fill"]))
+    if icon["schema"] != emoji_signs.GRID or evidence["box"] != [0, 0, icon["width"], icon["height"]]:
+        return False
+    expected = {(x, y): rgba(icon["colors"][index]) for y, row in enumerate(icon["pixels"])
+                for x, index in enumerate(row) if rgba(icon["colors"][index])[3]}
+    observed = {}
+    for shape in shapes:
+        if shape["tag"] != "rect" or shape["geometry"][2:] != [1, 1]:
+            return False
+        point = tuple(shape["geometry"][:2])
+        if point in observed:
+            return False
+        observed[point] = colour(shape)
+    return observed == expected
+
+
+def read_signs(items, table, area=None):
+    """Read the face (emoji, words, both or an observed icon) and accessible name independently.
+    Same means exactly one common sign; kin is TaxOntOy's broad emoji relation, other a contradiction or missing
+    name, and none no applicable evidence. Optional icons are the SVG evidence collected by _SIGNS, never sign IDs.
     """
     from btklib import emoji_signs
-    read = []
+
+    def read(value, scope=area):
+        return emoji_signs.read(value, table, scope) if value else []
+
+    def mark(value):
+        # Words such as 実行 or Run are not emoji just because they contain no spaces.
+        if not value or any(c.isspace() for c in value):
+            return False
+        try:
+            emoji_signs.keeper(value, table)
+            return True
+        except ValueError:
+            return emoji_signs.kind_of(value, table) is not None
+
+    all_icons = [(f"{a}.{n}", emoji_signs.icon(f"{a}.{n}", table))
+                 for a, names in table.get("icons", {}).items() for n in names]
+    result = []
     for item in items:
         text, name = (item.get("text") or "").strip(), (item.get("name") or "").strip()
-        found = emoji_signs.judge(text, table, area, name) if text else {"verdict": "none", "names": [], "kind": None, "cue": None}
-        read.append({"path": item.get("path", ""), "text": text, "name": name, **found,
-                     "sign": found["names"][0] if found["verdict"] == "same" and len(found["names"]) == 1 else None,
-                     "emoji": text.split(" ", 1)[0] if found["verdict"] != "none" else ""})
-    return read
+        shown, said = read(text), read(name) if not mark(name) else []
+        lead = text.split(" ", 1)[0]
+        emoji = lead if mark(lead) else ""
+        broad = emoji_signs.kind_of(emoji, table) if emoji else None
+        found = {"verdict": "none", "names": [], "kind": None, "cue": None}
+        icons = item.get("icons", [])
+        # Exact icon identity is independent of the words, including the three remaining pixel grids.
+        icon_names = [[key for key, icon in all_icons if _sign_icon_matches(face, icon)] for face in icons]
+        scoped_icons = [[key for key in keys if area is None or key.startswith(area + ".")] for keys in icon_names]
+        applicable_icon = any(scoped_icons) or bool(icons and (shown or said or
+                          (area is None and any(face.get("registered") for face in icons))))
+        if applicable_icon:
+            candidates = scoped_icons[0] if len(icons) == 1 else []
+            names = [key for key in candidates if key in said and (not text or key in shown)]
+            found.update(verdict="same" if len(names) == 1 else "other", names=names or candidates)
+        elif shown:
+            names = [key for key in shown if key in said]
+            if len(names) == 1:
+                found.update(verdict="same", names=names, kind=broad["name"] if broad else None)
+            elif emoji and text == emoji and name and not mark(name) and not read(name, None):
+                # A broad (non-exact) description may legitimately use its kind's emoji.
+                found = emoji_signs.judge(text, table, area, name)
+            else:
+                found.update(verdict="other", names=shown, kind=broad["name"] if broad else None)
+        elif emoji:
+            found = emoji_signs.judge(text, table, area, name)
+            # An exact accessible name that contradicts the depicted meaning cannot be rescued by a broad cue.
+            if read(name, None) and found["verdict"] == "kin":
+                found.update(verdict="other", cue=None)
+        elif said:
+            found.update(verdict="other", names=said)
+        if found["verdict"] == "kin" and (name or item.get("name_checked")):
+            # A broad cue in the visible title alone cannot excuse an unrelated accessible name.
+            named = emoji_signs.judge(emoji, table, area, name) if name and not mark(name) else None
+            if not named or named["verdict"] not in ("same", "kin"):
+                found.update(verdict="other", cue=None)
+        result.append({"path": item.get("path", ""), "text": text, "name": name, **found,
+                       "sign": found["names"][0] if found["verdict"] == "same" and len(found["names"]) == 1 else None,
+                       "emoji": emoji if found["verdict"] != "none" else "", "icon": bool(icons)})
+    return result
 
 
 def judge_signs(items, table, area=None):
-    """Observed controls → (checks, counts): is every emoji that is a sign's used for that sign or for its kind?
-
-    ``sign_agrees`` fails for a control whose verdict is ``other``: its emoji belongs to a sign or a kind while neither its
-    words nor its accessible name are that sign's or one of the kind's: one emoji used for another meaning. A title of the
-    emoji's kind (``kin``) passes and is counted. ``sign_observed`` fails when no control showed a sign's emoji at all, so
-    an empty page is never a pass.
-    """
-    read = read_signs(items, table, area)
+    """Judge every applicable face and name; a page with no sign evidence never passes."""
+    # An omitted native role is not a contradictory accessible name.
+    checked = [item for item in items if not item.get("name_unchecked")]
+    unchecked = len(items) - len(checked)
+    read = read_signs(checked, table, area)
     shown = [row for row in read if row["verdict"] != "none"]
     tally = {verdict: sum(row["verdict"] == verdict for row in shown) for verdict in ("same", "kin", "other")}
     reused = [row for row in shown if row["verdict"] == "other"]
     return [
         ("sign_agrees", not reused,
-         f"{len(shown)} control(s) show a sign's emoji: {tally['same']} the sign, {tally['kin']} of its kind, {tally['other']} with another meaning"
-         + (": " + _listing([f"{row['path']} \"{row['text']}\" named \"{row['name']}\" (the emoji is "
-                             f"{', '.join(row['names']) or row['kind']})" for row in reused]) if reused else "")),
-        ("sign_observed", bool(shown), f"{len(shown)} judged of {len(items)} control(s)"),
-    ], {"total": len(items), "observed": len(shown), "skipped": len(items) - len(shown), "unchecked": 0}
+         f"{len(shown)} control(s) show a sign: {tally['same']} the sign, {tally['kin']} of its kind, {tally['other']} with another meaning"
+         + (": " + _listing([f"{row['path']} \"{row['text']}\" named \"{row['name']}\" (face: "
+                             f"{', '.join(row['names']) or row['kind'] or 'unrecognized icon'})" for row in reused]) if reused else "")),
+        ("sign_observed", bool(shown), f"{len(shown)} judged of {len(items)} control(s); {unchecked} name(s) unchecked"),
+    ], {"total": len(items), "observed": len(shown), "skipped": len(checked) - len(shown), "unchecked": unchecked}
 
 
 def _unseen(run: _Run, observed: dict) -> None:
@@ -1094,7 +1208,7 @@ def _input_readiness(run: _Run) -> None:
 
 
 def _signs(run: _Run) -> None:
-    """🪧 Every control in the scope is read back to TaxOntOy's emoji signs: an emoji that is a sign's says that sign's words."""
+    """🪧 Every applicable control face and accessible name is read back to TaxOntOy's signs."""
     from btklib import emoji_signs
     from btklib.json_structure import parse_toon
     table = emoji_signs.table(parse_toon)
@@ -1107,6 +1221,32 @@ def _signs(run: _Run) -> None:
     if scope is None:
         return
     observed = scope.evaluate(_SIGNS, {key: run.plan[key] for key in ("selector", "exclude")})
+    cdp = None
+    try:
+        for item in observed["items"]:
+            target = item.pop("target")
+            snapshot = run.page.locator(target).aria_snapshot(timeout=run.timeout_ms)
+            item["name"] = _snapshot_name(snapshot)
+            item["name_checked"] = True
+            # Playwright's snapshot can omit the native summary/disclosure triangle.
+            # Chromium exposes its computed name in the browser's own AX tree.
+            if item["target_tag"] == "summary" and not item["name"] and run.browser == "chromium":
+                if cdp is None:
+                    cdp = run.page.context.new_cdp_session(run.page)
+                root_id = cdp.send("DOM.getDocument")["root"]["nodeId"]
+                node_id = cdp.send("DOM.querySelector", {"nodeId": root_id, "selector": target})["nodeId"]
+                if node_id:
+                    nodes = cdp.send("Accessibility.getPartialAXTree", {"nodeId": node_id, "fetchRelatives": False})["nodes"]
+                    if nodes and not nodes[0].get("ignored"):
+                        item["name"] = nodes[0].get("name", {}).get("value", "")
+            elif item["target_tag"] == "summary" and not item["name"] and not re.match(r"^- (button|disclosure)\b", snapshot):
+                # Other engines may expose only the summary's visible text. Do not guess the
+                # name from its attributes or count the observation as either an agreement or a mismatch.
+                run.not_checked["summary_name"] = "Playwright omitted a native summary's accessible name"
+                item["name_unchecked"] = True
+    finally:
+        if cdp is not None:
+            cdp.detach()
     checks, run.counts = judge_signs(observed["items"], table, area)
     for name, ok, detail in checks:
         run.ok(name, ok, detail)
