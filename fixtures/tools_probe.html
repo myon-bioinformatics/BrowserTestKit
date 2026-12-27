@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>tools probe fixture</title>
+<style>
+  body { font-family: sans-serif; font-size: 16px; margin: 0; }
+  header { height: 48px; display: flex; align-items: center; padding: 0 12px; }
+  nav a { margin-right: 12px; }
+  main { padding: 12px; }
+  .ticker { height: 24px; overflow: hidden; white-space: nowrap; }
+  .ui-math-scroll { overflow-x: auto; max-width: 100%; }
+  canvas { display: block; width: 200px; height: 120px; background: #dde; }
+  footer { height: 48px; display: flex; align-items: center; padding: 0 12px; }
+</style>
+</head>
+<body>
+<header><strong>工房一覧</strong></header>
+<div class="ticker" data-ticker>お知らせ</div>
+<nav>
+  <a href="#slide-studio">スライド工房</a>
+  <a href="#tetris-board">テトリス</a>
+  <a href="#model-studio">モデル工房</a>
+</nav>
+<main>
+  <h1 id="view-title">スライド工房</h1>
+  <p id="view-body">スライドの説明です。</p>
+  <div class="ui-math-scroll"><span>式は描画済みです</span></div>
+  <img alt="dot" width="8" height="8"
+       src="data:image/gif;base64,R0lGODlhAQABAAAAACw=">
+  <canvas id="board" width="200" height="120"></canvas>
+  <div id="faults"></div>
+</main>
+<footer>フッター</footer>
+<script>
+  // The shape #442 audits: hash sub-pages that swap the view on hashchange,
+  // a fitting math container, a loaded image, a canvas clear of the footer
+  // and a ticker that overlaps nothing. ?fault=broken injects the defects
+  // the probe must name (broken img, unrendered LaTeX, doubled title,
+  // duplicated error) on every view.
+  const views = {
+    'slide-studio': ['スライド工房', 'スライドの説明です。'],
+    'tetris-board': ['テトリス盤', '盤面の説明です。'],
+    'model-studio': ['モデル工房', 'モデルの説明です。'],
+  };
+  const fault = new URLSearchParams(location.search).get('fault');
+  if (fault === 'broken') {
+    document.getElementById('faults').innerHTML =
+      '<h1 id="dup-title"></h1><p>未描画の式 \\(x^2\\) と `code`</p>' +
+      '<img alt="broken" src="">' +
+      '<p class="error">エラー: 読み込めません</p>' +
+      '<p class="error">エラー: 読み込めません</p>';
+  }
+  function render() {
+    const route = location.hash.replace(/^#/, '') || 'slide-studio';
+    const view = views[route] || views['slide-studio'];
+    document.getElementById('view-title').textContent = view[0];
+    document.getElementById('view-body').textContent = view[1];
+    document.title = view[0];
+    const dup = document.getElementById('dup-title');
+    if (dup) dup.textContent = view[0];
+  }
+  addEventListener('hashchange', render);
+  render();
+</script>
+</body>
+</html>

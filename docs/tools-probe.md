@@ -1,0 +1,46 @@
+# Tools probe: all /tools/ sub-pages at mobile width (#442)
+
+`btklib/tools_probe.py` audits every `/tools/` hash sub-page mechanically
+instead of by eye (linked to github.io #807/#809/#810). It opens the page in
+Playwright's iPhone 13 profile (390px, reusing `mobile_probe`'s context;
+WebKit by default), tours each hash route, and judges one
+`btk-tools-probe/1` record. Emulation, not a real device.
+
+Routes are discovered from the page's own hash links and must number exactly
+`--expect-route-count` (18, the /tools/ sub-pages); `--route` plans them
+explicitly instead. Every planned route must produce exactly one observation,
+so a missing sub-page fails rather than shrinking the tour.
+
+Per view, after the `hashchange` settles: the hash matches and the view
+signature (title, headings, visible text) actually changed from the previous
+view; no uncaught or duplicated page/console error; no horizontal overflow;
+no broken `<img>` (`src=""` or `complete && naturalWidth === 0`); no
+unrendered LaTeX (`\(`, `\[`, `$$`, `\frac`-style commands) or backticks in
+visible prose (`code`/`pre` are exempt — they legitimately show source); no
+child container scrolling sideways (`.ui-math-scroll`, `[class*=scroll]`
+with `scrollWidth > clientWidth`); every visible canvas stays inside the
+viewport horizontally and clear of the footer/dock (the `#slide-studio` /
+`#tetris-board` 見切れ・被り detection); no doubled visible `h1`/`h2` title
+(`#tetris-board`, `#etch-sketch`); no duplicated visible error text
+(`#model-studio`); and no ticker / floating element
+(`[data-ticker]`, `[class*=ticker]`, `[data-floating]`, `[class*=floating]`)
+overlapping a heading, canvas or control. Offenders are named in each check
+detail, capped at five.
+
+## Live audit (#442)
+
+```sh
+python -m btklib.tools_probe 'https://myon-bioinformatics.github.io/tools/' \
+  --json --out tools-mobile.json
+python -m btklib.tools_probe 'https://myon-bioinformatics.github.io/tools/' \
+  --route slide-studio --route tetris-board --route etch-sketch \
+  --route model-studio --browser chromium --out tools-spot.json
+```
+
+The live-site runs are the caller's: CI here probes only the local fixture
+(`fixtures/tools_probe.html`, three hash sub-pages, a fitting math container,
+a loaded image, a canvas clear of the footer, a non-overlapping ticker, plus
+a `?fault=broken` variant injecting a broken image, unrendered LaTeX, a
+doubled title and a duplicated error) so the suite never depends on the
+deployed site. Exit codes: 0 all checks pass, 1 a check failed, 2 input
+error.

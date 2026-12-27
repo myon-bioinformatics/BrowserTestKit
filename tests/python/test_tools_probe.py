@@ -1,0 +1,163 @@
+"""Tools audit probe (#442): every /tools/ hash sub-page at mobile width.
+
+Pure judging runs everywhere; the browser lane probes the local fixture only,
+never the live site, so CI does not depend on the deployment.
+"""
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from btklib import tools_probe
+
+ROOT = Path(__file__).resolve().parents[2]
+FIXTURE = ROOT / "fixtures" / "tools_probe.html"
+ROUTES = ["slide-studio", "tetris-board", "model-studio"]
+
+
+def view(route, **overrides):
+    base = {"hash": route, "title": route, "headings": [f"{route} 工房"],
+            "viewport": {"width": 390, "height": 844}, "overflow_px": 0,
+            "broken_images": [], "unrendered_markup": [], "child_scrollers": [],
+            "canvases": [{"selector": "#board", "top": 300.0, "left": 12.0,
+                          "right": 212.0, "bottom": 420.0, "width": 200.0,
+                          "height": 120.0, "footer_overlap_px2": 0.0}],
+            "footer": {"top": 800.0, "left": 0.0, "right": 390.0, "bottom": 848.0,
+                       "width": 390.0, "height": 48.0},
+            "error_texts": [], "overlay_overlaps": [],
+            "signature": f"signature:{route}"}
+    return {**base, **overrides}
+
+
+def record(**overrides):
+    base = {"url": "https://example.org/tools/", "http_status": 200,
+            "viewport": {"width": 390, "height": 844},
+            "page_errors": [], "console_errors": [],
+            "expected_routes": list(ROUTES), "expected_route_count": len(ROUTES),
+            "initial_signature": "signature:home",
+            "views": {route: view(route) for route in ROUTES}}
+    return {**base, **overrides}
+
+
+def failed_checks(rec):
+    return {c["name"] for c in tools_probe.judge(rec) if not c["ok"]}
+
+
+def test_judge_passes_a_healthy_tour():
+    assert failed_checks(record()) == set()
+
+
+@pytest.mark.parametrize("overrides,expected", [
+    ({"page_errors": ["TypeError: boom"]}, "no_page_errors"),
+    ({"page_errors": ["Error: x", "Error: x"]}, "no_duplicate_page_errors"),
+    ({"console_errors": ["Error: x", "Error: x"]}, "no_duplicate_page_errors"),
+    ({"viewport": {"width": 1280, "height": 800}}, "mobile_viewport"),
+    ({"http_status": 500}, "http_ok"),
+    ({"expected_route_count": 18}, "route_plan_complete"),
+])
+def test_judge_names_each_tour_failure(overrides, expected):
+    assert expected in failed_checks(record(**overrides))
+
+
+@pytest.mark.parametrize("mutation,check", [
+    (lambda v: v.update(hash="other"), "view_updates:tetris-board"),
+    (lambda v: v.update(signature="signature:slide-studio"), "view_updates:tetris-board"),
+    (lambda v: v.update(overflow_px=30), "no_horizontal_overflow:tetris-board"),
+    (lambda v: v.update(broken_images=[{"src": "", "natural_width": 0}]),
+     "no_broken_images:tetris-board"),
+    (lambda v: v.update(unrendered_markup=[r"\(x^2\)"]), "no_unrendered_markup:tetris-board"),
+    (lambda v: v.update(child_scrollers=[{"selector": ".ui-math-scroll",
+                                          "scroll_width": 600, "client_width": 360}]),
+     "no_child_h_scroll:tetris-board"),
+    (lambda v: v["canvases"][0].update(right=460.0), "canvas_in_viewport:tetris-board"),
+    (lambda v: v["canvases"][0].update(footer_overlap_px2=1200.0),
+     "canvas_not_under_footer:tetris-board"),
+    (lambda v: v.update(headings=["テトリス盤", "テトリス盤"]),
+     "no_duplicate_titles:tetris-board"),
+    (lambda v: v.update(error_texts=["エラー: x", "エラー: x"]),
+     "no_duplicate_errors:tetris-board"),
+    (lambda v: v.update(overlay_overlaps=[{"overlay": ".ticker", "target": "h1",
+                                           "overlap_px2": 240.0}]),
+     "no_overlay_overlap:tetris-board"),
+])
+def test_judge_names_each_view_failure(mutation, check):
+    rec = record()
+    mutation(rec["views"]["tetris-board"])
+    assert failed_checks(rec) == {check}
+
+
+@pytest.mark.parametrize("mutation", [
+    lambda r: r.update(views={}),
+    lambda r: r["views"].pop("model-studio"),
+    lambda r: r["views"].update(extra=view("extra")),
+    lambda r: r.update(expected_routes=[]),
+    lambda r: r["expected_routes"].append("slide-studio"),
+])
+def test_missing_or_extra_views_never_pass(mutation):
+    rec = record()
+    mutation(rec)
+    assert "route_plan_complete" in failed_checks(rec)
+
+
+def test_judge_load_error_is_the_only_check():
+    checks = tools_probe.judge({"url": "https://example.org/tools/",
+                                "load_error": "TimeoutError: goto"})
+    assert [(c["name"], c["ok"]) for c in checks] == [("loads", False)]
+
+
+def test_module_help_runs_without_site_packages():
+    env = os.environ.copy()
+    env["PYTHONPATH"] = str(ROOT)
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    done = subprocess.run([sys.executable, "-S", "-m", "btklib.tools_probe", "--help"],
+                          cwd=ROOT, env=env, text=True, capture_output=True, timeout=30)
+    assert done.returncode == 0, done.stderr
+    assert "usage" in done.stdout.lower()
+
+
+def _skip_unless(browser_name):
+    playwright = pytest.importorskip("playwright.sync_api")
+    try:
+        with playwright.sync_playwright() as runtime:
+            browser = getattr(runtime, browser_name).launch()
+            browser.close()
+    except Exception as exc:
+        pytest.skip(f"{browser_name} is not available: {exc}".splitlines()[0])
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize("browser_name", ["chromium", "webkit"])
+def test_fixture_tour_passes_mobile_audit(browser_name):
+    _skip_unless(browser_name)
+    rec = tools_probe.probe(str(FIXTURE), routes=tuple(ROUTES),
+                            browser_name=browser_name, settle_ms=0)
+    assert rec["status"] == "pass", rec["checks"]
+    assert rec["viewport"]["width"] == 390
+    assert list(rec["views"]) == ROUTES
+
+
+@pytest.mark.browser
+def test_fixture_discovery_counts_hash_links():
+    _skip_unless("chromium")
+    rec = tools_probe.probe(str(FIXTURE), expected_route_count=len(ROUTES),
+                            browser_name="chromium", settle_ms=0)
+    assert rec["status"] == "pass", rec["checks"]
+    assert rec["expected_routes"] == ROUTES
+    short = tools_probe.probe(str(FIXTURE), browser_name="chromium", settle_ms=0)
+    assert "route_plan_complete" in {c["name"] for c in short["checks"] if not c["ok"]}
+
+
+@pytest.mark.browser
+def test_fixture_faults_are_named_per_view():
+    _skip_unless("chromium")
+    rec = tools_probe.probe(FIXTURE.resolve().as_uri() + "?fault=broken",
+                            routes=tuple(ROUTES), browser_name="chromium", settle_ms=0)
+    assert rec["status"] == "fail", rec["checks"]
+    failed = {c["name"] for c in rec["checks"] if not c["ok"]}
+    for route in ROUTES:
+        assert {f"no_broken_images:{route}", f"no_unrendered_markup:{route}",
+                f"no_duplicate_titles:{route}", f"no_duplicate_errors:{route}"} <= failed
