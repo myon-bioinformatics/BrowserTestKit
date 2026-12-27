@@ -7463,6 +7463,20 @@ def _chrome_target_arg(parser):
     parser.add_argument("target", help="URL or local HTML file path")
 
 
+def _chrome_observation_parser(sub, name, help_text, *, budget=None, viewport=False, fail=False, arguments=()):
+    """Declare a single-page observation without repeating target, runtime and output flags."""
+    parser = sub.add_parser(name, help=help_text)
+    _chrome_target_arg(parser)
+    for option, spec in arguments:
+        parser.add_argument(option, **spec)
+    if viewport:
+        _chrome_viewport_args(parser)
+    _chrome_runtime_args(parser, budget=budget)
+    if fail:
+        parser.add_argument("--fail-on-error", action="store_true")
+    parser.add_argument("--json", action="store_true")
+
+
 def _chrome_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="btk.py chrome", description="Headless Chromium observations (no Playwright)")
     sub = parser.add_subparsers(dest="action", required=True)
@@ -7487,40 +7501,17 @@ def _chrome_parser() -> argparse.ArgumentParser:
     _chrome_runtime_args(p_eval)
     p_eval.add_argument("--json", action="store_true")
 
-    p_con = sub.add_parser("console", help="collect console logs and uncaught JS exceptions via CDP without Playwright")
-    _chrome_target_arg(p_con)
-    _chrome_runtime_args(p_con, budget=200)
-    p_con.add_argument("--fail-on-error", action="store_true")
-    p_con.add_argument("--json", action="store_true")
-
-    p_lay = sub.add_parser("layout", help="inspect layout size, overflow, and metrics via CDP without Playwright")
-    _chrome_target_arg(p_lay)
-    _chrome_viewport_args(p_lay)
-    _chrome_runtime_args(p_lay)
-    p_lay.add_argument("--json", action="store_true")
-
-    p_a11y = sub.add_parser("a11y", help="extract named accessibility tree nodes via CDP without Playwright")
-    _chrome_target_arg(p_a11y)
-    p_a11y.add_argument("--role", default="", help="filter by ARIA role (e.g. button, link, heading)")
-    p_a11y.add_argument("--limit", type=int, default=200)
-    _chrome_runtime_args(p_a11y)
-    p_a11y.add_argument("--json", action="store_true")
-
-    p_net = sub.add_parser("net", help="inspect network requests, statuses, and load failures via CDP without Playwright")
-    _chrome_target_arg(p_net)
-    _chrome_runtime_args(p_net, budget=200)
-    p_net.add_argument("--fail-on-error", action="store_true")
-    p_net.add_argument("--json", action="store_true")
-
-    p_sec = sub.add_parser("security", help="inspect TLS certificate details and SecurityState via CDP without Playwright")
-    _chrome_target_arg(p_sec)
-    _chrome_runtime_args(p_sec)
-    p_sec.add_argument("--json", action="store_true")
-
-    p_stg = sub.add_parser("storage", help="inspect cookie metadata (values redacted) and storage keys via CDP")
-    _chrome_target_arg(p_stg)
-    _chrome_runtime_args(p_stg)
-    p_stg.add_argument("--json", action="store_true")
+    _chrome_observation_parser(sub, "console", "collect console logs and uncaught JS exceptions via CDP without Playwright",
+                               budget=200, fail=True)
+    _chrome_observation_parser(sub, "layout", "inspect layout size, overflow, and metrics via CDP without Playwright", viewport=True)
+    _chrome_observation_parser(sub, "a11y", "extract named accessibility tree nodes via CDP without Playwright", arguments=(
+        ("--role", {"default": "", "help": "filter by ARIA role (e.g. button, link, heading)"}),
+        ("--limit", {"type": int, "default": 200}),
+    ))
+    _chrome_observation_parser(sub, "net", "inspect network requests, statuses, and load failures via CDP without Playwright",
+                               budget=200, fail=True)
+    _chrome_observation_parser(sub, "security", "inspect TLS certificate details and SecurityState via CDP without Playwright")
+    _chrome_observation_parser(sub, "storage", "inspect cookie metadata (values redacted) and storage keys via CDP")
 
     p_inspect = sub.add_parser("inspect", help="share one Chromium launch across selected CDP observations and targets")
     p_inspect.add_argument("target", nargs="+", help="URL(s) or local HTML file path(s)")
@@ -7567,55 +7558,23 @@ def _chrome_parser() -> argparse.ArgumentParser:
     _chrome_runtime_args(p_prev, budget=200)
     p_prev.add_argument("--json", action="store_true")
 
-    p_query = sub.add_parser("query", help="query DOM elements by CSS selector via CDP (tags, attrs, visibility, rect)")
-    _chrome_target_arg(p_query)
-    p_query.add_argument("selector", help="CSS selector")
-    p_query.add_argument("--limit", type=int, default=50)
-    _chrome_viewport_args(p_query)
-    _chrome_runtime_args(p_query)
-    p_query.add_argument("--json", action="store_true")
-
-    p_style = sub.add_parser("style", help="inspect computed styles and bounding rects for a CSS selector via CDP")
-    _chrome_target_arg(p_style)
-    p_style.add_argument("selector", help="CSS selector")
-    p_style.add_argument("--prop", action="append", default=[], help="CSS property name (repeatable)")
-    p_style.add_argument("--limit", type=int, default=20)
-    _chrome_viewport_args(p_style)
-    _chrome_runtime_args(p_style)
-    p_style.add_argument("--json", action="store_true")
-
-    p_perf = sub.add_parser("perf", help="inspect CDP Performance.getMetrics and navigation timing without Playwright")
-    _chrome_target_arg(p_perf)
-    _chrome_runtime_args(p_perf, budget=200)
-    p_perf.add_argument("--json", action="store_true")
-
-    p_links = sub.add_parser("links", help="extract links and asset URLs (a, link, script, img) via CDP")
-    _chrome_target_arg(p_links)
-    p_links.add_argument("--kind", choices=("all", "a", "link", "script", "img"), default="all")
-    p_links.add_argument("--limit", type=int, default=200)
-    _chrome_runtime_args(p_links)
-    p_links.add_argument("--json", action="store_true")
-
-    p_forms = sub.add_parser("forms", help="inspect forms and input controls (labels, placeholders, required) via CDP")
-    _chrome_target_arg(p_forms)
-    _chrome_runtime_args(p_forms)
-    p_forms.add_argument("--json", action="store_true")
-
-    p_meta = sub.add_parser("meta", help="inspect document metadata (title, lang, meta tags, canonical, headings) via CDP")
-    _chrome_target_arg(p_meta)
-    _chrome_runtime_args(p_meta)
-    p_meta.add_argument("--json", action="store_true")
-
-    p_media = sub.add_parser("media", help="inspect images, SVGs, video/audio, and canvas elements via CDP")
-    _chrome_target_arg(p_media)
-    p_media.add_argument("--limit", type=int, default=100)
-    _chrome_runtime_args(p_media)
-    p_media.add_argument("--json", action="store_true")
-
-    p_fonts = sub.add_parser("fonts", help="inspect document.fonts status and computed font-family usage via CDP")
-    _chrome_target_arg(p_fonts)
-    _chrome_runtime_args(p_fonts)
-    p_fonts.add_argument("--json", action="store_true")
+    _chrome_observation_parser(sub, "query", "query DOM elements by CSS selector via CDP (tags, attrs, visibility, rect)",
+                               viewport=True, arguments=(("selector", {"help": "CSS selector"}),
+                                                         ("--limit", {"type": int, "default": 50})))
+    _chrome_observation_parser(sub, "style", "inspect computed styles and bounding rects for a CSS selector via CDP",
+                               viewport=True, arguments=(("selector", {"help": "CSS selector"}),
+                                                         ("--prop", {"action": "append", "default": [], "help": "CSS property name (repeatable)"}),
+                                                         ("--limit", {"type": int, "default": 20})))
+    _chrome_observation_parser(sub, "perf", "inspect CDP Performance.getMetrics and navigation timing without Playwright", budget=200)
+    _chrome_observation_parser(sub, "links", "extract links and asset URLs (a, link, script, img) via CDP", arguments=(
+        ("--kind", {"choices": ("all", "a", "link", "script", "img"), "default": "all"}),
+        ("--limit", {"type": int, "default": 200}),
+    ))
+    _chrome_observation_parser(sub, "forms", "inspect forms and input controls (labels, placeholders, required) via CDP")
+    _chrome_observation_parser(sub, "meta", "inspect document metadata (title, lang, meta tags, canonical, headings) via CDP")
+    _chrome_observation_parser(sub, "media", "inspect images, SVGs, video/audio, and canvas elements via CDP",
+                               arguments=(("--limit", {"type": int, "default": 100}),))
+    _chrome_observation_parser(sub, "fonts", "inspect document.fonts status and computed font-family usage via CDP")
 
     p_probe = sub.add_parser("probe", help="🧪 runtime regression probes: card heights, glyph tofu, fetch-failure residue, hash-cycle DOM growth")
     p_probe.add_argument("kind", choices=_PROBE_KINDS)
@@ -7628,10 +7587,7 @@ def _chrome_parser() -> argparse.ArgumentParser:
     _chrome_runtime_args(p_probe, budget=200)
     p_probe.add_argument("--json", action="store_true")
 
-    p_hdr = sub.add_parser("headers", help="inspect main document HTTP status, protocol, and response headers via CDP")
-    _chrome_target_arg(p_hdr)
-    _chrome_runtime_args(p_hdr, budget=200)
-    p_hdr.add_argument("--json", action="store_true")
+    _chrome_observation_parser(sub, "headers", "inspect main document HTTP status, protocol, and response headers via CDP", budget=200)
 
     p_cov = sub.add_parser("coverage", help="measure live JS and CSS code usage via CDP Profiler and CSS domains")
     _chrome_target_arg(p_cov)
@@ -7689,11 +7645,79 @@ def _chrome_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _chrome_element_lines(info, *, style=False):
+    yield f"matched={info['matched']}"
+    for el in info["elements"]:
+        ident = f"#{el['id']}" if el["id"] else ""
+        if style:
+            detail = " ".join(f"{k}={v}" for k, v in el["computed"].items())
+        else:
+            detail = f"visible={el['visible']} {el['text']!r}"
+        yield f"[{el['index']}] <{el['tag']}{ident}> {detail}"
+
+
+def _chrome_link_lines(info):
+    yield f"total={info['total']} external={info['external_count']}"
+    for item in info["items"]:
+        yield f"[{item['kind']}] {item['url']} ({item['label']})"
+
+
+def _chrome_observation_cli(args, runtime):
+    """One JSON/text output path for the simple, single-page CDP observers."""
+    # Positional and keyword names keep the existing public API calls explicit.
+    # Renderers are lazy: JSON mode must not evaluate the text-only fields.
+    observers = {
+        "console": (chrome_console, (), (), lambda i: (f"[{m['level']}] {m['text']}" for m in i["messages"])),
+        "layout": (chrome_layout, (), ("width", "height"), lambda i:
+                   f"{i['content_size']['width']}x{i['content_size']['height']} overflow={i['horizontal_overflow']} nodes={i['nodes']}"),
+        "a11y": (chrome_a11y, (), ("role", "limit"), lambda i: (f"{n['role']}: {n['name']}" for n in i["nodes"])),
+        "net": (chrome_net, (), (), lambda i:
+                (f"{'FAILED' if r['failed'] else r['status']} {r['method']} {r['url']}" for r in i["requests"])),
+        "security": (chrome_security, (), (), lambda i:
+                     f"{i['security_state']}" + (f" {i['certificate']['protocol']} {i['certificate']['issuer']}" if i["certificate"] else "")),
+        "storage": (chrome_storage, (), (), lambda i:
+                    f"cookies={i['cookie_count']} localStorage={i['local_storage_keys']} sessionStorage={i['session_storage_keys']}"),
+        "query": (chrome_query, ("selector",), ("limit", "width", "height"), _chrome_element_lines),
+        "style": (chrome_style, ("selector",), ("limit", "width", "height"), lambda i: _chrome_element_lines(i, style=True)),
+        "perf": (chrome_perf, (), (), lambda i:
+                 f"dcl={(i.get('navigation') or {}).get('dom_content_loaded_ms')}ms "
+                 f"load={(i.get('navigation') or {}).get('load_event_ms')}ms resources={i['resource_count']} nodes={i['metrics'].get('Nodes')}"),
+        "links": (chrome_links, (), ("kind", "limit"), _chrome_link_lines),
+        "forms": (chrome_forms, (), (), lambda i:
+                  f"forms={i['form_count']} fields={i['field_count']} missing_label={i['missing_label_count']} missing_placeholder={i['missing_placeholder_count']}"),
+        "meta": (chrome_meta, (), (), lambda i:
+                 f"title={i['title']!r} lang={i['lang']!r} metas={len(i['metas'])} headings={len(i['headings'])}"),
+        "media": (chrome_media, (), ("limit",), lambda i:
+                  f"images={i['image_count']} broken={i['broken_count']} missing_alt={i['missing_alt_count']} svg={i['svg_count']} canvas={i['canvas_count']}"),
+        "fonts": (chrome_fonts, (), (), lambda i:
+                  f"faces={i['face_count']} loaded={i['loaded_count']} used={len(i['used_families'])}"),
+        "headers": (chrome_headers, (), (), lambda i:
+                    f"status={i['status']} protocol={i['protocol']} headers={len(i['headers'])}"),
+    }
+    if args.action not in observers:
+        return None
+    function, positional, keywords, render = observers[args.action]
+    options = {key: getattr(args, key) for key in keywords}
+    if args.action == "style":
+        options["props"] = args.prop or None
+    info = function(args.target, *(getattr(args, key) for key in positional), **options, **runtime)
+    if args.json:
+        sys.stdout.write(dumps(info))
+    else:
+        rows = render(info)
+        for line in (rows,) if isinstance(rows, str) else rows:
+            print(line)
+    return int(args.action in ("console", "net") and args.fail_on_error and info["error_count"] > 0)
+
+
 def chrome_cli(argv: list[str]) -> int:
     args = _chrome_parser().parse_args(argv)
     runtime = {key: getattr(args, key) for key in ("budget_ms", "timeout_s", "executable", "no_sandbox")
                if hasattr(args, key)}
     try:
+        observed = _chrome_observation_cli(args, runtime)
+        if observed is not None:
+            return observed
         if args.action == "which":
             info = chrome_which(args.executable)
             if args.json:
@@ -7737,55 +7761,6 @@ def chrome_cli(argv: list[str]) -> int:
             info = chrome_eval(args.target, args.expression, **runtime)
             print(json.dumps(info if args.json else info["value"], ensure_ascii=False, indent=2 if args.json else None))
             return 0
-        if args.action == "console":
-            info = chrome_console(args.target, **runtime)
-            if args.json:
-                sys.stdout.write(dumps(info))
-            else:
-                for msg in info["messages"]:
-                    print(f"[{msg['level']}] {msg['text']}")
-            return 1 if (args.fail_on_error and info["error_count"] > 0) else 0
-        if args.action == "layout":
-            info = chrome_layout(args.target, width=args.width, height=args.height, **runtime)
-            if args.json:
-                sys.stdout.write(dumps(info))
-            else:
-                cs = info["content_size"]
-                print(f"{cs['width']}x{cs['height']} overflow={info['horizontal_overflow']} nodes={info['nodes']}")
-            return 0
-        if args.action == "a11y":
-            info = chrome_a11y(args.target, role=args.role, limit=args.limit, **runtime)
-            if args.json:
-                sys.stdout.write(dumps(info))
-            else:
-                for n in info["nodes"]:
-                    print(f"{n['role']}: {n['name']}")
-            return 0
-        if args.action == "net":
-            info = chrome_net(args.target, **runtime)
-            if args.json:
-                sys.stdout.write(dumps(info))
-            else:
-                for r in info["requests"]:
-                    st = "FAILED" if r["failed"] else r["status"]
-                    print(f"{st} {r['method']} {r['url']}")
-            return 1 if (args.fail_on_error and info["error_count"] > 0) else 0
-        if args.action == "security":
-            info = chrome_security(args.target, **runtime)
-            if args.json:
-                sys.stdout.write(dumps(info))
-            else:
-                cert = info["certificate"]
-                extra = f" {cert['protocol']} {cert['issuer']}" if cert else ""
-                print(f"{info['security_state']}{extra}")
-            return 0
-        if args.action == "storage":
-            info = chrome_storage(args.target, **runtime)
-            if args.json:
-                sys.stdout.write(dumps(info))
-            else:
-                print(f"cookies={info['cookie_count']} localStorage={info['local_storage_keys']} sessionStorage={info['session_storage_keys']}")
-            return 0
         if args.action == "ext":
             info = chrome_ext(args.path)
             if args.json:
@@ -7826,74 +7801,6 @@ def chrome_cli(argv: list[str]) -> int:
                 cs = info["content_size"]
                 print(f"title={info['title']!r} {cs['width']}x{cs['height']} overflow={info['horizontal_overflow']} errors={info['error_count']}")
             return 0
-        if args.action == "query":
-            info = chrome_query(args.target, args.selector, limit=args.limit, width=args.width, height=args.height,
-                                **runtime)
-            if args.json:
-                sys.stdout.write(dumps(info))
-            else:
-                print(f"matched={info['matched']}")
-                for el in info["elements"]:
-                    ident = f"#{el['id']}" if el["id"] else ""
-                    print(f"[{el['index']}] <{el['tag']}{ident}> visible={el['visible']} {el['text']!r}")
-            return 0
-        if args.action == "style":
-            info = chrome_style(args.target, args.selector, props=args.prop or None, limit=args.limit,
-                                width=args.width, height=args.height, **runtime)
-            if args.json:
-                sys.stdout.write(dumps(info))
-            else:
-                print(f"matched={info['matched']}")
-                for el in info["elements"]:
-                    ident = f"#{el['id']}" if el["id"] else ""
-                    props_str = " ".join(f"{k}={v}" for k, v in el["computed"].items())
-                    print(f"[{el['index']}] <{el['tag']}{ident}> {props_str}")
-            return 0
-        if args.action == "perf":
-            info = chrome_perf(args.target, **runtime)
-            if args.json:
-                sys.stdout.write(dumps(info))
-            else:
-                nav = info.get("navigation") or {}
-                print(f"dcl={nav.get('dom_content_loaded_ms')}ms load={nav.get('load_event_ms')}ms resources={info['resource_count']} nodes={info['metrics'].get('Nodes')}")
-            return 0
-        if args.action == "links":
-            info = chrome_links(args.target, kind=args.kind, limit=args.limit, **runtime)
-            if args.json:
-                sys.stdout.write(dumps(info))
-            else:
-                print(f"total={info['total']} external={info['external_count']}")
-                for it in info["items"]:
-                    print(f"[{it['kind']}] {it['url']} ({it['label']})")
-            return 0
-        if args.action == "forms":
-            info = chrome_forms(args.target, **runtime)
-            if args.json:
-                sys.stdout.write(dumps(info))
-            else:
-                print(f"forms={info['form_count']} fields={info['field_count']} missing_label={info['missing_label_count']} missing_placeholder={info['missing_placeholder_count']}")
-            return 0
-        if args.action == "meta":
-            info = chrome_meta(args.target, **runtime)
-            if args.json:
-                sys.stdout.write(dumps(info))
-            else:
-                print(f"title={info['title']!r} lang={info['lang']!r} metas={len(info['metas'])} headings={len(info['headings'])}")
-            return 0
-        if args.action == "media":
-            info = chrome_media(args.target, limit=args.limit, **runtime)
-            if args.json:
-                sys.stdout.write(dumps(info))
-            else:
-                print(f"images={info['image_count']} broken={info['broken_count']} missing_alt={info['missing_alt_count']} svg={info['svg_count']} canvas={info['canvas_count']}")
-            return 0
-        if args.action == "fonts":
-            info = chrome_fonts(args.target, **runtime)
-            if args.json:
-                sys.stdout.write(dumps(info))
-            else:
-                print(f"faces={info['face_count']} loaded={info['loaded_count']} used={len(info['used_families'])}")
-            return 0
         if args.action == "probe":
             info = chrome_probe(args.target, args.kind, selector=args.selector,
                                 glyphs=tuple(args.glyph or ("✕", "☰")), fail_url=args.fail_url, text=args.text,
@@ -7907,13 +7814,6 @@ def chrome_cli(argv: list[str]) -> int:
                            "fetch-failure": lambda: f"injected={len(info.get('injected', []))} residual={info.get('residual_count')}",
                            "hash-cycle": lambda: f"steps={len(info.get('steps', []))} final_delta={info.get('final_delta')}"}
                 print(f"{args.kind}: {summary[args.kind]()}")
-            return 0
-        if args.action == "headers":
-            info = chrome_headers(args.target, **runtime)
-            if args.json:
-                sys.stdout.write(dumps(info))
-            else:
-                print(f"status={info['status']} protocol={info['protocol']} headers={len(info['headers'])}")
             return 0
         if args.action == "coverage":
             info = chrome_coverage(args.target, kind=args.kind, min_js=args.min_js, min_css=args.min_css,
