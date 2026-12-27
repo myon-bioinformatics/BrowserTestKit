@@ -150,6 +150,45 @@ def test_fixture_tour_passes_mobile_audit(browser_name):
 
 
 @pytest.mark.browser
+@pytest.mark.parametrize("browser_name", ["chromium", "webkit"])
+def test_responsive_image_source_observation(browser_name):
+    _skip_unless(browser_name)
+    from playwright.sync_api import sync_playwright
+
+    pixel = "data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw=="
+    cases = [
+        (f'<img src="{pixel}">', False),
+        (f'<img srcset="{pixel} 1x">', False),
+        (f'<picture><source srcset="{pixel}"><img></picture>', False),
+        (f'<img src="" srcset="{pixel} 1x">', False),
+        ('<img>', True),
+        ('<img src="">', True),
+        ('<img srcset="data:image/png,broken 1x">', True),
+        ('<img src="data:image/png,broken">', True),
+    ]
+    with sync_playwright() as runtime:
+        browser = getattr(runtime, browser_name).launch()
+        try:
+            for width in (320, 1280):
+                for theme in ("light", "dark"):
+                    page = browser.new_page(viewport={"width": width, "height": 800},
+                                            color_scheme=theme)
+                    try:
+                        for markup, broken in cases:
+                            page.set_content(
+                                '<style>img{width:8px;height:8px;display:block}</style>' + markup,
+                                wait_until="load")
+                            observed = page.evaluate(tools_probe._OBSERVE)
+                            assert len(observed["broken_images"]) == int(broken), (
+                                width, theme, markup, observed["broken_images"])
+                            assert observed["hidden_image_candidates"] == []
+                    finally:
+                        page.close()
+        finally:
+            browser.close()
+
+
+@pytest.mark.browser
 def test_fixture_discovery_uses_view_declarations_not_nested_hash_links():
     _skip_unless("chromium")
     rec = tools_probe.probe(str(FIXTURE), expected_route_count=len(ROUTES),

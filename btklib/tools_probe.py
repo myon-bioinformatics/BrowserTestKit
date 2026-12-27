@@ -56,8 +56,10 @@ _OBSERVE = """() => {
     title: text(el), scope: scopes.indexOf(el.closest('[data-ui-quiz], section[aria-labelledby], article'))
   })).filter(row => row.title);
   const imageCandidates = [...document.querySelectorAll('img')].filter((el) => {
-    const src = el.getAttribute('src');
-    return !src || !src.trim() || (el.complete && el.naturalWidth === 0);
+    // Same effective-source selection as platform_adapter.view_audit_checkpoint.
+    const source = el.currentSrc || (el.getAttribute('src') || '').trim() ||
+        (el.getAttribute('srcset') || '').trim();
+    return !source || (el.complete && el.naturalWidth === 0);
   }).map((el) => ({src: (el.getAttribute('src') || '').slice(0, 120),
                    natural_width: el.naturalWidth, complete: el.complete,
                    visible: visible(el)}));
