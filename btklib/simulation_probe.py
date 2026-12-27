@@ -122,17 +122,20 @@ def _exact_views(plan, views):
     return _unique_plan(plan) and isinstance(views, dict) and set(views) == set(plan)
 
 
-def _geometry_complete(seen):
+def _geometry_key(seen):
+    """Validate and compare measured rows, not their JSON spelling or order."""
     if seen.get("geometry_truncated") is not False:
-        return False
+        return None
     try:
         rows = json.loads(seen["signature"])
-    except (KeyError, TypeError, ValueError):
-        return False
-    return (isinstance(rows, list) and bool(rows) and len(rows) == seen.get("geometry_total")
+        if (isinstance(rows, list) and bool(rows) and len(rows) == seen.get("geometry_total")
             and all(isinstance(row, list) and len(row) == 5 and isinstance(row[0], str)
                     and all(type(value) in (int, float) and math.isfinite(value)
-                            for value in row[1:]) for row in rows))
+                            for value in row[1:]) for row in rows)):
+            return tuple(sorted(map(tuple, rows)))
+    except (KeyError, TypeError, ValueError, OverflowError):
+        pass
+    return None
 
 
 def judge(record: dict, *, height_tolerance_px: float = HEIGHT_TOLERANCE_PX,
@@ -205,17 +208,20 @@ def judge(record: dict, *, height_tolerance_px: float = HEIGHT_TOLERANCE_PX,
             ok(f"param_rows_in_viewport:{name}", not clipped,
                f"{len(clipped)} of {len(seen['params'])} row(s) clipped")
 
+    signatures = []
     for label, seen in modes.items():
         ok(f"design_mode_switches:{label}", seen["found"] and seen.get("selected") is True
            and seen["overflow_px"] <= mobile_probe.OVERFLOW_TOLERANCE_PX,
            "not found" if not seen["found"] else "not selected" if seen.get("selected") is not True
            else f"overflow {seen['overflow_px']}px")
         if seen["found"]:
-            ok(f"mode_geometry_complete:{label}", _geometry_complete(seen),
+            key = _geometry_key(seen)
+            if key is not None:
+                signatures.append(key)
+            ok(f"mode_geometry_complete:{label}", key is not None,
                "layout geometry must not be empty or truncated")
             ok(f"mode_controls_preserved:{label}", seen.get("controls_preserved") is True,
                "native control state retained (values are not exported)")
-    signatures = [seen["signature"] for seen in modes.values() if seen["found"]]
     if len(signatures) > 1:
         ok("design_modes_differ", len(set(signatures)) == len(signatures),
            f"{len(set(signatures))} distinct measured geometry signature(s) over {len(signatures)} mode(s)")
