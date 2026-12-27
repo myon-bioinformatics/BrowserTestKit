@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>mobile probe fixture</title>
+<style>
+  body { font-family: sans-serif; margin: 16px; }
+  select, input, button { min-height: 44px; font-size: 16px; }
+  #fallback { border: 1px solid #888; padding: 12px; }
+</style>
+</head>
+<body>
+<h1>/ask 相当フィクスチャ</h1>
+<label>工房
+  <select id="workshop">
+    <option>文書生成工房</option>
+    <option>PDF工房</option>
+    <option>シミュレーション工房</option>
+  </select>
+</label>
+<div id="status" role="status">判定中</div>
+<div id="fallback" hidden>
+  <p role="alert">メモリ情報を取得できないため、軽量モデルは使えません。</p>
+  <p>代わりにキーワード検索をお試しください。</p>
+  <label>キーワード <input id="keyword" type="search"></label>
+  <button id="search" type="button">検索する</button>
+  <a href="https://github.com/myon-bioinformatics">GitHub で探す</a>
+</div>
+<script>
+  // The guarded shape /ask needs on iOS Safari: both memory APIs are absent
+  // there, so read them defensively and offer the fallback route instead of
+  // throwing. btklib.mobile_probe forces this branch in every engine.
+  const memoryGb = navigator.deviceMemory
+    ?? (performance.memory ? performance.memory.jsHeapSizeLimit / 2 ** 30 : undefined);
+  if (memoryGb === undefined) {
+    document.getElementById('status').textContent = 'メモリ未観測';
+    document.getElementById('fallback').hidden = false;
+    document.body.dataset.memoryAbsent = 'true';
+  } else {
+    document.getElementById('status').textContent = 'モデル利用可能';
+    document.body.dataset.memoryAbsent = 'false';
+  }
+</script>
+</body>
+</html>
