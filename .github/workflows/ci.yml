@@ -255,6 +255,8 @@ jobs:
           python-version: "3.15"
           activate-environment: true
           enable-cache: true
+          # Only these lanes install the locked browser and Pages groups.
+          cache-suffix: browser-pages
           # Pull requests restore the cache and never write it; only main saves it.
           save-cache: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
           prune-cache: true
@@ -398,6 +400,8 @@ jobs:
           python-version: "3.15"
           activate-environment: true
           enable-cache: true
+          # Only these lanes install the locked browser and Pages groups.
+          cache-suffix: browser-pages
           # Pull requests restore the cache and never write it; only main saves it.
           save-cache: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
           prune-cache: true
