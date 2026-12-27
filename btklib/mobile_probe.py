@@ -15,7 +15,8 @@ fallback route), dropdowns (``<select>``) inside the viewport, and any
     python -m btklib.mobile_probe URL1 URL2 URL3 --select-top-tolerance 8 --json --out tour.json
 
 Touring several pages (the workshops) also records each page's first visible
-dropdown position; ``--select-top-tolerance PX`` fails the tour when the
+dropdown position; optionally select a common control using ``--select-anchor``
+to compare like with like in viewport coordinates. ``--select-top-tolerance PX`` fails the tour when the
 spread of those tops across pages exceeds PX (dropdown placement drift).
 Without it the spread is only reported. One record per target
 (``btk-mobile-probe/1``); a target that fails to load is a failed record, not
@@ -46,7 +47,7 @@ Object.defineProperty(navigator, 'deviceMemory', {value: undefined, configurable
 Object.defineProperty(performance, 'memory', {value: undefined, configurable: true});
 """
 
-_OBSERVE = """() => {
+_OBSERVE = """(anchorSelector) => {
   const visible = (el) => el.checkVisibility({visibilityProperty: true})
     && el.getBoundingClientRect().width > 0 && el.getBoundingClientRect().height > 0;
   const round = (v) => Math.round(v * 100) / 100;
@@ -54,11 +55,36 @@ _OBSERVE = """() => {
     'a[href], button, input:not([type=hidden]), select, textarea, summary, [role=button]')].filter(visible);
   const usable = controls.filter((el) => !el.disabled && el.getAttribute('aria-disabled') !== 'true'
     && !el.closest('[inert]'));
-  const selects = [...document.querySelectorAll('select')].filter(visible).slice(0, 20).map((el) => {
+  const selectNodes = [...document.querySelectorAll('select')].filter(visible);
+  const bounds = el => {
     const r = el.getBoundingClientRect();
-    return {top: round(r.top + scrollY), left: round(r.left), right: round(r.right),
+    return {top: round(r.top + scrollY), viewport_top: round(r.top),
+            left: round(r.left), right: round(r.right),
             width: round(r.width), height: round(r.height), disabled: !!el.disabled};
+  };
+  const selects = selectNodes.map(el => {
+    const row = bounds(el);
+    if (row.left < -1 || row.right > innerWidth + 1) {
+      const offsets = [];
+      for (let parent = el.parentElement; parent; parent = parent.parentElement)
+        offsets.push([parent, parent.scrollLeft, parent.scrollTop]);
+      const x = scrollX, y = scrollY;
+      try {
+        el.scrollIntoView({block:'center', inline:'center', behavior:'instant'});
+        const r = el.getBoundingClientRect();
+        const hit = document.elementFromPoint((r.left+r.right)/2, (r.top+r.bottom)/2);
+        row.after_scroll = {...bounds(el), center_hit: hit === el || el.contains(hit),
+          within_viewport: r.top >= -1 && r.bottom <= innerHeight+1};
+      } finally {
+        for (const [parent,left,top] of offsets) parent.scrollTo({left,top,behavior:'instant'});
+        window.scrollTo({left:x,top:y,behavior:'instant'});
+        row.restored = scrollX === x && scrollY === y &&
+          offsets.every(([parent,left,top])=>parent.scrollLeft===left && parent.scrollTop===top);
+      }
+    }
+    return row;
   });
+  const anchor = anchorSelector ? selectNodes.filter(el => el.matches(anchorSelector)).map(bounds) : [];
   const errorLike = /エラー|error|できません|未対応|unsupported|使えません/i;
   const errors = [...document.querySelectorAll('[role=alert], [class*=error], [id*=error], p, li, div, span')]
     .filter((el) => visible(el) && el.children.length === 0 && errorLike.test(el.textContent || ''))
@@ -70,7 +96,7 @@ _OBSERVE = """() => {
     performance_memory: typeof performance.memory,
     overflow_px: Math.max(0, root.scrollWidth - root.clientWidth),
     controls: controls.length, usable_controls: usable.length,
-    selects, error_texts: errors,
+    selects, anchor, error_texts: errors,
     title: document.title,
     text: (document.body ? document.body.innerText : '').replace(/\\s+/g, ' ').trim(),
   };
@@ -128,10 +154,20 @@ def judge(record: dict) -> list[dict]:
        f"overflow {record['overflow_px']}px")
     ok("fallback_usable", record["usable_controls"] > 0,
        f"{record['usable_controls']} visible enabled control(s) of {record['controls']}")
-    clipped = [s for s in record["selects"] if s["left"] < -OVERFLOW_TOLERANCE_PX
-               or s["right"] > width + OVERFLOW_TOLERANCE_PX]
+    def reachable(s):
+        if s["left"] >= -OVERFLOW_TOLERANCE_PX and s["right"] <= width + OVERFLOW_TOLERANCE_PX:
+            return True
+        after = s.get("after_scroll", {})
+        return (s.get("restored") is True and after.get("center_hit") is True
+                and after.get("within_viewport") is True
+                and after.get("left", -2) >= -OVERFLOW_TOLERANCE_PX
+                and after.get("right", width + 2) <= width + OVERFLOW_TOLERANCE_PX)
+    clipped = [s for s in record["selects"] if not reachable(s)]
     ok("selects_reachable", not clipped,
        f"{len(record['selects'])} visible select(s)" + (f", {len(clipped)} clipped by the viewport" if clipped else ""))
+    if record.get("select_anchor"):
+        anchor = record.get("anchor", [])
+        ok("select_anchor", len(anchor) == 1, f"{len(anchor)} visible matches for {record['select_anchor']!r}")
     missing = [text for text, found in record.get("expect", {}).items() if not found]
     if record.get("expect"):
         ok("expect_text", not missing, "missing: " + ", ".join(missing) if missing else "")
@@ -146,12 +182,21 @@ def compare_tours(records: list[dict]) -> dict:
             tops[record["url"]] = record["selects"][0]["top"]
             lefts[record["url"]] = record["selects"][0]["left"]
     spread = (lambda values: round(max(values) - min(values), 2) if len(values) > 1 else 0.0)
-    return {"select_tops": tops, "select_lefts": lefts,
-            "top_spread_px": spread(list(tops.values())), "left_spread_px": spread(list(lefts.values()))}
+    result = {"select_tops": tops, "select_lefts": lefts,
+              "top_spread_px": spread(list(tops.values())), "left_spread_px": spread(list(lefts.values()))}
+    if any(record.get("select_anchor") for record in records):
+        matches = {r["url"]: r["anchor"][0] for r in records if len(r.get("anchor", [])) == 1}
+        anchor_tops = {url: row["viewport_top"] for url, row in matches.items()}
+        anchor_lefts = {url: row["left"] for url, row in matches.items()}
+        result.update(anchor_tops=anchor_tops, anchor_lefts=anchor_lefts,
+                      anchor_top_spread_px=spread(list(anchor_tops.values())),
+                      anchor_left_spread_px=spread(list(anchor_lefts.values())),
+                      anchor_complete=len(matches) == len(records))
+    return result
 
 
 def probe(targets, *, browser_name: str = "webkit", expect=(), timeout_ms: int = 30000,
-          settle_ms: int = 500) -> list[dict]:
+          settle_ms: int = 500, select_anchor: str | None = None) -> list[dict]:
     """Open every target in the memory-absent iPhone profile; one judged record each, in order."""
     if browser_name not in BROWSERS:
         raise ValueError(f"browser must be one of {BROWSERS}")
@@ -168,7 +213,7 @@ def probe(targets, *, browser_name: str = "webkit", expect=(), timeout_ms: int =
             context.add_init_script(MEMORY_ABSENT_SCRIPT)
             for url in urls:
                 record = {"schema": SCHEMA, "url": url, "browser": browser_name, "device": DEVICE,
-                          "emulation": True, "real_device": False}
+                          "emulation": True, "real_device": False, "select_anchor": select_anchor}
                 page = context.new_page()
                 page_errors, console_errors = [], []
                 page.on("pageerror", lambda exc: page_errors.append(str(exc)[:300]))
@@ -178,7 +223,7 @@ def probe(targets, *, browser_name: str = "webkit", expect=(), timeout_ms: int =
                     record["http_status"] = response.status if response else None
                     if settle_ms:
                         page.wait_for_timeout(settle_ms)   # let an async fallback render before judging
-                    observed = page.evaluate(_OBSERVE)
+                    observed = page.evaluate(_OBSERVE, select_anchor)
                     text = observed.pop("text")
                     record.update(observed)
                     record["expect"] = {wanted: wanted in text for wanted in expect}
@@ -212,8 +257,9 @@ def main(argv=None) -> int:
                         help="engine for the iPhone profile (default webkit, closest to Mobile Safari)")
     parser.add_argument("--expect", action="append", default=[],
                         help="wording that must be visible on every target (repeatable)")
+    parser.add_argument("--select-anchor", help="CSS selector for one shared visible select per target (viewport coordinates)")
     parser.add_argument("--select-top-tolerance", type=float, default=None, metavar="PX",
-                        help="fail when first-dropdown tops spread more than PX across the tour")
+                        help="fail when selected anchor (or first-dropdown) tops spread more than PX")
     parser.add_argument("--timeout-ms", type=int, default=30000)
     parser.add_argument("--settle-ms", type=int, default=500, help="wait after load for an async fallback")
     parser.add_argument("--json", action="store_true", help="print the records as JSON")
@@ -221,12 +267,13 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
     try:
         records = probe(args.targets, browser_name=args.browser, expect=args.expect,
-                        timeout_ms=args.timeout_ms, settle_ms=args.settle_ms)
+                        timeout_ms=args.timeout_ms, settle_ms=args.settle_ms, select_anchor=args.select_anchor)
     except (ValueError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
     tour = compare_tours(records)
-    spread_ok = args.select_top_tolerance is None or tour["top_spread_px"] <= args.select_top_tolerance
+    spread = tour.get("anchor_top_spread_px", tour["top_spread_px"])
+    spread_ok = (args.select_top_tolerance is None or spread <= args.select_top_tolerance) and tour.get("anchor_complete", True)
     document = {"schema": SCHEMA, "records": records, "tour": tour}
     if args.out:
         Path(args.out).write_text(json.dumps(document, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
@@ -238,6 +285,9 @@ def main(argv=None) -> int:
         if len(records) > 1:
             print(f"tour: first-select top spread {tour['top_spread_px']}px, "
                   f"left spread {tour['left_spread_px']}px over {len(tour['select_tops'])} page(s) with a select")
+            if args.select_anchor:
+                print(f"tour: anchor {args.select_anchor!r} viewport top spread {tour['anchor_top_spread_px']}px, "
+                      f"left spread {tour['anchor_left_spread_px']}px over {len(tour['anchor_tops'])}/{len(records)} page(s)")
     return 0 if spread_ok and all(r["status"] == "pass" for r in records) else 1
 
 
