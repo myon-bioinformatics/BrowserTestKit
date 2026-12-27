@@ -216,7 +216,10 @@ def _intentional_scroll(row):
     """Only declared, focusable-by-contract and measured scrollers are allowed."""
     kind = row.get("contract")
     if kind == "clipped-hint":
-        return (row.get("client_width", 2) <= 1 and row.get("client_height", 2) <= 1
+        return (type(row.get("client_width")) is int and 0 <= row["client_width"] <= 1
+                and type(row.get("client_height")) is int and 0 <= row["client_height"] <= 1
+                and type(row.get("scroll_width")) is int
+                and row["scroll_width"] > row["client_width"] + 1
                 and row.get("position") == "absolute"
                 and row.get("clip_path") == "inset(50%)"
                 and row.get("overflow_x") == "hidden")
