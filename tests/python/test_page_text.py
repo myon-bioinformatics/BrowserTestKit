@@ -1125,6 +1125,27 @@ def test_inline_style_attribute_and_quoted_names():
     assert seen == 1 and "Segoe UI" in problems[0][1]
 
 
+@pytest.mark.parametrize("encoded", ["&#x27;", "&#39;", "&apos;", "&quot;", "&#34;"])
+def test_serialized_inline_style_checks_browser_decoded_font_family(encoded):
+    # Actual document-block output from Portfolio #925, not source text.
+    template = '<div style="font-family:{q}{font}{q},Meiryo,sans-serif;font-size:16px"></div>'
+    assert scan(template.format(q=encoded, font="Meiryo")) == (1, [])
+    seen, problems = scan(template.format(q=encoded, font="Arial"))
+    assert seen == 1 and len(problems) == 1 and "Arial" in problems[0][1]
+
+
+def test_decoding_inline_style_does_not_skip_actual_css_or_change_line_numbers():
+    text = ('<style>body{font-family:Arial}</style>\n'
+            '<div style="color:red;\nfont-family:&#x27;Meiryo&#x27;,sans-serif"></div>\n'
+            '<div style="font:16px &quot;Segoe UI&quot;,sans-serif"></div>\n'
+            '<script>Plotly.newPlot("x", [], {font:{family:"Meiryo"}})</script>')
+    seen, problems = scan(text)
+    assert seen == 4
+    assert sorted(line for line, _ in problems) == [1, 4]
+    assert any("Segoe UI" in why for _, why in problems)
+    assert any("Arial" in why for _, why in problems)
+
+
 def test_plotly_family_in_json_and_in_script_text():
     seen, problems = scan('{"layout": {"font": {"family": "Arial"}}} x = {font:{family:\'%s\'}}' % MEIRYO, ".json")
     assert seen == 2 and len(problems) == 1 and "Arial" in problems[0][1]
@@ -1136,6 +1157,21 @@ def test_plotly_call_without_any_figure_family_fails_because_plotly_defaults_to_
     assert len(problems) == 1 and "Open Sans" in problems[0][1]
     ok = "<script>Plotly.newPlot('f', [], {font:{family:'%s'}});</script>" % MEIRYO
     assert scan(ok)[1] == []
+
+
+def test_a_quote_written_as_an_entity_in_a_style_attribute_is_a_quote():
+    """style="font-family:&#x27;Meiryo&#x27;,…" asks for Meiryo: the entity's ";" does not end the value (HTML only)."""
+    assert cf.scan('<div style="font-family:&#x27;Meiryo&#x27;,Meiryo UI,sans-serif;color:red">x</div>', ".html") == (1, [])
+    assert cf.scan('<div style="font-family:&quot;Meiryo&quot;,sans-serif">x</div>', ".html") == (1, [])
+    seen, problems = cf.scan('<div style="font-family:&#39;Courier New&#39;,Meiryo">x</div>', ".html")
+    assert seen == 1 and "courier new" in problems[0][1]
+    assert cf.scan("a{font-family:&#x27;Meiryo&#x27;}", ".css")[1]  # CSS has no entities
+
+
+def test_inline_style_only_is_decoded_not_script_raw_text():
+    assert scan('<div style="font-family:Meir&#121;o,sans-serif"></div>') == (1, [])
+    seen, problems = scan('<script>document.body.style.cssText = "font-family:&#x27;Meiryo&#x27;,Arial";</script>')
+    assert seen == 1 and problems, "script raw text does not decode HTML entities"
 
 
 def test_plotly_json_spec_needs_layout_font_family():
