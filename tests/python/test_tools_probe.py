@@ -266,8 +266,9 @@ def test_declared_scroll_needs_accessibility_and_actual_range():
             "restored": True, "scroll_range": 300}
     seen["child_scrollers"] = [good]
     assert failed_checks(rec) == set()
-    seen["child_scrollers"] = [{**good, "scroll_range": 299.5}]
-    assert failed_checks(rec) == set()
+    for value in (299, 299.5, 300, 300.5, 301):
+        seen["child_scrollers"] = [{**good, "scroll_range": value}]
+        assert failed_checks(rec) == set()
     for missing in ("client_width", "scroll_width", "scroll_range", "tab_index", "aria_label"):
         seen["child_scrollers"] = [{key: value for key, value in good.items() if key != missing}]
         assert failed_checks(rec) == {"no_unintended_child_h_scroll:model-studio"}
@@ -280,6 +281,7 @@ def test_declared_scroll_needs_accessibility_and_actual_range():
                       {"client_width": -1, "scroll_range": 601},
                       {"client_width": True, "scroll_range": 599},
                       {"scroll_width": 300, "scroll_range": 0},
+                      {"scroll_range": 298.99}, {"scroll_range": 301.01}, {"scroll_range": 10**9},
                       {"scroll_range": float("inf")}, {"scroll_range": float("nan")},
                       {"scroll_range": None}, {"scroll_width": "600"}, {"client_width": None},
                       {"tab_index": True}, {"tab_index": None}, {"aria_label": "  "},
@@ -409,7 +411,7 @@ def test_smooth_scroll_contract(tmp_path, browser_name, direction):
                 if row["contract"] == "math"]
         assert len(rows) == 1
         row = rows[0]
-        assert row["scroll_range"] >= row["scroll_width"] - row["client_width"] - 1
+        assert abs(row["scroll_range"] - (row["scroll_width"] - row["client_width"])) <= 1
         assert row["restored"] is True
 
 
@@ -434,5 +436,5 @@ def test_horizontal_scroll_waiver_does_not_hide_vertical_clipping(tmp_path, brow
         assert row["overflow_y"] == overflow
         assert (row["scroll_height"] > row["client_height"]) is tall
         assert row["restored"] is True
-        assert row["scroll_range"] >= row["scroll_width"] - row["client_width"] - 1
+        assert abs(row["scroll_range"] - (row["scroll_width"] - row["client_width"])) <= 1
         assert (f"no_unintended_child_h_scroll:{route}" in failures) is (overflow == "hidden" and tall)

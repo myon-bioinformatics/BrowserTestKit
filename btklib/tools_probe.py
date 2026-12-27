@@ -239,7 +239,8 @@ def _intentional_scroll(row):
             and type(row.get("tab_index")) is int and row["tab_index"] >= 0
             and row.get("restored") is True
             and type(row.get("scroll_range")) in (int, float)
-            and row["scroll_width"] - row["client_width"] - 1 <= row["scroll_range"] < float("inf"))
+            and row["scroll_width"] - row["client_width"] - 1 <= row["scroll_range"]
+            <= row["scroll_width"] - row["client_width"] + 1)
 
 
 def judge(record: dict) -> list[dict]:
