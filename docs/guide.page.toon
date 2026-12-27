@@ -35,7 +35,7 @@ blocks[3]:
                   - title: 🔎 共有している JS を探す
                     note: ブラウザを使わずに動きます。
                     blocks[1]{type,text}:
-                      output,$ python -S btk.py js-search project-a --shared-with project-b --shared-with project-c
+                      output,$ python -S -m btklib.js_search project-a --shared-with project-b --shared-with project-c
                   - title: 📏 領域を測る
                     note: 定規・三角定規・コンパス・分度器を実ページに重ね、ドラッグして CSS ピクセルと角度を読みます。透過した撮影から同じ色の領域もなぞります。長さや IoU だけではクリックできることは決まりません。
                     blocks[1]{type,text}:

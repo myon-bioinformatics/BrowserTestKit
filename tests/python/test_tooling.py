@@ -1,4 +1,4 @@
-"""Repository contracts: workflows, vendor CI, btk fetch/plan and python -m entry points (lock bytes, action and parent pins: test_fleet.py)."""
+"""Repository contracts: workflows, vendor CI, btklib archive_fetch/install_plan/pw_test and python -m entry points (lock bytes, action and parent pins: test_fleet.py)."""
 
 import ast
 import base64
@@ -24,6 +24,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
 import btk
+from btklib import archive_fetch, install_plan, pw_test
 from btklib.vendor_sources import cli_args
 import fleet_check
 
@@ -691,8 +692,8 @@ def test_node_setup_checks_selected_receipt_before_installing(tmp_path, monkeypa
     assert not (tmp_path / 'node_modules').is_symlink()
 
 
-# ═══ · btk fetch ═════════════════════════════════════════════════════════════════════════════════════════
-# btk fetch: integrity first, then only the named members; no traversal; fixed host list.
+# ═══ · archive_fetch ═════════════════════════════════════════════════════════════════════════════════════════
+# btklib.archive_fetch: integrity first, then only the named members; no traversal; fixed host list.
 
 def make_archive(path: Path, members: dict) -> bytes:
     buffer = io.BytesIO()
@@ -717,7 +718,7 @@ def test_extracts_only_the_named_member_and_keeps_it_executable(tmp_path):
         "package/bin/node": (b"#!/bin/sh\necho v24\n", 0o755),
         "package/README": (b"not needed", 0o644),
     })
-    result = btk.fetch_members(str(archive), sri(data), ["package/bin/node"], str(tmp_path / "out"))
+    result = archive_fetch.fetch_members(str(archive), sri(data), ["package/bin/node"], str(tmp_path / "out"))
     assert result["ok"] is True
     extracted = tmp_path / "out" / "package" / "bin" / "node"
     assert extracted.read_bytes() == b"#!/bin/sh\necho v24\n"
@@ -729,34 +730,34 @@ def test_integrity_mismatch_extracts_nothing(tmp_path):
     archive = tmp_path / "pkg.tgz"
     make_archive(archive, {"package/bin/node": (b"x", 0o755)})
     wrong = "sha256-" + base64.b64encode(b"0" * 32).decode()
-    with pytest.raises(btk.FetchError, match="integrity"):
-        btk.fetch_members(str(archive), wrong, ["package/bin/node"], str(tmp_path / "out"))
+    with pytest.raises(archive_fetch.FetchError, match="integrity"):
+        archive_fetch.fetch_members(str(archive), wrong, ["package/bin/node"], str(tmp_path / "out"))
     assert not (tmp_path / "out").exists()
 
 
 def test_missing_member_and_traversal_are_refused(tmp_path):
     archive = tmp_path / "pkg.tgz"
     data = make_archive(archive, {"package/bin/node": (b"x", 0o755)})
-    with pytest.raises(btk.FetchError, match="not found"):
-        btk.fetch_members(str(archive), sri(data), ["package/bin/npm"], str(tmp_path / "out"))
-    with pytest.raises(btk.FetchError, match="plain relative"):
-        btk.fetch_members(str(archive), sri(data), ["../escape"], str(tmp_path / "out"))
-    with pytest.raises(btk.FetchError, match="plain relative"):
-        btk.fetch_members(str(archive), sri(data), ["/etc/passwd"], str(tmp_path / "out"))
+    with pytest.raises(archive_fetch.FetchError, match="not found"):
+        archive_fetch.fetch_members(str(archive), sri(data), ["package/bin/npm"], str(tmp_path / "out"))
+    with pytest.raises(archive_fetch.FetchError, match="plain relative"):
+        archive_fetch.fetch_members(str(archive), sri(data), ["../escape"], str(tmp_path / "out"))
+    with pytest.raises(archive_fetch.FetchError, match="plain relative"):
+        archive_fetch.fetch_members(str(archive), sri(data), ["/etc/passwd"], str(tmp_path / "out"))
 
 
 def test_hosts_outside_the_allowlist_are_refused():
-    with pytest.raises(btk.FetchError, match="not allowed"):
-        btk.read_archive("https://example.com/pkg.tgz")
-    with pytest.raises(btk.FetchError):
-        btk.read_archive("http://registry.npmjs.org/pkg.tgz")
+    with pytest.raises(archive_fetch.FetchError, match="not allowed"):
+        archive_fetch.read_archive("https://example.com/pkg.tgz")
+    with pytest.raises(archive_fetch.FetchError):
+        archive_fetch.read_archive("http://registry.npmjs.org/pkg.tgz")
 
 
 def test_integrity_formats_are_parsed_or_refused():
-    assert btk.parse_integrity("sha256-" + base64.b64encode(b"a" * 32).decode())[0] == "sha256"
-    assert btk.parse_integrity("ab" * 32)[0] == "sha256"
-    with pytest.raises(btk.FetchError):
-        btk.parse_integrity("md5-abc")
+    assert archive_fetch.parse_integrity("sha256-" + base64.b64encode(b"a" * 32).decode())[0] == "sha256"
+    assert archive_fetch.parse_integrity("ab" * 32)[0] == "sha256"
+    with pytest.raises(archive_fetch.FetchError):
+        archive_fetch.parse_integrity("md5-abc")
 
 
 def test_a_named_part_from_the_lock_file_resolves_source_integrity_and_member(tmp_path):
@@ -767,19 +768,19 @@ def test_a_named_part_from_the_lock_file_resolves_source_integrity_and_member(tm
         "node": {"source": str(archive), "integrity": sri(data), "member": "package/bin/node"},
         "chromium": {"source": "environment", "integrity": None, "member": None},
     }}), encoding="utf-8")
-    args = btk.fetch_parser().parse_args([
+    args = archive_fetch.fetch_parser().parse_args([
         "--lock", str(lock), "--part", "node", "--dest", str(tmp_path / "out")])
-    source, integrity, members = btk.resolve(args)
-    result = btk.fetch_members(source, integrity, members, str(tmp_path / "out"))
+    source, integrity, members = archive_fetch.resolve(args)
+    result = archive_fetch.fetch_members(source, integrity, members, str(tmp_path / "out"))
     assert result["ok"] and (tmp_path / "out" / "package" / "bin" / "node").exists()
-    with pytest.raises(btk.FetchError, match="cannot be fetched"):
-        btk.load_part(str(lock), "chromium")
-    with pytest.raises(btk.FetchError, match="no part named"):
-        btk.load_part(str(lock), "firefox")
+    with pytest.raises(archive_fetch.FetchError, match="cannot be fetched"):
+        archive_fetch.load_part(str(lock), "chromium")
+    with pytest.raises(archive_fetch.FetchError, match="no part named"):
+        archive_fetch.load_part(str(lock), "firefox")
 
 
-# ═══ · btk plan ══════════════════════════════════════════════════════════════════════════════════════════
-# btk plan: per-job install recommendation from configs and later commands.
+# ═══ · install_plan ══════════════════════════════════════════════════════════════════════════════════════════
+# btklib.install_plan: per-job install recommendation from configs and later commands.
 
 spec = importlib.util.spec_from_file_location("btk", ROOT / "btk.py")
 pip = importlib.util.module_from_spec(spec)
@@ -810,7 +811,7 @@ def repo(tmp_path, config):
 
 
 def test_channel_chromium_needs_full_build_only_where_the_config_is_used(tmp_path):
-    rows = pip.plan(str(repo(tmp_path, "use: { channel: 'chromium' }, projects: [{ use: devices['Desktop Chrome'] }]")))
+    rows = install_plan.plan(str(repo(tmp_path, "use: { channel: 'chromium' }, projects: [{ use: devices['Desktop Chrome'] }]")))
     by_line = {where: (state, text) for state, where, text in rows if state != "warn"}
     assert by_line[".github/workflows/ci.yml:5"] == ("suggest", "add --no-shell (playwright.config.js uses channel 'chromium')")
     assert by_line[".github/workflows/ci.yml:9"][0] == "ok"
@@ -842,7 +843,7 @@ jobs:
 def test_headed_and_headless_chromium_keep_both_builds(tmp_path):
     root = repo(tmp_path, "projects: [{ name: 'chromium' }, { name: 'firefox' }, { name: 'webkit' }]")
     (root / ".github" / "workflows" / "ci.yml").write_text(MIXED)
-    by_line = {where: (state, text) for state, where, text in pip.plan(str(root)) if state != "warn"}
+    by_line = {where: (state, text) for state, where, text in install_plan.plan(str(root)) if state != "warn"}
     assert by_line[".github/workflows/ci.yml:5"] == ("ok", "full + shell (job uses both the full build and the shell)")
     assert by_line[".github/workflows/ci.yml:13"] == ("suggest", "add --no-shell (job runs --headed)")
     assert by_line[".github/workflows/ci.yml:17"] == ("ok", "--no-shell (job runs --headed)")
@@ -851,7 +852,7 @@ def test_headed_and_headless_chromium_keep_both_builds(tmp_path):
 def test_platform_matrix_keeps_the_unflagged_install(capsys):
     workflow = (ROOT / ".github" / "workflows" / "platform-matrix.yml").read_text()
     install = "python -m playwright install chromium firefox webkit"
-    assert pip.plan_cli([str(ROOT)]) == 0
+    assert install_plan.plan_cli([str(ROOT)]) == 0
     out = capsys.readouterr().out
     install_line = next(i for i, line in enumerate(workflow.splitlines(), 1) if install in line)
     assert f"platform-matrix.yml:{install_line} full + shell (job uses both the full build and the shell)" in out
@@ -860,20 +861,20 @@ def test_platform_matrix_keeps_the_unflagged_install(capsys):
 
 def test_headless_config_suggests_only_shell_and_cli(tmp_path, capsys):
     root = repo(tmp_path, "projects: [{ name: 'chromium' }, { name: 'firefox' }]")
-    rows = pip.plan(str(root))
+    rows = install_plan.plan(str(root))
     assert rows[0] == ("suggest", ".github/workflows/ci.yml:5", "add --only-shell (job runs headless only)")
-    assert pip.plan_cli([str(root)]) == 1
-    assert pip.plan_cli([str(tmp_path / "nope")]) == 2
+    assert install_plan.plan_cli([str(root)]) == 1
+    assert install_plan.plan_cli([str(tmp_path / "nope")]) == 2
     empty = tmp_path / "empty"
     empty.mkdir()
-    assert pip.plan_cli([str(empty)]) == 0 and "no playwright install lines" in capsys.readouterr().out
+    assert install_plan.plan_cli([str(empty)]) == 0 and "no playwright install lines" in capsys.readouterr().out
 
 
 def test_install_deps_is_not_a_browser_install():
     """`playwright install-deps` installs system libraries; it must not be planned as a browser install."""
-    assert pip.INSTALL.search("npx playwright install-deps --dry-run chromium firefox webkit") is None
-    assert pip.INSTALL.search("npx playwright install-deps chromium firefox webkit") is None
-    match = pip.INSTALL.search("npx playwright install --only-shell chromium")
+    assert install_plan.INSTALL.search("npx playwright install-deps --dry-run chromium firefox webkit") is None
+    assert install_plan.INSTALL.search("npx playwright install-deps chromium firefox webkit") is None
+    match = install_plan.INSTALL.search("npx playwright install --only-shell chromium")
     assert match is not None and match.group(1).split() == ["--only-shell", "chromium"]
 
 
@@ -893,18 +894,18 @@ def _pw_test_repository(tmp_path, exit_code=0):
 def test_pw_test_runs_the_repository_config_through_a_bridge_and_keeps_a_short_receipt(tmp_path, capsys):
     root, browser = _pw_test_repository(tmp_path, exit_code=1)
     base = ["--root", str(root), "--node", sys.executable, "--browser", str(browser)]
-    assert btk.main(["pw-test", *base, "--dry-run", "tests/a.spec.js"]) == 0
+    assert pw_test.pw_test_cli([*base, "--dry-run", "tests/a.spec.js"]) == 0
     plan = json.loads(capsys.readouterr().out)
     assert plan["schema"] == "btk-pw-test/1" and plan["browser"] == {"source": "explicit", "path": str(browser.resolve())}
     assert plan["command"][1:3] == [str(root / "node_modules/@playwright/test/cli.js"), "test"]
     assert plan["command"][-2:] == ["tests/a.spec.js", "--reporter=line"] and plan["cwd"] == str(root)
-    assert btk.main(["pw-test", *base, "tests/a.spec.js"]) == 1                                   # the run's own exit code
+    assert pw_test.pw_test_cli([*base, "tests/a.spec.js"]) == 1                                   # the run's own exit code
     receipt = json.loads(capsys.readouterr().out)
     assert receipt["exit_code"] == 1 and receipt["timed_out"] is False
     assert receipt["lines"] == ["  3 passed (1.0s)", "  1 failed"]                                # the result lines only
-    assert btk.main(["pw-test", *base, "--limit", "1"]) == 1
+    assert pw_test.pw_test_cli([*base, "--limit", "1"]) == 1
     assert json.loads(capsys.readouterr().out)["lines"] == ["  3 passed (1.0s)"]
-    bridge = btk.PW_TEST_BRIDGE % json.dumps({"config": str(root / "playwright.config.js"), "browser": str(browser)})
+    bridge = pw_test.PW_TEST_BRIDGE % json.dumps({"config": str(root / "playwright.config.js"), "browser": str(browser)})
     assert "next.launchOptions.executablePath = o.browser" in bridge and "delete next.channel" in bridge and str(browser) in bridge
 
 
@@ -912,15 +913,15 @@ def test_pw_test_reports_timeout_missing_node_and_usage_errors(tmp_path, capsys)
     root, browser = _pw_test_repository(tmp_path)
     (root / "node_modules/@playwright/test/cli.js").write_text("import time\ntime.sleep(30)\n", encoding="utf-8")
     base = ["--root", str(root), "--browser", str(browser)]
-    assert btk.main(["pw-test", *base, "--node", sys.executable, "--timeout", "0.5"]) == 124
+    assert pw_test.pw_test_cli([*base, "--node", sys.executable, "--timeout", "0.5"]) == 124
     assert json.loads(capsys.readouterr().out)["timed_out"] is True
-    assert btk.main(["pw-test", *base, "--node", str(tmp_path / "no-such-node")]) == 127
+    assert pw_test.pw_test_cli([*base, "--node", str(tmp_path / "no-such-node")]) == 127
     assert "error" in json.loads(capsys.readouterr().out)
     for bad in (["--root", str(tmp_path)], [*base, "--timeout", "0"], ["--root", str(root), "--browser", str(tmp_path / "missing")]):
         with pytest.raises(SystemExit) as stop:
-            btk.main(["pw-test", *bad])
+            pw_test.pw_test_cli(bad)
         assert stop.value.code == 2
-    assert "pw-test" in btk.COMMANDS
+    assert "pw-test" not in btk.COMMANDS
 
 
 def test_find_browser_uses_a_build_already_on_disk(tmp_path):
@@ -1006,7 +1007,7 @@ def test_pw_test_bridge_preserves_engines_and_project_relative_paths(tmp_path):
     }
     config.write_text("module.exports = " + json.dumps(original), encoding="utf-8")
     bridge = tmp_path / "bridge.cjs"  # deliberately not beside the original config
-    bridge.write_text(btk.PW_TEST_BRIDGE % json.dumps({"config": str(config), "browser": "/fallback/chromium"}), encoding="utf-8")
+    bridge.write_text(pw_test.PW_TEST_BRIDGE % json.dumps({"config": str(config), "browser": "/fallback/chromium"}), encoding="utf-8")
     output = subprocess.run([node, "-e", "console.log(JSON.stringify(require(process.argv[1])))", str(bridge)],
                             check=True, capture_output=True, text=True)
     actual = json.loads(output.stdout)
