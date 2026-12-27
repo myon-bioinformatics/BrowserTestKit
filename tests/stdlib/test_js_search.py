@@ -9,7 +9,7 @@ TOOLS = Path(__file__).resolve().parents[2]
 if str(TOOLS) not in sys.path:
     sys.path.insert(0, str(TOOLS))
 from btklib.vendor_sources import cli_args
-from btk import js_search
+from btklib.js_search import js_search
 
 
 class JSSearchTests(unittest.TestCase):
@@ -56,15 +56,15 @@ class JSSearchTests(unittest.TestCase):
                 (root / folder).mkdir()
                 for name in ("a.js", "b.cjs"):
                     (root / folder / name).write_text("hello", encoding="utf-8")
-            done = cli_args.run_cli(TOOLS / "btk.py", "js-search", directory,
-                                    "--limit", "1", python_options=("-S",))
+            done = cli_args.run_cli("btklib.js_search", directory,
+                                    "--limit", "1", python_options=("-S", "-m"))
             self.assertEqual(done.returncode, 0, done.stderr)
             report = json.loads(done.stdout)
             self.assertEqual(report["counts"]["files"], 2)
             self.assertEqual(report["files"], [{"path": "dist/a.js", "bytes": 5}])
 
     def test_shared_external_urls_across_projects(self):
-        from btk import shared_js
+        from btklib.js_search import shared_js
 
         with tempfile.TemporaryDirectory() as directory:
             a, b, c = (Path(directory, name) for name in "abc")
@@ -89,7 +89,7 @@ class JSSearchTests(unittest.TestCase):
             self.assertEqual(item["projects"][str(a)], {"count": 2, "locations": [
                 {"path": "index.html", "line": 5, "kind": "modulepreload"}]})
             self.assertEqual(item["projects"][str(b)]["locations"][0]["kind"], "dynamic-import")
-            command = [sys.executable, "-S", str(TOOLS / "btk.py"), "js-search", str(a),
+            command = [sys.executable, "-S", "-m", "btklib.js_search", str(a),
                        "lib@", "--shared-with", str(b), "--shared-with", str(c)]
             self.assertEqual(json.loads(subprocess.check_output(command))["shared_count"], 1)
             for other in (a, a.parent):

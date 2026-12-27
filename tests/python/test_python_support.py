@@ -158,7 +158,8 @@ def test_removed_shared_tools_are_not_reintroduced_by_layout_migration():
 
 # Only the root single-file module and btklib package are distributed.
 # check_png, check_evidence, check_capture_evidence, write_capture_evidence, probe_capture_rejections, page_inspect
-# and pw_install_plan are btk.py now (check-png, ..., observe, plan): their files were removed on purpose.
+# are btk.py now (check-png, ..., observe): their files were removed on purpose. fetch/plan/js-search/pw-test
+# live in btklib (archive_fetch, install_plan, js_search, pw_test) since #447.
 SPECIALISTS = ('app_comparison app_digest btk_events evidence_board image_backend image_diff jsonl_digest '
           'mirror_check page_text platform_adapter platform_probe pytest_btk_events terminal_browser').split()
 
