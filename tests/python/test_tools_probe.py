@@ -240,3 +240,39 @@ def test_declared_but_noninteractive_scroll_is_not_accepted():
     assert rec["status"] == "fail"
     for route in ROUTES:
         assert f"no_unintended_child_h_scroll:{route}" in failed_checks(rec)
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize("browser_name", ["chromium", "webkit"])
+@pytest.mark.parametrize("attrs,overflow,wide,expected", [
+    ("", "auto", True, "unintended"),
+    ("data-ui-math-scroll", "auto", True, "math"),
+    ("data-ui-scroll", "hidden", True, "unintended"),
+    ("", "auto", False, "absent"),
+])
+def test_scroll_discovery_survives_class_rename(tmp_path, browser_name, attrs, overflow, wide, expected):
+    _skip_unless(browser_name)
+    source = FIXTURE.read_text(encoding="utf-8")
+    source = source.replace('class="ui-math-scroll"',
+                            f'class="renamed-box" {attrs} style="overflow-x:{overflow};max-width:100%"')
+    if not wide:
+        source = source.replace("min-width:600px", "min-width:120px")
+    target = tmp_path / "tools.html"
+    target.write_text(source, encoding="utf-8")
+    rec = tools_probe.probe(str(target), routes=tuple(ROUTES),
+                            browser_name=browser_name, settle_ms=0)
+    failures = {c["name"] for c in rec["checks"] if not c["ok"]}
+    for route in ROUTES:
+        rows = [row for row in rec["views"][route]["child_scrollers"]
+                if row["selector"] == "div.renamed-box"]
+        check = f"no_unintended_child_h_scroll:{route}"
+        if expected == "absent":
+            assert rows == []
+            assert check not in failures
+        else:
+            assert len(rows) == 1
+            assert rows[0]["scroll_width"] > rows[0]["client_width"]
+            assert (check in failures) == (expected == "unintended")
+            if expected == "math":
+                assert rows[0]["contract"] == "math"
+                assert rows[0]["restored"] is True
