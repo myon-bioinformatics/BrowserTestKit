@@ -137,3 +137,48 @@ def test_unguarded_memory_read_and_overflow_fail(tmp_path):
     (rec,) = mobile_probe.probe([str(broken)], browser_name="chromium")
     assert rec["status"] == "fail"
     assert {"no_page_errors", "no_horizontal_overflow", "fallback_usable"} <= failed_checks(rec)
+
+
+
+def test_scrollable_select_needs_full_geometry_hit_and_restoration():
+    row = {"top": 80.0, "left": 700.0, "right": 940.0, "width": 240.0, "height": 40.0,
+           "disabled": False, "restored": True,
+           "after_scroll": {"left": 90.0, "right": 330.0, "center_hit": True, "within_viewport": True}}
+    assert failed_checks(record(selects=[row])) == set()
+    for after in ({"left": -3}, {"right": 400}, {"center_hit": False}, {"within_viewport": False}):
+        assert "selects_reachable" in failed_checks(record(selects=[{**row, "after_scroll": {**row["after_scroll"], **after}}]))
+    assert "selects_reachable" in failed_checks(record(selects=[{**row, "restored": False}]))
+
+
+def test_anchor_compares_same_control_and_requires_one_match_per_target():
+    a = record(url="a", select_anchor="#door", anchor=[{"viewport_top": 604, "left": 16}])
+    b = record(url="b", select_anchor="#door", anchor=[{"viewport_top": 608, "left": 16}])
+    tour = mobile_probe.compare_tours([a,b])
+    assert tour["anchor_complete"] and tour["anchor_top_spread_px"] == 4
+    b["anchor"] = []
+    assert "select_anchor" in failed_checks(b)
+    assert not mobile_probe.compare_tours([a,b])["anchor_complete"]
+    b["anchor"] = [{"viewport_top": 608, "left": 16}] * 2
+    assert "select_anchor" in failed_checks(b)
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize("browser_name", ["chromium", "webkit"])
+def test_scrolled_card_select_is_reachable_but_fixed_offscreen_select_is_not(tmp_path,browser_name):
+    _skip_unless(browser_name)
+    page = tmp_path / "cards.html"
+    page.write_text(
+        '<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1">'
+        '<div style="width:300px;overflow:auto"><div style="width:1000px">'
+        '<select style="margin-left:650px"><option>card</option></select></div></div>'
+        '<select id="door"><option>workshop</option></select>',
+        encoding="utf-8")
+    (rec,) = mobile_probe.probe([str(page)], browser_name=browser_name, select_anchor="#door", settle_ms=0)
+    assert rec["status"] == "pass", rec["checks"]
+    assert rec["selects"][0]["left"] > 390 and rec["selects"][0]["after_scroll"]["center_hit"]
+    assert rec["selects"][0]["restored"] and len(rec["anchor"])==1
+    page.write_text('<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1">'
+                    '<select style="position:fixed;left:650px"><option>inaccessible</option></select>'
+                    '<select id="door"><option>workshop</option></select>', encoding="utf-8")
+    (rec,) = mobile_probe.probe([str(page)], browser_name=browser_name, select_anchor="#door", settle_ms=0)
+    assert "selects_reachable" in failed_checks(rec)

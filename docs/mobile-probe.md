@@ -38,7 +38,13 @@ python -m btklib.mobile_probe \
 
 The tour records each page's first visible dropdown position and reports the
 spread of tops/lefts across pages; `--select-top-tolerance PX` turns that
-spread into a gate (dropdown placement drift). Per page, overflow, clipped
+spread into a gate (dropdown placement drift). For a named shared dropdown,
+`--select-anchor '[data-door-select]'` requires exactly one visible match
+on every target and compares its viewport top/left; the original first-select
+positions remain recorded separately. A select initially beyond the horizontal
+viewport is only reachable when normal scrolling brings it fully into view,
+its center hit is the select, and the original scroll offsets restore. Per
+page, overflow, clipped
 dropdowns, disabled/usable control counts and page errors are in the record,
 so a 見切れ or 操作不能 page is named rather than averaged away.
 
