@@ -53,21 +53,48 @@ _OBSERVE = """(known) => {
     .filter((el) => known.some((name) => text(el).includes(name)));
   const categories = buttons.map((el) => ({name: el.dataset.category || text(el),
                                            text: text(el), ...rect(el)}));
-  const paramNodes = [...document.querySelectorAll(
+  const paramCandidates = [...document.querySelectorAll(
       '[data-param], label:has(> input), label:has(> select), label:has(> textarea)')].filter(visible);
-  const params = paramNodes.slice(0, 40).map((el) => ({label: text(el).slice(0, 60), ...rect(el)}));
+  // A wrapping label and its own tagged control are one visual row. Keep
+  // separately tagged controls (including extra controls inside a label).
+  const paramSet = new Set(paramCandidates);
+  const wrappingLabel = el => {
+    const parent = el.closest('label');
+    return parent && parent !== el && parent.control === el && paramSet.has(parent) ? parent : null;
+  };
+  const paramNodes = paramCandidates.filter(el => !wrappingLabel(el));
+  const paramRect = el => {
+    const r = rect(el), control = el.tagName === 'LABEL' && el.control;
+    if (!control || !visible(control) || !el.contains(control)
+        || (paramSet.has(control) && wrappingLabel(control) !== el)) return r;
+    // Preserve overflow evidence even when the wrapping label, not its
+    // associated control, is the only tagged/fallback parameter candidate.
+    const c = rect(control), top = Math.min(r.top, c.top), left = Math.min(r.left, c.left),
+          right = Math.max(r.right, c.right), bottom = Math.max(r.bottom, c.bottom);
+    return {top, left, right, bottom, width: round(right - left), height: round(bottom - top)};
+  };
+  const params = paramNodes.slice(0, 40).map((el) => ({label: text(el).slice(0, 60), ...paramRect(el)}));
   const layoutNodes = [...document.querySelectorAll('main h1,main h2,main h3,[data-ui-design-region]')].filter(visible);
   // Only coordinates and stable identifiers; CSS class or label text alone
   // must not manufacture a different layout.
   const layout = [...layoutNodes.slice(0, 40), ...paramNodes.slice(0, 40)].map(el => {
-    const r = rect(el);
+    const r = paramSet.has(el) ? paramRect(el) : rect(el);
     return [el.id || el.getAttribute('data-ui-design-region') || el.parentElement?.id || el.tagName,
             r.top, r.left, r.width, r.height];
   });
-  const chromeOf = (el) => el && visible(el) ? {...rect(el),
+  const chromeOf = (el, source) => el && visible(el) ? {...rect(el), source,
       font_family: getComputedStyle(el).fontFamily, font_size: getComputedStyle(el).fontSize} : null;
-  const header = chromeOf(document.querySelector('header, [role=banner]'));
-  const dock = chromeOf(document.querySelector('[data-dock], nav, footer'));
+  // Shared providers declare their actual chrome independently of HTML tag.
+  // A home-only site title or content navigation is not the common component.
+  const pickChrome = selectors => {
+    for (const selector of selectors) {
+      const el = document.querySelector(selector);
+      if (el) return chromeOf(el, selector);
+    }
+    return null;
+  };
+  const header = pickChrome(['[data-ui-chrome]', 'header, [role=banner]']);
+  const dock = pickChrome(['[data-ui-door]', '[data-dock]', 'nav, footer']);
   const bodyStyle = getComputedStyle(document.body);
   const headings = [...document.querySelectorAll('h1, h2, h3')].filter(visible).map(text).slice(0, 12);
   const root = document.documentElement;
@@ -107,8 +134,11 @@ def compare_chrome(home: dict, page: dict, tolerance_px: float = CHROME_TOLERANC
         mine, theirs = home.get(part), page.get(part)
         if bool(mine) != bool(theirs):
             diffs.append(f"{part} present on {'home only' if mine else 'page only'}")
-        elif mine and abs(mine["height"] - theirs["height"]) > tolerance_px:
-            diffs.append(f"{part} height home={mine['height']}px page={theirs['height']}px")
+        elif mine:
+            if mine.get("source") and theirs.get("source") and mine["source"] != theirs["source"]:
+                diffs.append(f"{part} source home={mine['source']!r} page={theirs['source']!r}")
+            if abs(mine["height"] - theirs["height"]) > tolerance_px:
+                diffs.append(f"{part} height home={mine['height']}px page={theirs['height']}px")
     return diffs
 
 
@@ -254,9 +284,7 @@ def _category_selection(page, label, timeout_ms):
         return False, False
 
 
-def _mode_selection(page, label, timeout_ms):
-    # Real workshop uses a native select, while some fixtures use menu buttons.
-    # The same explicit selected-state contract applies to both.
+def _native_mode_selection(page, label, timeout_ms):
     for select in page.locator("select:visible").all():
         options = select.locator("option").filter(has_text=label)
         if options.count() == 1 and options.inner_text().strip() == label:
@@ -265,7 +293,19 @@ def _mode_selection(page, label, timeout_ms):
                 return True, select.locator("option:checked").inner_text().strip() == label
             except Exception:
                 return False, False
+    return None
+
+
+def _mode_selection(page, label, timeout_ms):
+    # The same explicit selected-state contract applies to a native selector
+    # whether already visible or first revealed by the settings disclosure.
+    selected = _native_mode_selection(page, label, timeout_ms)
+    if selected is not None:
+        return selected
     _click_text(page, "⚙", "button, summary, [role=button]", timeout_ms)
+    selected = _native_mode_selection(page, label, timeout_ms)
+    if selected is not None:
+        return selected
     target = page.locator("button:visible, label:visible, [role=radio]:visible, [role=option]:visible, [role=menuitem]:visible").filter(has_text=label)
     if target.count() != 1:
         return False, False

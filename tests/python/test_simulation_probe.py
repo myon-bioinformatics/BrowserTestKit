@@ -217,3 +217,103 @@ def test_fixture_state_changes_are_required(fault, expected):
                                  browser_name="chromium", settle_ms=0)
     assert rec["status"] == "fail", rec["checks"]
     assert expected in {c["name"] for c in rec["checks"] if not c["ok"]}
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize("browser_name", ["chromium", "webkit"])
+def test_observe_wrapped_controls_once_and_keep_overflow(browser_name):
+    _skip_unless(browser_name)
+    from playwright.sync_api import sync_playwright
+    with sync_playwright() as pw:
+        browser = getattr(pw, browser_name).launch()
+        try:
+            page = browser.new_page()
+            # Root overflow alone does not expose a locally clipped control.
+            # For all widths/themes, the fallback label and a tagged pair
+            # must retain the actual control boundary without counting twice.
+            for width in (320, 1280):
+                page.set_viewport_size({"width": width, "height": 400})
+                for theme in ("light", "dark"):
+                    page.emulate_media(color_scheme=theme)
+                    for tagged in (False, True):
+                        for oversized in (False, True):
+                            control_width = width + 20 if oversized else 80
+                            marker = 'data-param="two"' if tagged else ''
+                            page.set_content(f"""<style>
+                                body {{margin:0}} main {{display:grid;gap:12px;width:100%;overflow:hidden}}
+                                label {{display:block;width:100px;height:36px}}
+                                input {{display:block;width:80px;height:16px;box-sizing:border-box}}
+                                #wide {{width:{control_width}px}} </style>
+                                <main><label>One <input data-param="one"></label>
+                                <label>Two <input {marker} id="wide"></label>
+                                <input data-param="standalone"></main>""")
+                            seen = page.evaluate(simulation_probe._OBSERVE, [])
+                            condition = (width, theme, tagged, oversized)
+                            assert seen["overflow_px"] == 0, condition
+                            assert seen["params_total"] == len(seen["params"]) == 3, condition
+                            assert [p["label"] for p in seen["params"]] == ["One", "Two", ""], condition
+                            actual = page.locator("#wide").evaluate("el => el.getBoundingClientRect().right")
+                            assert actual == control_width, condition
+                            assert seen["params"][1]["right"] == max(100, actual), condition
+                            assert simulation_probe.min_param_gap(seen["params"]) >= 4, condition
+                            rec = record(profile="mobile" if width == 320 else "desktop",
+                                         viewport={"width": width, "height": 400})
+                            rec["category_views"]["化学"].update(params=seen["params"], params_total=3)
+                            expected = {"param_rows_in_viewport:化学"} if oversized else set()
+                            assert failed_checks(rec) == expected, condition
+        finally:
+            browser.close()
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize("browser_name", ["chromium", "webkit"])
+def test_design_select_revealed_by_settings_including_default_a(browser_name):
+    _skip_unless(browser_name)
+    from playwright.sync_api import sync_playwright
+    with sync_playwright() as pw:
+        browser = getattr(pw, browser_name).launch()
+        try:
+            page = browser.new_page()
+            labels = simulation_probe.DEFAULT_MODES
+            page.set_content('''<details><summary>⚙</summary><label>
+                <select aria-label="design">''' + ''.join(
+                    f'<option value="{i}">{label}</option>' for i, label in enumerate(labels)) +
+                    '''</select></label></details>''')
+            assert page.locator("details").get_attribute("open") is None
+            assert simulation_probe._mode_selection(page, labels[0], 1000) == (True, True)
+            for label in (labels[1], labels[2], labels[0]):
+                assert simulation_probe._mode_selection(page, label, 1000) == (True, True)
+                assert page.locator("option:checked").inner_text() == label
+            assert simulation_probe._mode_selection(page, "missing", 1000) == (False, False)
+        finally:
+            browser.close()
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize("browser_name", ["chromium", "webkit"])
+def test_common_chrome_precedes_content_header_and_navigation(browser_name):
+    _skip_unless(browser_name)
+    from playwright.sync_api import sync_playwright
+    with sync_playwright() as pw:
+        browser = getattr(pw, browser_name).launch()
+        try:
+            page = browser.new_page()
+            common = '''<div data-ui-chrome style="height:48px">common</div>
+                <div data-ui-door style="height:56px">dock</div>'''
+            page.set_content('<header style="height:76px">home title</header><nav>home nav</nav>' + common)
+            home = page.evaluate(simulation_probe._OBSERVE, [])["chrome"]
+            page.set_content('<nav style="height:140px">contents</nav>' + common)
+            workshop = page.evaluate(simulation_probe._OBSERVE, [])["chrome"]
+            assert home["header"]["source"] == workshop["header"]["source"] == "[data-ui-chrome]"
+            assert home["dock"]["source"] == workshop["dock"]["source"] == "[data-ui-door]"
+            assert simulation_probe.compare_chrome(home, workshop) == []
+            page.locator("[data-ui-chrome]").evaluate("e => e.style.height = '96px'")
+            larger = page.evaluate(simulation_probe._OBSERVE, [])["chrome"]
+            assert simulation_probe.compare_chrome(home, larger) == ["header height home=48px page=96px"]
+            # A missing common header is not repaired by a same-height page title.
+            page.set_content('<header style="height:48px">substitute</header>' + common.split('\n')[1])
+            unrelated = page.evaluate(simulation_probe._OBSERVE, [])["chrome"]
+            assert len(simulation_probe.compare_chrome(home, unrelated)) == 1
+            assert "header source" in simulation_probe.compare_chrome(home, unrelated)[0]
+        finally:
+            browser.close()
