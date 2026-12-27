@@ -87,23 +87,23 @@ steps from 256px to the initial viewport width, stopping at the first layout pas
 
 Widths this kit picks on its own default to multiples of 8: the search grid
 (`--width-step 8` from 256px, the first grid width above Windows WebKit's 250px floor)
-and the click widths 320/384. That keeps runs, Ironmate tiles (160x320, 8px gap) and
+and the click widths 320/384 px. That keeps runs, Ironmate tiles (160x320, 8px gap) and
 the web-ui viewer on one grid, halves stay integral, and it matches Material's 8 dp
-grid (its 4 dp half-step and the Material 3 window classes at 600/840 are on it too).
+grid (its 4 dp half-step and the Material 3 window classes at 600/840 dp are on it too).
 
 It is a convenience, so every value can be switched when the question needs it:
 
 | Question | Use |
 | --- | --- |
 | Compare runs, tools and environments side by side | defaults: `--width-step 8`, `--widths 320 384` |
-| Does a real device width work? | device widths, e.g. `--widths 390 412` (any width from 250) |
-| Where exactly does a breakpoint flip? | `--width-step 1` (search from 250) and widths either side, e.g. `--widths 419 420` |
+| Does a real device width work? | device widths, e.g. `--widths 390 412` (any width from 250 px) |
+| Where exactly does a breakpoint flip? | `--width-step 1` (search from 250 px) and widths either side, e.g. `--widths 419 420` |
 
 flutter_navigation_basic itself branches at 420, 560, 620, 720, 760, 900, 1000 and
 1180 px; half of those (420, 620, 900, 1180) are not multiples of 8, so the 8 px grid
 reports only the first passing sample and can miss a passing interval between grid
 points. Use step 1 when an integer-pixel edge matters. Device
-profiles always keep their real viewports (iPhone 390, Pixel 412). `collect` takes `--width-step` and `--widths`. Records keep the grid used in `width_search.step` and `low`. The screenshot comparison
+profiles always keep their real viewports (iPhone 390 px, Pixel 412 px). `collect` takes `--width-step` and `--widths`. Records keep the grid used in `width_search.step` and `low`. The screenshot comparison
 and digest use the last requested click width (384px by default), so custom device
 widths do not leave the report searching for an uncaptured 384px image.
 
@@ -111,7 +111,7 @@ widths do not leave the report searching for an uncaptured 384px image.
 8px search. It is **layout-only**, scoped to those bounds, the search grid and the current
 viewport height, with the tested failures retained in `width_search.observations`. A
 result at the search floor (256px, or 250px with step 1) is lower-bound-censored: it says
-nothing about narrower widths (Windows WebKit refuses viewports below 250). The first passing width and explicit
+nothing about narrower widths (Windows WebKit refuses viewports below 250 px). The first passing width and explicit
 `--widths` also receive independent real clicks; a click failure
 makes the record fail, without relabelling the layout threshold as a click threshold.
 The real click uses the shared `interaction.press_point` geometry: at least 90% of the box and its integer centre must be inside the viewport. An unreachable target returns a failed click receipt without dispatching input or scrolling to change the observed placement.

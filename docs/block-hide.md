@@ -23,9 +23,9 @@ Restore puts back the previous inline `display` / `visibility` values. A tempora
 
 ## Display check
 
-Boxes are viewport CSS pixels from the live page. Predicted coordinates are the boxes measured before the temporary change. Expected coordinates come from `--expect SELECTOR=x,y,width,height`, or from `--add-box` for the tag just added. A watched box passes when every edge stays within `--tolerance` (default 0.5). Missing or zero-area targets fail and leave IoU unset.
+Boxes are viewport CSS pixels from the live page. Predicted coordinates are the boxes measured before the temporary change. Expected coordinates come from `--expect SELECTOR=x,y,width,height`, or from `--add-box` for the tag just added. A watched box passes when every edge stays within `--tolerance` (default 0.5 px). Missing or zero-area targets fail and leave IoU unset.
 
-Watched pairs fail when the intersection exceeds `--slack` (default 0.5) on both axes, unless `--allow-overlap` names that pair. Edge contact has zero area. Layout hide requires the hidden target to lose its box. Paint hide requires the box to stay and the target to be invisible.
+Watched pairs fail when the intersection exceeds `--slack` (default 0.5 px) on both axes, unless `--allow-overlap` names that pair. Edge contact has zero area. Layout hide requires the hidden target to lose its box. Paint hide requires the box to stay and the target to be invisible.
 
 The overlay draws a dashed mark on each reference box and a solid mark on each measured box. The page is restored before the command exits. Exit 0 means the case passed. Exit 1 means a coordinate, visibility, overlap, or restore check failed.
 
