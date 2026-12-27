@@ -1671,3 +1671,62 @@ def test_chrome_inspect_batch_real_chromium(tmp_path: Path, capsys: pytest.Captu
     assert rows[1]["style"]["elements"][0]["computed"]["fontSize"] == "32px"
 
 
+
+
+def test_chrome_parser_shared_runtime_keeps_command_specific_defaults():
+    """One runtime option owner; each command retains its former defaults."""
+    parser = btk._chrome_parser()
+    # (minimal valid arguments, budget default, default viewport if present)
+    cases = [
+        (["dom", "page.html"], None, None),
+        (["shot", "page.html", "--out", "a.png"], None, (1280, 720)),
+        (["pdf", "page.html", "--out", "a.pdf"], None, None),
+        (["eval", "page.html", "1+1"], None, None),
+        (["console", "page.html"], 200, None),
+        (["layout", "page.html"], None, (1280, 720)),
+        (["a11y", "page.html"], None, None),
+        (["net", "page.html"], 200, None),
+        (["security", "page.html"], None, None),
+        (["storage", "page.html"], None, None),
+        (["inspect", "page.html"], 200, (None, None)),
+        (["patch", "page.html", "p"], None, (1280, 720)),
+        (["preview", "page.html"], 200, (1280, 720)),
+        (["query", "page.html", "p"], None, (1280, 720)),
+        (["style", "page.html", "p"], None, (1280, 720)),
+        (["perf", "page.html"], 200, None),
+        (["links", "page.html"], None, None),
+        (["forms", "page.html"], None, None),
+        (["meta", "page.html"], None, None),
+        (["media", "page.html"], None, None),
+        (["fonts", "page.html"], None, None),
+        (["probe", "card-heights", "page.html"], 200, None),
+        (["headers", "page.html"], 200, None),
+        (["coverage", "page.html"], 200, None),
+        (["emulate", "page.html"], 200, (None, None)),
+        (["act", "page.html"], 200, (1280, 720)),
+    ]
+    for argv, budget, viewport in cases:
+        args = parser.parse_args(argv)
+        assert (args.budget_ms, args.timeout_s, args.executable, args.no_sandbox) == (budget, 30.0, None, False), argv
+        if viewport is not None:
+            assert (args.width, args.height) == viewport, argv
+        changed = parser.parse_args([*argv, "--budget-ms", "17", "--timeout-s", "2", "--executable", "chrome", "--no-sandbox"])
+        assert (changed.budget_ms, changed.timeout_s, changed.executable, changed.no_sandbox) == (17, 2.0, Path("chrome"), True), argv
+        with pytest.raises(SystemExit) as failed:
+            parser.parse_args([*argv, "--timeout-s", "not-a-number"])
+        assert failed.value.code == 2, argv
+    for argv in (["which"], ["ext", "manifest.json"]):
+        args = parser.parse_args(argv)
+        assert not hasattr(args, "budget_ms") and not hasattr(args, "no_sandbox")
+
+
+def test_chrome_cli_keeps_standalone_entry_help(tmp_path):
+    """The copied btk.py remains independently usable; no btklib import."""
+    import sys
+    script = tmp_path / "btk.py"
+    script.write_bytes((ROOT / "btk.py").read_bytes())
+    result = subprocess.run([sys.executable, "-S", str(script), "chrome", "--help"], cwd=tmp_path,
+                            text=True, capture_output=True, check=True)
+    for command in ("inspect", "probe", "coverage", "emulate", "act"):
+        assert command in result.stdout
+    assert result.stderr == ""
