@@ -965,6 +965,7 @@ LIBRARY_MODULES = {"btklib.rgba", "btklib.browser_parity", "btklib.gif_recorder"
                    "btklib.temporal_wave",
                    "btklib.vendor_sources",
                    "btklib.xml_structure",   # 🏷 Ironmate's module (vendor.lock.json); its CLI is ironmate.py xml
+                   "btklib.emoji_signs",     # 🪧 TaxOntOy's module (vendor.lock.json): a library, read through ui_contracts.read_signs
                    "btklib.json_structure"}  # 🏷 Ironmate's module (vendor.lock.json); its CLI is ironmate.py toon
 
 
