@@ -222,12 +222,16 @@ def test_declared_scroll_needs_accessibility_and_actual_range():
     rec = record()
     seen = rec["views"]["model-studio"]
     good = {"contract": "math", "selector": ".ui-math-scroll", "scroll_width": 600, "client_width": 300,
-            "overflow_x": "auto", "aria_label": "数式", "role": "group", "tab_index": 0,
+            "overflow_x": "auto", "overflow_y": "auto", "client_height": 48, "scroll_height": 48,
+            "aria_label": "数式", "role": "group", "tab_index": 0,
             "restored": True, "scroll_range": 300}
     seen["child_scrollers"] = [good]
     assert failed_checks(rec) == set()
     for overrides in ({"overflow_x": "hidden"}, {"scroll_range": 0}, {"restored": False},
-                      {"tab_index": -1}, {"aria_label": ""}, {"contract": "unverified"}):
+                      {"tab_index": -1}, {"aria_label": ""}, {"contract": "unverified"},
+                      {"overflow_y": "hidden", "scroll_height": 120},
+                      {"overflow_y": "clip", "scroll_height": 120}, {"overflow_y": None},
+                      {"scroll_height": None}, {"client_height": None}, {"scroll_height": True}):
         seen["child_scrollers"] = [{**good, **overrides}]
         assert failed_checks(rec) == {"no_unintended_child_h_scroll:model-studio"}
 
@@ -298,3 +302,28 @@ def test_smooth_scroll_contract(tmp_path, browser_name, direction):
         row = rows[0]
         assert row["scroll_range"] >= row["scroll_width"] - row["client_width"] - 1
         assert row["restored"] is True
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize("browser_name", ["chromium", "webkit"])
+@pytest.mark.parametrize("overflow,tall", [("auto", False), ("auto", True), ("hidden", False), ("hidden", True)])
+def test_horizontal_scroll_waiver_does_not_hide_vertical_clipping(tmp_path, browser_name, overflow, tall):
+    _skip_unless(browser_name)
+    source = FIXTURE.read_text(encoding="utf-8")
+    source = source.replace('class="ui-math-scroll"',
+                            f'class="ui-math-scroll" style="height:48px;overflow-y:{overflow}"')
+    source = source.replace("min-width:600px", f"min-width:600px;height:{120 if tall else 24}px")
+    target = tmp_path / "tools.html"
+    target.write_text(source, encoding="utf-8")
+    rec = tools_probe.probe(str(target), routes=tuple(ROUTES),
+                            browser_name=browser_name, settle_ms=0)
+    failures = {c["name"] for c in rec["checks"] if not c["ok"]}
+    for route in ROUTES:
+        rows = [row for row in rec["views"][route]["child_scrollers"] if row["contract"] == "math"]
+        assert len(rows) == 1
+        row = rows[0]
+        assert row["overflow_y"] == overflow
+        assert (row["scroll_height"] > row["client_height"]) is tall
+        assert row["restored"] is True
+        assert row["scroll_range"] >= row["scroll_width"] - row["client_width"] - 1
+        assert (f"no_unintended_child_h_scroll:{route}" in failures) is (overflow == "hidden" and tall)
