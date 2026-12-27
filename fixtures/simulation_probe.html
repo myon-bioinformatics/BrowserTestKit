@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>simulation probe fixture</title>
+<style>
+  body { font-family: sans-serif; font-size: 16px; margin: 0; }
+  header { height: 48px; display: flex; align-items: center; gap: 8px; padding: 0 12px; }
+  main { padding: 12px; }
+  nav[data-dock] { height: 56px; display: flex; gap: 8px; padding: 0 12px; align-items: center; }
+  #categories { display: flex; flex-wrap: wrap; gap: 8px; }
+  #categories button { height: 44px; font-size: 15px; }
+  #params { display: flex; flex-direction: column; gap: 12px; }
+  body.mode-c #params { flex-direction: row; flex-wrap: wrap; }
+  #params label { display: flex; gap: 8px; align-items: center; }
+  #params input { width: 90px; min-height: 36px; }
+  #gear-menu { display: flex; flex-direction: column; gap: 8px; margin: 8px 0; }
+  #gear-menu[hidden] { display: none; }
+  #gear-menu button { min-height: 44px; text-align: left; }
+</style>
+</head>
+<body class="mode-a">
+<header><strong>工房</strong><button id="gear" type="button" aria-label="設定">⚙</button></header>
+<main>
+  <h1>🧪 シミュレーション工房</h1>
+  <div id="gear-menu" hidden>
+    <button type="button" data-mode="a">A · 標準アイコン・条件先</button>
+    <button type="button" data-mode="b">B · テキスト・観測先</button>
+    <button type="button" data-mode="c">C · 操作卓（数値・並列表示）</button>
+  </div>
+  <div id="categories">
+    <button type="button" data-category="物理（フィクスチャ）">⚛ 物理（フィクスチャ）</button>
+    <button type="button" data-category="化学">🧪 化学</button>
+    <button type="button" data-category="生命・医療">🧬 生命・医療</button>
+    <button type="button" data-category="地球・環境">🌍 地球・環境</button>
+    <button type="button" data-category="情報・流れ">🧠 情報・流れ</button>
+    <button type="button" data-category="確率・統計">🎲 確率・統計</button>
+    <button type="button" data-category="数学（フィクスチャ）">📐 数学（フィクスチャ）</button>
+  </div>
+  <section id="condition"><h2>条件</h2>
+    <div id="params">
+      <label data-param>拡散係数 <input type="number" value="1.0"></label>
+      <label data-param>刻みdt <input type="number" value="0.01"></label>
+      <label data-param>粒子数 <input type="number" value="200"></label>
+    </div>
+    <button type="button">▶ 計算</button>
+  </section>
+  <section id="observation"><h2 id="obs-title">観測: 化学</h2><p id="obs-body">結果がここに出ます。</p></section>
+</main>
+<nav data-dock><a href="#">ホーム</a><a href="#">工房</a></nav>
+<script>
+  // The shape #432 audits: seven field categories, a ⚙ menu with three design
+  // modes that visibly rearrange the page, spaced parameter rows, and a
+  // header/dock that matches the home page. btklib.simulation_probe clicks
+  // through all of it; the two fixture-only fields are named as such.
+  const menu = document.getElementById('gear-menu');
+  document.getElementById('gear').addEventListener('click', () => { menu.hidden = !menu.hidden; });
+  const condition = document.getElementById('condition');
+  const observation = document.getElementById('observation');
+  const main = document.querySelector('main');
+  for (const button of menu.querySelectorAll('[data-mode]')) {
+    button.addEventListener('click', () => {
+      const mode = button.dataset.mode;
+      document.body.className = 'mode-' + mode;
+      menu.hidden = true;
+      if (mode === 'b') main.insertBefore(observation, condition);
+      else main.insertBefore(condition, observation);
+      for (const cat of document.querySelectorAll('[data-category]')) {
+        cat.textContent = mode === 'b' ? cat.dataset.category
+          : cat.dataset.emoji + ' ' + cat.dataset.category;
+      }
+      document.querySelector('h1').textContent =
+        mode === 'b' ? 'シミュレーション工房' : '🧪 シミュレーション工房';
+    });
+  }
+  for (const cat of document.querySelectorAll('[data-category]')) {
+    cat.dataset.emoji = cat.textContent.trim().split(' ')[0];
+    cat.addEventListener('click', () => {
+      document.getElementById('obs-title').textContent = '観測: ' + cat.dataset.category;
+      document.getElementById('obs-body').textContent = cat.dataset.category + ' の結果です。';
+    });
+  }
+</script>
+</body>
+</html>
