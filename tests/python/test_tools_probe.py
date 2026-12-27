@@ -227,11 +227,24 @@ def test_declared_scroll_needs_accessibility_and_actual_range():
             "restored": True, "scroll_range": 300}
     seen["child_scrollers"] = [good]
     assert failed_checks(rec) == set()
+    seen["child_scrollers"] = [{**good, "scroll_range": 299.5}]
+    assert failed_checks(rec) == set()
+    for missing in ("client_width", "scroll_width", "scroll_range", "tab_index", "aria_label"):
+        seen["child_scrollers"] = [{key: value for key, value in good.items() if key != missing}]
+        assert failed_checks(rec) == {"no_unintended_child_h_scroll:model-studio"}
     for overrides in ({"overflow_x": "hidden"}, {"scroll_range": 0}, {"restored": False},
                       {"tab_index": -1}, {"aria_label": ""}, {"contract": "unverified"},
                       {"overflow_y": "hidden", "scroll_height": 120},
                       {"overflow_y": "clip", "scroll_height": 120}, {"overflow_y": None},
-                      {"scroll_height": None}, {"client_height": None}, {"scroll_height": True}):
+                      {"scroll_height": None}, {"client_height": None}, {"scroll_height": True},
+                      {"client_width": 0, "scroll_range": 600},
+                      {"client_width": -1, "scroll_range": 601},
+                      {"client_width": True, "scroll_range": 599},
+                      {"scroll_width": 300, "scroll_range": 0},
+                      {"scroll_range": float("inf")}, {"scroll_range": float("nan")},
+                      {"scroll_range": None}, {"scroll_width": "600"}, {"client_width": None},
+                      {"tab_index": True}, {"tab_index": None}, {"aria_label": "  "},
+                      {"aria_label": 123}, {"role": []}):
         seen["child_scrollers"] = [{**good, **overrides}]
         assert failed_checks(rec) == {"no_unintended_child_h_scroll:model-studio"}
 
