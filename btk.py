@@ -7443,7 +7443,27 @@ def chrome_act(
         }
 
 
-def chrome_cli(argv: list[str]) -> int:
+def _chrome_runtime_args(parser, *, budget=None, describe_budget=False):
+    """Common standard-library CDP runtime options, kept in their CLI order."""
+    if describe_budget:
+        parser.add_argument("--budget-ms", type=int, help="virtual time budget in milliseconds")
+    else:
+        parser.add_argument("--budget-ms", type=int, default=budget)
+    parser.add_argument("--timeout-s", type=float, default=30.0)
+    parser.add_argument("--executable", type=Path)
+    parser.add_argument("--no-sandbox", action="store_true")
+
+
+def _chrome_viewport_args(parser):
+    parser.add_argument("--width", type=int, default=1280)
+    parser.add_argument("--height", type=int, default=720)
+
+
+def _chrome_target_arg(parser):
+    parser.add_argument("target", help="URL or local HTML file path")
+
+
+def _chrome_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="btk.py chrome", description="Headless Chromium observations (no Playwright)")
     sub = parser.add_subparsers(dest="action", required=True)
 
@@ -7453,79 +7473,53 @@ def chrome_cli(argv: list[str]) -> int:
 
     for name, need_out in (("dom", False), ("shot", True), ("pdf", True)):
         p = sub.add_parser(name, help=f"run Chromium --{'dump-dom' if name == 'dom' else 'screenshot' if name == 'shot' else 'print-to-pdf'}")
-        p.add_argument("target", help="URL or local HTML file path")
+        _chrome_target_arg(p)
         p.add_argument("--out", type=Path, required=need_out, help="output file path")
         if name == "shot":
-            p.add_argument("--width", type=int, default=1280)
-            p.add_argument("--height", type=int, default=720)
-        p.add_argument("--budget-ms", type=int, help="virtual time budget in milliseconds")
-        p.add_argument("--timeout-s", type=float, default=30.0)
-        p.add_argument("--executable", type=Path)
-        p.add_argument("--no-sandbox", action="store_true")
+            _chrome_viewport_args(p)
+        _chrome_runtime_args(p, describe_budget=True)
         if name != "dom":
             p.add_argument("--json", action="store_true")
 
     p_eval = sub.add_parser("eval", help="evaluate one JS expression in Chromium via CDP without Playwright")
-    p_eval.add_argument("target", help="URL or local HTML file path")
+    _chrome_target_arg(p_eval)
     p_eval.add_argument("expression", help="JavaScript expression to evaluate")
-    p_eval.add_argument("--budget-ms", type=int)
-    p_eval.add_argument("--timeout-s", type=float, default=30.0)
-    p_eval.add_argument("--executable", type=Path)
-    p_eval.add_argument("--no-sandbox", action="store_true")
+    _chrome_runtime_args(p_eval)
     p_eval.add_argument("--json", action="store_true")
 
     p_con = sub.add_parser("console", help="collect console logs and uncaught JS exceptions via CDP without Playwright")
-    p_con.add_argument("target", help="URL or local HTML file path")
-    p_con.add_argument("--budget-ms", type=int, default=200)
-    p_con.add_argument("--timeout-s", type=float, default=30.0)
-    p_con.add_argument("--executable", type=Path)
-    p_con.add_argument("--no-sandbox", action="store_true")
+    _chrome_target_arg(p_con)
+    _chrome_runtime_args(p_con, budget=200)
     p_con.add_argument("--fail-on-error", action="store_true")
     p_con.add_argument("--json", action="store_true")
 
     p_lay = sub.add_parser("layout", help="inspect layout size, overflow, and metrics via CDP without Playwright")
-    p_lay.add_argument("target", help="URL or local HTML file path")
-    p_lay.add_argument("--width", type=int, default=1280)
-    p_lay.add_argument("--height", type=int, default=720)
-    p_lay.add_argument("--budget-ms", type=int)
-    p_lay.add_argument("--timeout-s", type=float, default=30.0)
-    p_lay.add_argument("--executable", type=Path)
-    p_lay.add_argument("--no-sandbox", action="store_true")
+    _chrome_target_arg(p_lay)
+    _chrome_viewport_args(p_lay)
+    _chrome_runtime_args(p_lay)
     p_lay.add_argument("--json", action="store_true")
 
     p_a11y = sub.add_parser("a11y", help="extract named accessibility tree nodes via CDP without Playwright")
-    p_a11y.add_argument("target", help="URL or local HTML file path")
+    _chrome_target_arg(p_a11y)
     p_a11y.add_argument("--role", default="", help="filter by ARIA role (e.g. button, link, heading)")
     p_a11y.add_argument("--limit", type=int, default=200)
-    p_a11y.add_argument("--budget-ms", type=int)
-    p_a11y.add_argument("--timeout-s", type=float, default=30.0)
-    p_a11y.add_argument("--executable", type=Path)
-    p_a11y.add_argument("--no-sandbox", action="store_true")
+    _chrome_runtime_args(p_a11y)
     p_a11y.add_argument("--json", action="store_true")
 
     p_net = sub.add_parser("net", help="inspect network requests, statuses, and load failures via CDP without Playwright")
-    p_net.add_argument("target", help="URL or local HTML file path")
-    p_net.add_argument("--budget-ms", type=int, default=200)
-    p_net.add_argument("--timeout-s", type=float, default=30.0)
-    p_net.add_argument("--executable", type=Path)
-    p_net.add_argument("--no-sandbox", action="store_true")
+    _chrome_target_arg(p_net)
+    _chrome_runtime_args(p_net, budget=200)
     p_net.add_argument("--fail-on-error", action="store_true")
     p_net.add_argument("--json", action="store_true")
 
     p_sec = sub.add_parser("security", help="inspect TLS certificate details and SecurityState via CDP without Playwright")
-    p_sec.add_argument("target", help="URL or local HTML file path")
-    p_sec.add_argument("--budget-ms", type=int)
-    p_sec.add_argument("--timeout-s", type=float, default=30.0)
-    p_sec.add_argument("--executable", type=Path)
-    p_sec.add_argument("--no-sandbox", action="store_true")
+    _chrome_target_arg(p_sec)
+    _chrome_runtime_args(p_sec)
     p_sec.add_argument("--json", action="store_true")
 
     p_stg = sub.add_parser("storage", help="inspect cookie metadata (values redacted) and storage keys via CDP")
-    p_stg.add_argument("target", help="URL or local HTML file path")
-    p_stg.add_argument("--budget-ms", type=int)
-    p_stg.add_argument("--timeout-s", type=float, default=30.0)
-    p_stg.add_argument("--executable", type=Path)
-    p_stg.add_argument("--no-sandbox", action="store_true")
+    _chrome_target_arg(p_stg)
+    _chrome_runtime_args(p_stg)
     p_stg.add_argument("--json", action="store_true")
 
     p_inspect = sub.add_parser("inspect", help="share one Chromium launch across selected CDP observations and targets")
@@ -7543,10 +7537,7 @@ def chrome_cli(argv: list[str]) -> int:
                            help="filter for --checks links")
     p_inspect.add_argument("--selector", help="CSS selector for --checks query / style")
     p_inspect.add_argument("--prop", action="append", help="CSS property for --checks style (repeatable)")
-    p_inspect.add_argument("--budget-ms", type=int, default=200)
-    p_inspect.add_argument("--timeout-s", type=float, default=30.0)
-    p_inspect.add_argument("--executable", type=Path)
-    p_inspect.add_argument("--no-sandbox", action="store_true")
+    _chrome_runtime_args(p_inspect, budget=200)
     p_inspect.add_argument("--fail-on-error", action="store_true", help="fail on observed console or network errors")
 
     p_ext = sub.add_parser("ext", help="validate a Chrome extension manifest.json and referenced files")
@@ -7554,7 +7545,7 @@ def chrome_cli(argv: list[str]) -> int:
     p_ext.add_argument("--json", action="store_true")
 
     p_patch = sub.add_parser("patch", help="patch element tag/attributes/HTML via CDP and preview DOM/PNG/layout")
-    p_patch.add_argument("target", help="URL or local HTML file path")
+    _chrome_target_arg(p_patch)
     p_patch.add_argument("selector", help="CSS selector for target element(s)")
     p_patch.add_argument("--attr", action="append", default=[], help="set attribute KEY=VALUE (repeatable)")
     p_patch.add_argument("--remove-attr", action="append", default=[], help="remove attribute KEY (repeatable)")
@@ -7563,12 +7554,8 @@ def chrome_cli(argv: list[str]) -> int:
     p_patch.add_argument("--tag", help="replace element tag name preserving attributes and children")
     p_patch.add_argument("--shot", type=Path, help="save PNG preview after patching")
     p_patch.add_argument("--dom", action="store_true", help="print patched outerHTML")
-    p_patch.add_argument("--width", type=int, default=1280)
-    p_patch.add_argument("--height", type=int, default=720)
-    p_patch.add_argument("--budget-ms", type=int)
-    p_patch.add_argument("--timeout-s", type=float, default=30.0)
-    p_patch.add_argument("--executable", type=Path)
-    p_patch.add_argument("--no-sandbox", action="store_true")
+    _chrome_viewport_args(p_patch)
+    _chrome_runtime_args(p_patch)
     p_patch.add_argument("--json", action="store_true")
 
     p_prev = sub.add_parser("preview", help="preview a URL, HTML file, or stdin snippet (-) with layout, errors, and PNG")
@@ -7576,125 +7563,86 @@ def chrome_cli(argv: list[str]) -> int:
     p_prev.add_argument("--out", type=Path, help="optional PNG screenshot output path (single preview)")
     p_prev.add_argument("--site-root", type=Path, help="serve finished HTML files from this publication root in batch mode")
     p_prev.add_argument("--output-dir", type=Path, help="optional directory for numbered batch PNGs")
-    p_prev.add_argument("--width", type=int, default=1280)
-    p_prev.add_argument("--height", type=int, default=720)
-    p_prev.add_argument("--budget-ms", type=int, default=200)
-    p_prev.add_argument("--timeout-s", type=float, default=30.0)
-    p_prev.add_argument("--executable", type=Path)
-    p_prev.add_argument("--no-sandbox", action="store_true")
+    _chrome_viewport_args(p_prev)
+    _chrome_runtime_args(p_prev, budget=200)
     p_prev.add_argument("--json", action="store_true")
 
     p_query = sub.add_parser("query", help="query DOM elements by CSS selector via CDP (tags, attrs, visibility, rect)")
-    p_query.add_argument("target", help="URL or local HTML file path")
+    _chrome_target_arg(p_query)
     p_query.add_argument("selector", help="CSS selector")
     p_query.add_argument("--limit", type=int, default=50)
-    p_query.add_argument("--width", type=int, default=1280)
-    p_query.add_argument("--height", type=int, default=720)
-    p_query.add_argument("--budget-ms", type=int)
-    p_query.add_argument("--timeout-s", type=float, default=30.0)
-    p_query.add_argument("--executable", type=Path)
-    p_query.add_argument("--no-sandbox", action="store_true")
+    _chrome_viewport_args(p_query)
+    _chrome_runtime_args(p_query)
     p_query.add_argument("--json", action="store_true")
 
     p_style = sub.add_parser("style", help="inspect computed styles and bounding rects for a CSS selector via CDP")
-    p_style.add_argument("target", help="URL or local HTML file path")
+    _chrome_target_arg(p_style)
     p_style.add_argument("selector", help="CSS selector")
     p_style.add_argument("--prop", action="append", default=[], help="CSS property name (repeatable)")
     p_style.add_argument("--limit", type=int, default=20)
-    p_style.add_argument("--width", type=int, default=1280)
-    p_style.add_argument("--height", type=int, default=720)
-    p_style.add_argument("--budget-ms", type=int)
-    p_style.add_argument("--timeout-s", type=float, default=30.0)
-    p_style.add_argument("--executable", type=Path)
-    p_style.add_argument("--no-sandbox", action="store_true")
+    _chrome_viewport_args(p_style)
+    _chrome_runtime_args(p_style)
     p_style.add_argument("--json", action="store_true")
 
     p_perf = sub.add_parser("perf", help="inspect CDP Performance.getMetrics and navigation timing without Playwright")
-    p_perf.add_argument("target", help="URL or local HTML file path")
-    p_perf.add_argument("--budget-ms", type=int, default=200)
-    p_perf.add_argument("--timeout-s", type=float, default=30.0)
-    p_perf.add_argument("--executable", type=Path)
-    p_perf.add_argument("--no-sandbox", action="store_true")
+    _chrome_target_arg(p_perf)
+    _chrome_runtime_args(p_perf, budget=200)
     p_perf.add_argument("--json", action="store_true")
 
     p_links = sub.add_parser("links", help="extract links and asset URLs (a, link, script, img) via CDP")
-    p_links.add_argument("target", help="URL or local HTML file path")
+    _chrome_target_arg(p_links)
     p_links.add_argument("--kind", choices=("all", "a", "link", "script", "img"), default="all")
     p_links.add_argument("--limit", type=int, default=200)
-    p_links.add_argument("--budget-ms", type=int)
-    p_links.add_argument("--timeout-s", type=float, default=30.0)
-    p_links.add_argument("--executable", type=Path)
-    p_links.add_argument("--no-sandbox", action="store_true")
+    _chrome_runtime_args(p_links)
     p_links.add_argument("--json", action="store_true")
 
     p_forms = sub.add_parser("forms", help="inspect forms and input controls (labels, placeholders, required) via CDP")
-    p_forms.add_argument("target", help="URL or local HTML file path")
-    p_forms.add_argument("--budget-ms", type=int)
-    p_forms.add_argument("--timeout-s", type=float, default=30.0)
-    p_forms.add_argument("--executable", type=Path)
-    p_forms.add_argument("--no-sandbox", action="store_true")
+    _chrome_target_arg(p_forms)
+    _chrome_runtime_args(p_forms)
     p_forms.add_argument("--json", action="store_true")
 
     p_meta = sub.add_parser("meta", help="inspect document metadata (title, lang, meta tags, canonical, headings) via CDP")
-    p_meta.add_argument("target", help="URL or local HTML file path")
-    p_meta.add_argument("--budget-ms", type=int)
-    p_meta.add_argument("--timeout-s", type=float, default=30.0)
-    p_meta.add_argument("--executable", type=Path)
-    p_meta.add_argument("--no-sandbox", action="store_true")
+    _chrome_target_arg(p_meta)
+    _chrome_runtime_args(p_meta)
     p_meta.add_argument("--json", action="store_true")
 
     p_media = sub.add_parser("media", help="inspect images, SVGs, video/audio, and canvas elements via CDP")
-    p_media.add_argument("target", help="URL or local HTML file path")
+    _chrome_target_arg(p_media)
     p_media.add_argument("--limit", type=int, default=100)
-    p_media.add_argument("--budget-ms", type=int)
-    p_media.add_argument("--timeout-s", type=float, default=30.0)
-    p_media.add_argument("--executable", type=Path)
-    p_media.add_argument("--no-sandbox", action="store_true")
+    _chrome_runtime_args(p_media)
     p_media.add_argument("--json", action="store_true")
 
     p_fonts = sub.add_parser("fonts", help="inspect document.fonts status and computed font-family usage via CDP")
-    p_fonts.add_argument("target", help="URL or local HTML file path")
-    p_fonts.add_argument("--budget-ms", type=int)
-    p_fonts.add_argument("--timeout-s", type=float, default=30.0)
-    p_fonts.add_argument("--executable", type=Path)
-    p_fonts.add_argument("--no-sandbox", action="store_true")
+    _chrome_target_arg(p_fonts)
+    _chrome_runtime_args(p_fonts)
     p_fonts.add_argument("--json", action="store_true")
 
     p_probe = sub.add_parser("probe", help="🧪 runtime regression probes: card heights, glyph tofu, fetch-failure residue, hash-cycle DOM growth")
     p_probe.add_argument("kind", choices=_PROBE_KINDS)
-    p_probe.add_argument("target", help="URL or local HTML file path")
+    _chrome_target_arg(p_probe)
     p_probe.add_argument("--selector", default=".ui-shelf-row > li", help="card-heights cards / fetch-failure residue elements")
     p_probe.add_argument("--glyph", action="append", help="glyphs: one glyph to draw (repeatable; default ✕ ☰)")
     p_probe.add_argument("--fail-url", default="", help="fetch-failure: reject fetch URLs containing this (default all)")
     p_probe.add_argument("--text", default="Loading...", help="fetch-failure: residual text to look for")
     p_probe.add_argument("--hash", action="append", help="hash-cycle: next location.hash (repeatable, in order)")
-    p_probe.add_argument("--budget-ms", type=int, default=200)
-    p_probe.add_argument("--timeout-s", type=float, default=30.0)
-    p_probe.add_argument("--executable", type=Path)
-    p_probe.add_argument("--no-sandbox", action="store_true")
+    _chrome_runtime_args(p_probe, budget=200)
     p_probe.add_argument("--json", action="store_true")
 
     p_hdr = sub.add_parser("headers", help="inspect main document HTTP status, protocol, and response headers via CDP")
-    p_hdr.add_argument("target", help="URL or local HTML file path")
-    p_hdr.add_argument("--budget-ms", type=int, default=200)
-    p_hdr.add_argument("--timeout-s", type=float, default=30.0)
-    p_hdr.add_argument("--executable", type=Path)
-    p_hdr.add_argument("--no-sandbox", action="store_true")
+    _chrome_target_arg(p_hdr)
+    _chrome_runtime_args(p_hdr, budget=200)
     p_hdr.add_argument("--json", action="store_true")
 
     p_cov = sub.add_parser("coverage", help="measure live JS and CSS code usage via CDP Profiler and CSS domains")
-    p_cov.add_argument("target", help="URL or local HTML file path")
+    _chrome_target_arg(p_cov)
     p_cov.add_argument("--kind", choices=("all", "js", "css"), default="all")
     p_cov.add_argument("--min-js", type=float, help="minimum JS byte usage percentage (0-100)")
     p_cov.add_argument("--min-css", type=float, help="minimum CSS byte usage percentage (0-100)")
-    p_cov.add_argument("--budget-ms", type=int, default=200)
-    p_cov.add_argument("--timeout-s", type=float, default=30.0)
-    p_cov.add_argument("--executable", type=Path)
-    p_cov.add_argument("--no-sandbox", action="store_true")
+    _chrome_runtime_args(p_cov, budget=200)
     p_cov.add_argument("--json", action="store_true")
 
     p_emul = sub.add_parser("emulate", help="test dark mode, reduced-motion, print media, or device presets via CDP Emulation")
-    p_emul.add_argument("target", help="URL or local HTML file path")
+    _chrome_target_arg(p_emul)
     p_emul.add_argument("--device", default="", help="preset device (desktop, pixel, iphone, ipad)")
     p_emul.add_argument("--devices", nargs="+", choices=tuple(_CHROME_DEVICE_PRESETS), help="compare multiple presets in one Chromium launch")
     p_emul.add_argument("--color-scheme", choices=("light", "dark"), default="")
@@ -7709,10 +7657,7 @@ def chrome_cli(argv: list[str]) -> int:
     p_emul.add_argument("--expression", help="optional JS expression evaluated after navigation")
     p_emul.add_argument("--out", type=Path, help="optional PNG screenshot output path (single device)")
     p_emul.add_argument("--output-dir", type=Path, help="optional PNG directory for --devices batch mode")
-    p_emul.add_argument("--budget-ms", type=int, default=200)
-    p_emul.add_argument("--timeout-s", type=float, default=30.0)
-    p_emul.add_argument("--executable", type=Path)
-    p_emul.add_argument("--no-sandbox", action="store_true")
+    _chrome_runtime_args(p_emul, budget=200)
     p_emul.add_argument("--fail-on-error", action="store_true")
     p_emul.add_argument("--fail-on-overflow", action="store_true")
     p_emul.add_argument("--json", action="store_true")
@@ -7726,7 +7671,7 @@ def chrome_cli(argv: list[str]) -> int:
             steps.append((option_string.lstrip("-"), values))
 
     p_act = sub.add_parser("act", help="run Playwright-free click/fill/key steps, hit-checks, and assertions via CDP")
-    p_act.add_argument("target", help="URL or local HTML file path")
+    _chrome_target_arg(p_act)
     p_act.add_argument("--click", action=_OrderedStepAction, dest="steps", metavar="SELECTOR", help="click unique visible element via CDP Input")
     p_act.add_argument("--fill", action=_OrderedStepAction, dest="steps", metavar="SELECTOR=VALUE", help="focus and fill input/textarea/select")
     p_act.add_argument("--key", action=_OrderedStepAction, dest="steps", metavar="KEY", help="dispatch keyDown/keyUp via CDP Input")
@@ -7734,30 +7679,30 @@ def chrome_cli(argv: list[str]) -> int:
     p_act.add_argument("--expect-text", action="append", default=[], metavar="SELECTOR=SUBSTR")
     p_act.add_argument("--expression", help="optional JS expression evaluated after steps")
     p_act.add_argument("--out", type=Path, help="optional PNG screenshot output path after steps")
-    p_act.add_argument("--width", type=int, default=1280)
-    p_act.add_argument("--height", type=int, default=720)
+    _chrome_viewport_args(p_act)
     p_act.add_argument("--settle-ms", type=int, default=100)
-    p_act.add_argument("--budget-ms", type=int, default=200)
-    p_act.add_argument("--timeout-s", type=float, default=30.0)
-    p_act.add_argument("--executable", type=Path)
-    p_act.add_argument("--no-sandbox", action="store_true")
+    _chrome_runtime_args(p_act, budget=200)
     p_act.add_argument("--fail-on-error", action="store_true")
     p_act.add_argument("--fail-on-overflow", action="store_true")
     p_act.add_argument("--json", action="store_true")
     p_act.set_defaults(steps=[])
+    return parser
 
-    args = parser.parse_args(argv)
+
+def chrome_cli(argv: list[str]) -> int:
+    args = _chrome_parser().parse_args(argv)
+    runtime = {key: getattr(args, key) for key in ("budget_ms", "timeout_s", "executable", "no_sandbox")
+               if hasattr(args, key)}
     try:
         if args.action == "which":
             info = chrome_which(args.executable)
             if args.json:
-                print(json.dumps(info, ensure_ascii=False, indent=2))
+                sys.stdout.write(dumps(info))
             else:
                 print(f"{info['path']} ({info['source']}) - {info['version']}")
             return 0
         if args.action == "dom":
-            info = chrome_dump_dom(args.target, out=args.out, budget_ms=args.budget_ms,
-                                   timeout_s=args.timeout_s, executable=args.executable, no_sandbox=args.no_sandbox)
+            info = chrome_dump_dom(args.target, out=args.out, **runtime)
             if args.out is None:
                 sys.stdout.write(info["html"])
             else:
@@ -7775,96 +7720,85 @@ def chrome_cli(argv: list[str]) -> int:
                 "link_kind": args.link_kind,
                 "selector": args.selector,
                 "style_props": args.prop or None,
-                "budget_ms": args.budget_ms,
-                "timeout_s": args.timeout_s,
-                "executable": args.executable,
-                "no_sandbox": args.no_sandbox,
+                **runtime,
             }
             if len(args.target) > 1 or args.site_root is not None:
                 rows = chrome_inspect_batch(args.target, site_root=args.site_root, **common)
-                print(json.dumps(rows, ensure_ascii=False, indent=2))
+                sys.stdout.write(dumps(rows))
                 return int(args.fail_on_error and any(
                     row.get(name, {}).get("error_count", 0)
                     for row in rows for name in ("console", "net")
                 ))
             info = chrome_inspect(args.target[0], **common)
-            print(json.dumps(info, ensure_ascii=False, indent=2))
+            sys.stdout.write(dumps(info))
             return int(args.fail_on_error and any(info.get(name, {}).get("error_count", 0)
                                                  for name in ("console", "net")))
         if args.action == "eval":
-            info = chrome_eval(args.target, args.expression, budget_ms=args.budget_ms,
-                               timeout_s=args.timeout_s, executable=args.executable, no_sandbox=args.no_sandbox)
+            info = chrome_eval(args.target, args.expression, **runtime)
             print(json.dumps(info if args.json else info["value"], ensure_ascii=False, indent=2 if args.json else None))
             return 0
         if args.action == "console":
-            info = chrome_console(args.target, budget_ms=args.budget_ms,
-                                  timeout_s=args.timeout_s, executable=args.executable, no_sandbox=args.no_sandbox)
+            info = chrome_console(args.target, **runtime)
             if args.json:
-                print(json.dumps(info, ensure_ascii=False, indent=2))
+                sys.stdout.write(dumps(info))
             else:
                 for msg in info["messages"]:
                     print(f"[{msg['level']}] {msg['text']}")
             return 1 if (args.fail_on_error and info["error_count"] > 0) else 0
         if args.action == "layout":
-            info = chrome_layout(args.target, width=args.width, height=args.height, budget_ms=args.budget_ms,
-                                 timeout_s=args.timeout_s, executable=args.executable, no_sandbox=args.no_sandbox)
+            info = chrome_layout(args.target, width=args.width, height=args.height, **runtime)
             if args.json:
-                print(json.dumps(info, ensure_ascii=False, indent=2))
+                sys.stdout.write(dumps(info))
             else:
                 cs = info["content_size"]
                 print(f"{cs['width']}x{cs['height']} overflow={info['horizontal_overflow']} nodes={info['nodes']}")
             return 0
         if args.action == "a11y":
-            info = chrome_a11y(args.target, role=args.role, limit=args.limit, budget_ms=args.budget_ms,
-                               timeout_s=args.timeout_s, executable=args.executable, no_sandbox=args.no_sandbox)
+            info = chrome_a11y(args.target, role=args.role, limit=args.limit, **runtime)
             if args.json:
-                print(json.dumps(info, ensure_ascii=False, indent=2))
+                sys.stdout.write(dumps(info))
             else:
                 for n in info["nodes"]:
                     print(f"{n['role']}: {n['name']}")
             return 0
         if args.action == "net":
-            info = chrome_net(args.target, budget_ms=args.budget_ms,
-                              timeout_s=args.timeout_s, executable=args.executable, no_sandbox=args.no_sandbox)
+            info = chrome_net(args.target, **runtime)
             if args.json:
-                print(json.dumps(info, ensure_ascii=False, indent=2))
+                sys.stdout.write(dumps(info))
             else:
                 for r in info["requests"]:
                     st = "FAILED" if r["failed"] else r["status"]
                     print(f"{st} {r['method']} {r['url']}")
             return 1 if (args.fail_on_error and info["error_count"] > 0) else 0
         if args.action == "security":
-            info = chrome_security(args.target, budget_ms=args.budget_ms,
-                                   timeout_s=args.timeout_s, executable=args.executable, no_sandbox=args.no_sandbox)
+            info = chrome_security(args.target, **runtime)
             if args.json:
-                print(json.dumps(info, ensure_ascii=False, indent=2))
+                sys.stdout.write(dumps(info))
             else:
                 cert = info["certificate"]
                 extra = f" {cert['protocol']} {cert['issuer']}" if cert else ""
                 print(f"{info['security_state']}{extra}")
             return 0
         if args.action == "storage":
-            info = chrome_storage(args.target, budget_ms=args.budget_ms,
-                                  timeout_s=args.timeout_s, executable=args.executable, no_sandbox=args.no_sandbox)
+            info = chrome_storage(args.target, **runtime)
             if args.json:
-                print(json.dumps(info, ensure_ascii=False, indent=2))
+                sys.stdout.write(dumps(info))
             else:
                 print(f"cookies={info['cookie_count']} localStorage={info['local_storage_keys']} sessionStorage={info['session_storage_keys']}")
             return 0
         if args.action == "ext":
             info = chrome_ext(args.path)
             if args.json:
-                print(json.dumps(info, ensure_ascii=False, indent=2))
+                sys.stdout.write(dumps(info))
             else:
                 print(f"{info['name']} v{info['version']} (mv{info['manifest_version']}) valid={info['valid']} missing={len(info['missing_files'])}")
             return 0 if info["valid"] else 1
         if args.action == "patch":
             info = chrome_patch(args.target, args.selector, attrs=args.attr, remove_attrs=args.remove_attr,
                                 text=args.text, html=args.html, tag=args.tag, shot=args.shot,
-                                width=args.width, height=args.height, budget_ms=args.budget_ms,
-                                timeout_s=args.timeout_s, executable=args.executable, no_sandbox=args.no_sandbox)
+                                width=args.width, height=args.height, **runtime)
             if args.json:
-                print(json.dumps(info, ensure_ascii=False, indent=2))
+                sys.stdout.write(dumps(info))
             elif args.dom:
                 sys.stdout.write(info["html"])
             else:
@@ -7876,31 +7810,27 @@ def chrome_cli(argv: list[str]) -> int:
                 if args.out is not None:
                     raise ValueError("batch preview uses --output-dir, not --out")
                 rows = chrome_preview_batch(args.target, site_root=args.site_root, output_dir=args.output_dir,
-                                            width=args.width, height=args.height, budget_ms=args.budget_ms,
-                                            timeout_s=args.timeout_s, executable=args.executable,
-                                            no_sandbox=args.no_sandbox)
+                                            width=args.width, height=args.height, **runtime)
                 if args.json:
-                    print(json.dumps(rows, ensure_ascii=False, indent=2))
+                    sys.stdout.write(dumps(rows))
                 else:
                     for row in rows:
                         cs = row["content_size"]
                         print(f"{row['target']} title={row['title']!r} {cs['width']}x{cs['height']} overflow={row['horizontal_overflow']} errors={row['error_count']}")
                 return 0
             info = chrome_preview(args.target[0], out=args.out, width=args.width, height=args.height,
-                                  budget_ms=args.budget_ms, timeout_s=args.timeout_s,
-                                  executable=args.executable, no_sandbox=args.no_sandbox)
+                                  **runtime)
             if args.json:
-                print(json.dumps(info, ensure_ascii=False, indent=2))
+                sys.stdout.write(dumps(info))
             else:
                 cs = info["content_size"]
                 print(f"title={info['title']!r} {cs['width']}x{cs['height']} overflow={info['horizontal_overflow']} errors={info['error_count']}")
             return 0
         if args.action == "query":
             info = chrome_query(args.target, args.selector, limit=args.limit, width=args.width, height=args.height,
-                                budget_ms=args.budget_ms, timeout_s=args.timeout_s,
-                                executable=args.executable, no_sandbox=args.no_sandbox)
+                                **runtime)
             if args.json:
-                print(json.dumps(info, ensure_ascii=False, indent=2))
+                sys.stdout.write(dumps(info))
             else:
                 print(f"matched={info['matched']}")
                 for el in info["elements"]:
@@ -7909,10 +7839,9 @@ def chrome_cli(argv: list[str]) -> int:
             return 0
         if args.action == "style":
             info = chrome_style(args.target, args.selector, props=args.prop or None, limit=args.limit,
-                                width=args.width, height=args.height, budget_ms=args.budget_ms,
-                                timeout_s=args.timeout_s, executable=args.executable, no_sandbox=args.no_sandbox)
+                                width=args.width, height=args.height, **runtime)
             if args.json:
-                print(json.dumps(info, ensure_ascii=False, indent=2))
+                sys.stdout.write(dumps(info))
             else:
                 print(f"matched={info['matched']}")
                 for el in info["elements"]:
@@ -7921,63 +7850,56 @@ def chrome_cli(argv: list[str]) -> int:
                     print(f"[{el['index']}] <{el['tag']}{ident}> {props_str}")
             return 0
         if args.action == "perf":
-            info = chrome_perf(args.target, budget_ms=args.budget_ms, timeout_s=args.timeout_s,
-                               executable=args.executable, no_sandbox=args.no_sandbox)
+            info = chrome_perf(args.target, **runtime)
             if args.json:
-                print(json.dumps(info, ensure_ascii=False, indent=2))
+                sys.stdout.write(dumps(info))
             else:
                 nav = info.get("navigation") or {}
                 print(f"dcl={nav.get('dom_content_loaded_ms')}ms load={nav.get('load_event_ms')}ms resources={info['resource_count']} nodes={info['metrics'].get('Nodes')}")
             return 0
         if args.action == "links":
-            info = chrome_links(args.target, kind=args.kind, limit=args.limit, budget_ms=args.budget_ms,
-                                timeout_s=args.timeout_s, executable=args.executable, no_sandbox=args.no_sandbox)
+            info = chrome_links(args.target, kind=args.kind, limit=args.limit, **runtime)
             if args.json:
-                print(json.dumps(info, ensure_ascii=False, indent=2))
+                sys.stdout.write(dumps(info))
             else:
                 print(f"total={info['total']} external={info['external_count']}")
                 for it in info["items"]:
                     print(f"[{it['kind']}] {it['url']} ({it['label']})")
             return 0
         if args.action == "forms":
-            info = chrome_forms(args.target, budget_ms=args.budget_ms, timeout_s=args.timeout_s,
-                                executable=args.executable, no_sandbox=args.no_sandbox)
+            info = chrome_forms(args.target, **runtime)
             if args.json:
-                print(json.dumps(info, ensure_ascii=False, indent=2))
+                sys.stdout.write(dumps(info))
             else:
                 print(f"forms={info['form_count']} fields={info['field_count']} missing_label={info['missing_label_count']} missing_placeholder={info['missing_placeholder_count']}")
             return 0
         if args.action == "meta":
-            info = chrome_meta(args.target, budget_ms=args.budget_ms, timeout_s=args.timeout_s,
-                               executable=args.executable, no_sandbox=args.no_sandbox)
+            info = chrome_meta(args.target, **runtime)
             if args.json:
-                print(json.dumps(info, ensure_ascii=False, indent=2))
+                sys.stdout.write(dumps(info))
             else:
                 print(f"title={info['title']!r} lang={info['lang']!r} metas={len(info['metas'])} headings={len(info['headings'])}")
             return 0
         if args.action == "media":
-            info = chrome_media(args.target, limit=args.limit, budget_ms=args.budget_ms,
-                                timeout_s=args.timeout_s, executable=args.executable, no_sandbox=args.no_sandbox)
+            info = chrome_media(args.target, limit=args.limit, **runtime)
             if args.json:
-                print(json.dumps(info, ensure_ascii=False, indent=2))
+                sys.stdout.write(dumps(info))
             else:
                 print(f"images={info['image_count']} broken={info['broken_count']} missing_alt={info['missing_alt_count']} svg={info['svg_count']} canvas={info['canvas_count']}")
             return 0
         if args.action == "fonts":
-            info = chrome_fonts(args.target, budget_ms=args.budget_ms, timeout_s=args.timeout_s,
-                                executable=args.executable, no_sandbox=args.no_sandbox)
+            info = chrome_fonts(args.target, **runtime)
             if args.json:
-                print(json.dumps(info, ensure_ascii=False, indent=2))
+                sys.stdout.write(dumps(info))
             else:
                 print(f"faces={info['face_count']} loaded={info['loaded_count']} used={len(info['used_families'])}")
             return 0
         if args.action == "probe":
             info = chrome_probe(args.target, args.kind, selector=args.selector,
                                 glyphs=tuple(args.glyph or ("✕", "☰")), fail_url=args.fail_url, text=args.text,
-                                hashes=tuple(args.hash or ()), budget_ms=args.budget_ms, timeout_s=args.timeout_s,
-                                executable=args.executable, no_sandbox=args.no_sandbox)
+                                hashes=tuple(args.hash or ()), **runtime)
             if args.json:
-                print(json.dumps(info, ensure_ascii=False, indent=2))
+                sys.stdout.write(dumps(info))
             else:
                 summary = {"card-heights": lambda: f"matched={info.get('matched')} max_spread={info.get('max_spread')}",
                            "glyphs": lambda: " ".join(f"{g['glyph']}:{'tofu' if g['same_as_notdef'] else 'blank' if g['blank'] else 'ink'}"
@@ -7987,19 +7909,17 @@ def chrome_cli(argv: list[str]) -> int:
                 print(f"{args.kind}: {summary[args.kind]()}")
             return 0
         if args.action == "headers":
-            info = chrome_headers(args.target, budget_ms=args.budget_ms, timeout_s=args.timeout_s,
-                                  executable=args.executable, no_sandbox=args.no_sandbox)
+            info = chrome_headers(args.target, **runtime)
             if args.json:
-                print(json.dumps(info, ensure_ascii=False, indent=2))
+                sys.stdout.write(dumps(info))
             else:
                 print(f"status={info['status']} protocol={info['protocol']} headers={len(info['headers'])}")
             return 0
         if args.action == "coverage":
             info = chrome_coverage(args.target, kind=args.kind, min_js=args.min_js, min_css=args.min_css,
-                                   budget_ms=args.budget_ms, timeout_s=args.timeout_s,
-                                   executable=args.executable, no_sandbox=args.no_sandbox)
+                                   **runtime)
             if args.json:
-                print(json.dumps(info, ensure_ascii=False, indent=2))
+                sys.stdout.write(dumps(info))
             else:
                 js_pct = info["js"]["used_pct"] if info["js"] else "-"
                 css_pct = info["css"]["used_pct"] if info["css"] else "-"
@@ -8013,13 +7933,12 @@ def chrome_cli(argv: list[str]) -> int:
                     args.target, devices=args.devices, color_scheme=args.color_scheme,
                     reduced_motion=args.reduced_motion, contrast=args.contrast,
                     media=args.media, expression=args.expression, output_dir=args.output_dir,
-                    budget_ms=args.budget_ms, timeout_s=args.timeout_s,
-                    executable=args.executable, no_sandbox=args.no_sandbox,
+                    **runtime,
                 )
                 ok = not (args.fail_on_error and info["error_count"] > 0) and not (
                     args.fail_on_overflow and info["overflow_count"] > 0)
                 if args.json:
-                    print(json.dumps(info, ensure_ascii=False, indent=2))
+                    sys.stdout.write(dumps(info))
                 else:
                     for row in info["results"]:
                         cs = row["content_size"]
@@ -8031,12 +7950,11 @@ def chrome_cli(argv: list[str]) -> int:
                                   media=args.media, width=args.width, height=args.height,
                                   scale=args.scale, mobile=args.mobile, user_agent=args.user_agent,
                                   expression=args.expression, out=args.out,
-                                  budget_ms=args.budget_ms, timeout_s=args.timeout_s,
-                                  executable=args.executable, no_sandbox=args.no_sandbox)
+                                  **runtime)
             ok = not (args.fail_on_error and info["error_count"] > 0) and not (
                 args.fail_on_overflow and info["horizontal_overflow"])
             if args.json:
-                print(json.dumps(info, ensure_ascii=False, indent=2))
+                sys.stdout.write(dumps(info))
             else:
                 cs = info["content_size"]
                 print(f"media={info['emulation']['media']} dark={info['matched'].get('dark')} {cs['width']}x{cs['height']} overflow={info['horizontal_overflow']} errors={info['error_count']}")
@@ -8045,27 +7963,24 @@ def chrome_cli(argv: list[str]) -> int:
             info = chrome_act(args.target, steps=args.steps, expect_visible=args.expect_visible,
                               expect_text=args.expect_text, expression=args.expression, out=args.out,
                               width=args.width, height=args.height, settle_ms=args.settle_ms,
-                              budget_ms=args.budget_ms, timeout_s=args.timeout_s,
-                              executable=args.executable, no_sandbox=args.no_sandbox)
+                              **runtime)
             if args.fail_on_error and info["error_count"] > 0:
                 info["failed"].append("console_error")
             if args.fail_on_overflow and info["horizontal_overflow"]:
                 info["failed"].append("horizontal_overflow")
             info["ok"] = not info["failed"]
             if args.json:
-                print(json.dumps(info, ensure_ascii=False, indent=2))
+                sys.stdout.write(dumps(info))
             else:
                 print(f"ok={info['ok']} steps={len(info['steps'])} checks={len(info['checks'])} errors={info['error_count']} failed={info['failed']}")
             return 0 if info["ok"] else 1
         if args.action == "shot":
             info = chrome_screenshot(args.target, out=args.out, width=args.width, height=args.height,
-                                     budget_ms=args.budget_ms, timeout_s=args.timeout_s,
-                                     executable=args.executable, no_sandbox=args.no_sandbox)
+                                     **runtime)
         else:
-            info = chrome_pdf(args.target, out=args.out, budget_ms=args.budget_ms,
-                              timeout_s=args.timeout_s, executable=args.executable, no_sandbox=args.no_sandbox)
+            info = chrome_pdf(args.target, out=args.out, **runtime)
         if args.json:
-            print(json.dumps(info, ensure_ascii=False, indent=2))
+            sys.stdout.write(dumps(info))
         else:
             print(f"{info['path']} ({info['bytes']} B)")
         return 0
