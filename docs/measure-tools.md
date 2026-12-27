@@ -9,10 +9,10 @@
 | 📏 ruler | origin, length, angle | length, `dx`, `dy`, angle |
 | 📐 set square | right-angle origin, leg, angle; `45` is 45-45-90, `30` is 30-60-90 | both legs and the hypotenuse |
 | 🧭 compass | center and radius | radius, diameter, circumference |
-| 📏 protractor | vertex, radius, baseline angle, sweep from 0 to 180 | sweep, radius, baseline and ray endpoints |
+| 📏 protractor | vertex, radius, baseline angle, sweep from 0° to 180° | sweep, radius, baseline and ray endpoints |
 | 🎯 color trace | seed pixel on a screenshot, optional channel tolerance | connected area and bbox |
 
-The protractor baseline at angle 0 points right. Its arc opens upward, so sweep 90 puts the ray straight up. Drag an instrument to move it. Drag a ruler end, a square corner, the compass rim, the protractor baseline end, or the sweep ray to resize or rotate. `〄` lowers overlay opacity so the page shows through. `〠` lets clicks reach the page under the sheet. Color trace needs a screenshot: `open` captures one after navigation; `html --shot` embeds a PNG. `open` captures the page before the overlay is mounted, so tracing reads page pixels rather than the instruments. Overlay clicks use channel tolerance 8 so antialiased edges stay in the region, and the last trace bbox is outlined. `記録` prints the snapshot; headed `open` keeps the window until it is closed.
+The protractor baseline at angle 0° points right. Its arc opens upward, so sweep 90° puts the ray straight up. Drag an instrument to move it. Drag a ruler end, a square corner, the compass rim, the protractor baseline end, or the sweep ray to resize or rotate. `〄` lowers overlay opacity so the page shows through. `〠` lets clicks reach the page under the sheet. Color trace needs a screenshot: `open` captures one after navigation; `html --shot` embeds a PNG. `open` captures the page before the overlay is mounted, so tracing reads page pixels rather than the instruments. Overlay clicks use channel tolerance 8 so antialiased edges stay in the region, and the last trace bbox is outlined. `記録` prints the snapshot; headed `open` keeps the window until it is closed.
 
 Missing or zero-area boxes leave IoU unset. `trace --target-box` reuses `rectangle_agreement` from `btklib.platform_adapter`.
 

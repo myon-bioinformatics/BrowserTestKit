@@ -318,7 +318,7 @@ sync/async execution reuse one Page for the whole trail.
 
 ### OS × browser × device comparison (`btklib/platform_probe.py`, `platform-matrix`)
 
-Opens `fixtures/platform_probe.html` in one environment and records `btk-platform-facts/1`: screen and available area, window outer/inner size (the difference is the window frame, real only with `--headed`), scrollbar width (page and an always-scrolling probe, so overlay scrollbars show as 0), `devicePixelRatio`, `visualViewport`, safe-area insets, pointer/hover/touch, measured font widths, platform and browser version. An environment **passes** when the layout holds (no horizontal overflow, no overlap, nothing clipped) and a real click — a tap on touch profiles — at the integer centre of the button registers. `min_ok_width` is the narrowest viewport width where the layout still holds, found by binary search (≤ 13 probes).
+Opens `fixtures/platform_probe.html` in one environment and records `btk-platform-facts/1`: screen and available area, window outer/inner size (the difference is the window frame, real only with `--headed`), scrollbar width (page and an always-scrolling probe, so overlay scrollbars show as 0 px), `devicePixelRatio`, `visualViewport`, safe-area insets, pointer/hover/touch, measured font widths, platform and browser version. An environment **passes** when the layout holds (no horizontal overflow, no overlap, nothing clipped) and a real click — a tap on touch profiles — at the integer centre of the button registers. `min_ok_width` is the narrowest viewport width where the layout still holds, found by binary search (≤ 13 probes).
 
 ```bash
 python -m btklib.platform_probe collect --browser webkit --profile iphone --out platform-results
