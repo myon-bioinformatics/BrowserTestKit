@@ -1730,3 +1730,75 @@ def test_chrome_cli_keeps_standalone_entry_help(tmp_path):
     for command in ("inspect", "probe", "coverage", "emulate", "act"):
         assert command in result.stdout
     assert result.stderr == ""
+
+
+@pytest.mark.parametrize("command,flags,payload,expected,positionals,keywords", [
+    ("console", ["--fail-on-error"], {"messages": [{"level": "log", "text": "hello"}], "error_count": 1},
+     "[log] hello\n", (), {}),
+    ("layout", ["--width", "320", "--height", "800"],
+     {"content_size": {"width": 320, "height": 800}, "horizontal_overflow": False, "nodes": 3},
+     "320x800 overflow=False nodes=3\n", (), {"width": 320, "height": 800}),
+    ("a11y", ["--role", "button", "--limit", "3"], {"nodes": [{"role": "button", "name": "go"}]},
+     "button: go\n", (), {"role": "button", "limit": 3}),
+    ("net", ["--fail-on-error"], {"requests": [{"failed": False,"status": 200,"method": "GET","url": "/ok"},
+                                              {"failed": True,"status": None,"method": "GET","url": "/bad"}], "error_count": 1},
+     "200 GET /ok\nFAILED GET /bad\n", (), {}),
+    ("security", [], {"security_state": "secure", "certificate": {"protocol": "TLS", "issuer": "Example"}},
+     "secure TLS Example\n", (), {}),
+    ("storage", [], {"cookie_count": 2, "local_storage_keys": ["key"], "session_storage_keys": []},
+     "cookies=2 localStorage=['key'] sessionStorage=[]\n", (), {}),
+    ("query", ["p", "--limit", "4", "--width", "400"],
+     {"matched": 2, "elements": [{"id": "id", "index": 0, "tag": "p", "visible": True, "text": "hello"},
+                                   {"id": "", "index": 1, "tag": "p", "visible": False, "text": ""}]},
+     "matched=2\n[0] <p#id> visible=True 'hello'\n[1] <p> visible=False ''\n", ("p",),
+     {"limit": 4, "width": 400, "height": 720}),
+    ("style", ["p", "--prop", "color", "--prop", "font-family", "--limit", "3"],
+     {"matched": 1, "elements": [{"id": "", "index": 0, "tag": "p", "computed": {"color": "red", "font-family": "sans"}}]},
+     "matched=1\n[0] <p> color=red font-family=sans\n", ("p",),
+     {"limit": 3, "width": 1280, "height": 720, "props": ["color", "font-family"]}),
+    ("perf", [], {"navigation": None, "resource_count": 5, "metrics": {"Nodes": 3}},
+     "dcl=Nonems load=Nonems resources=5 nodes=3\n", (), {}),
+    ("links", ["--kind", "img", "--limit", "7"], {"total": 1, "external_count": 0,
+     "items": [{"kind": "img", "url": "/image.png", "label": "logo"}]},
+     "total=1 external=0\n[img] /image.png (logo)\n", (), {"kind": "img", "limit": 7}),
+    ("forms", [], {"form_count": 1, "field_count": 2, "missing_label_count": 0, "missing_placeholder_count": 1},
+     "forms=1 fields=2 missing_label=0 missing_placeholder=1\n", (), {}),
+    ("meta", [], {"title": "Title", "lang": "ja", "metas": {"a": "b"}, "headings": ["h"]},
+     "title='Title' lang='ja' metas=1 headings=1\n", (), {}),
+    ("media", ["--limit", "8"], {"image_count": 1, "broken_count": 0, "missing_alt_count": 1, "svg_count": 2, "canvas_count": 3},
+     "images=1 broken=0 missing_alt=1 svg=2 canvas=3\n", (), {"limit": 8}),
+    ("fonts", [], {"face_count": 2, "loaded_count": 1, "used_families": ["Meiryo"]},
+     "faces=2 loaded=1 used=1\n", (), {}),
+    ("headers", [], {"status": 200, "protocol": "h2", "headers": {"type": "html"}},
+     "status=200 protocol=h2 headers=1\n", (), {}),
+])
+def test_chrome_observation_cli_preserves_output_arguments_and_failure_codes(
+        monkeypatch, capsys, command, flags, payload, expected, positionals, keywords):
+    """The common dispatch passes the same public API arguments and emits the same text/JSON or errors."""
+    calls = []
+    runtime = {"budget_ms": 17, "timeout_s": 2.0, "executable": Path("chrome"), "no_sandbox": True}
+    argv = ["chrome", command, "dummy.html", *flags, "--budget-ms", "17", "--timeout-s", "2",
+            "--executable", "chrome", "--no-sandbox"]
+
+    def observe(*args, **kwargs):
+        calls.append((args, kwargs))
+        return payload
+
+    monkeypatch.setattr(btk, "chrome_" + command, observe)
+    code = int(command in ("console", "net"))
+    assert btk.main(argv) == code
+    assert capsys.readouterr() == (expected, "")
+    assert btk.main(argv + ["--json"]) == code
+    assert capsys.readouterr() == (btk.dumps(payload), "")
+    assert calls == [(("dummy.html", *positionals), {**keywords, **runtime})] * 2
+    # JSON mode must never evaluate the text-only fields.
+    monkeypatch.setattr(btk, "chrome_" + command, lambda *a, **k: {"error_count": 0})
+    assert btk.main(argv + ["--json"]) == 0
+    assert capsys.readouterr() == (btk.dumps({"error_count": 0}), "")
+
+    def fail(*args, **kwargs):
+        raise ValueError("fixture failure")
+
+    monkeypatch.setattr(btk, "chrome_" + command, fail)
+    assert btk.main(argv) == 1
+    assert capsys.readouterr() == ("", "btk.py chrome: fixture failure\n")
