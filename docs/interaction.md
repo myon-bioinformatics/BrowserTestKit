@@ -237,6 +237,27 @@ prefilled value does not count as a hint for a cleared text field. The label
 check looks for explicit naming evidence, including text in a resolved
 `aria-labelledby` reference; it is not a full accessible-name or contrast audit.
 
+### Emoji signs: from a control back to its name
+
+`read_signs(items, table, area=None)` and `judge_signs(items, table, area=None)` read observed controls by TaxOntOy's
+emoji signs (`btklib/emoji_signs.py` and `btklib/emoji-signs.toon`, vendored and pinned in `vendor.lock.json`): one table
+that says what an emoji stands for (`switch.warm: 🔥 先に温める`). Both are pure, like `judge_contrast`: give them what a
+page showed (`path`, `text`, the accessible `name`).
+
+```python
+from btklib import emoji_signs
+from btklib.json_structure import parse_toon
+from btklib.ui_contracts import judge_signs, read_signs
+
+table = emoji_signs.table(parse_toon)
+emoji_signs.show("switch.warm", table)                       # "🔥": what to look for on the page
+read_signs([{"path": "label[2]", "text": "🔥", "name": "先に温める"}], table)[0]["sign"]   # "switch.warm": and the way back
+checks, counts = judge_signs(controls, table)                # sign_agrees fails for 🔥 named 熱波: one emoji, another meaning
+```
+
+`sign_agrees` names each control whose emoji is a sign's while its words are not; `sign_observed` fails when no control
+showed a sign, so an empty page is never a pass. Which controls a page has is the page's; the table is TaxOntOy's.
+
 ## Source and adoption
 
 Extracted from intermediate work that did not reach a shared place:
