@@ -178,7 +178,7 @@ as it stands: `scope` is a btk locator (default `css:body`, first match), so a p
 samples (empty, error, long title, narrow width) is checked by giving each sample's container.
 They run at `NARROW_VIEWPORTS` too, `320x568` (is_mobile, has_touch; WCAG 1.4.10 reflow), and
 `check --viewports` asks for it for these two contracts only (`required_viewports(contract)`).
-The pages need `<meta name="viewport" content="width=device-width, initial-scale=1">` for 320 to mean 320.
+The pages need `<meta name="viewport" content="width=device-width, initial-scale=1">` for 320 to mean 320 CSS px.
 
 | check | passes when |
 | --- | --- |
@@ -191,7 +191,7 @@ The pages need `<meta name="viewport" content="width=device-width, initial-scale
 | `tap_target_reachable` | no target crosses the right edge of the layout viewport (the 320px overflow) |
 
 Plan keys: `scope`; `exclude` (a CSS selector left out, for example a skip link that is meant to be hidden until focused);
-contrast: `normal`, `large` (1 to 21); tap_target: `min` (1 to 200), `selector` (replaces `TAP_SELECTOR`: links, buttons,
+contrast: `normal`, `large` (1 to 21); tap_target: `min` (1 to 200 CSS px), `selector` (replaces `TAP_SELECTOR`: links, buttons,
 form controls, `summary`, and the usual interactive roles). A bad value is a failed `error` check.
 
 Contrast is computed from computed styles: each ancestor's background and opacity form a group, the root group lands on a
