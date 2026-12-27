@@ -31,6 +31,7 @@ CSS_SHORTHAND = re.compile(r"(?<![\w-])font\s*:\s*[^;}\n]*?\d(?:px|pt|em|rem|%)(
 # JSON `"family": "..."` and JS `family:'...'` (Plotly font objects); not `font-family`.
 PLOTLY_FAMILY = re.compile(r"""(?<![\w-])["']?family["']?\s*:\s*(["'])((?:\\.|(?!\1).)*)\1""")
 PLOTLY_CALL = re.compile(r"\bPlotly\s*\.\s*(?:newPlot|react|plot)\s*\(")
+QUOTE_ENTITY = re.compile(r"&(?:#x0*27|#0*39|apos|quot|#x0*22|#0*34);", re.I)
 SCRIPT = re.compile(r"<script\b[^>]*>(.*?)</script>", re.S | re.I)
 
 
@@ -94,6 +95,9 @@ def scan(text: str, suffix: str) -> tuple[int, list[tuple[int, str]]]:
                     problems.append((1, "Plotly spec has no layout.font.family (Plotly's default is Open Sans)"))
             return seen, problems
     text = strip_bundles(text)
+    if suffix in {".html", ".htm"}:
+        # style="font-family:&#x27;Meiryo&#x27;,…": a quote written as an entity is a quote, and its ";" does not end the value
+        text = QUOTE_ENTITY.sub(lambda m: "\"" if m.group(0).lower() == "&quot;" else "'", text)
     seen, problems = 0, []
     for pattern, kind in ((CSS_FAMILY, "font-family"), (CSS_SHORTHAND, "font"), (PLOTLY_FAMILY, "plotly family")):
         for m in pattern.finditer(text):

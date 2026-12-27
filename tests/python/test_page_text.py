@@ -1138,6 +1138,15 @@ def test_plotly_call_without_any_figure_family_fails_because_plotly_defaults_to_
     assert scan(ok)[1] == []
 
 
+def test_a_quote_written_as_an_entity_in_a_style_attribute_is_a_quote():
+    """style="font-family:&#x27;Meiryo&#x27;,…" asks for Meiryo: the entity's ";" does not end the value (HTML only)."""
+    assert cf.scan('<div style="font-family:&#x27;Meiryo&#x27;,Meiryo UI,sans-serif;color:red">x</div>', ".html") == (1, [])
+    assert cf.scan('<div style="font-family:&quot;Meiryo&quot;,sans-serif">x</div>', ".html") == (1, [])
+    seen, problems = cf.scan('<div style="font-family:&#39;Courier New&#39;,Meiryo">x</div>', ".html")
+    assert seen == 1 and "courier new" in problems[0][1]
+    assert cf.scan("a{font-family:&#x27;Meiryo&#x27;}", ".css")[1]  # CSS has no entities
+
+
 def test_plotly_json_spec_needs_layout_font_family():
     spec_check_font_family = {"data": [], "layout": {"title": "t"}}
     assert "Open Sans" in scan(json.dumps(spec_check_font_family), ".json")[1][0][1]
