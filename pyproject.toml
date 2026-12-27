@@ -36,7 +36,7 @@ pages = [
     "pysaiyanweboo @ git+https://github.com/myon-bioinformatics/PySaiyanWeBoo@main",
 ]
 browser = [
-    "playwright>=1.66.0",
+    "playwright>=1.66.1",
 ]
 
 # pytest-xdist spreads the browser lanes over the runner's cores (each test launches its own browser).
