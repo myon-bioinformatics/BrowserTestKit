@@ -77,8 +77,36 @@ _OBSERVE = """() => {
   const scrollers = [...document.querySelectorAll(
       '.ui-math-scroll, [data-ui-math-scroll], [class*=scroll]')].filter(visible)
     .filter((el) => el.scrollWidth > el.clientWidth + 1)
-    .map((el) => ({selector: label(el), scroll_width: el.scrollWidth,
-                   client_width: el.clientWidth}));
+    .map((el) => {
+      const css = getComputedStyle(el), old = el.scrollLeft;
+      const row = {selector: label(el), scroll_width: el.scrollWidth,
+        client_width: el.clientWidth, client_height: el.clientHeight,
+        overflow_x: css.overflowX, position: css.position, clip_path: css.clipPath,
+        aria_label: el.getAttribute('aria-label'), role: el.getAttribute('role'),
+        tab_index: el.tabIndex};
+      const controlled = el.getAttribute('aria-controls');
+      const target = controlled && document.getElementById(controlled);
+      if (el.matches('.ui-math-scroll,[data-ui-math-scroll]') && el.querySelector('math'))
+        row.contract = 'math';
+      else if (el.hasAttribute('data-ui-scroll')) row.contract = 'table';
+      else if (el.matches('.ui-scroll-top') && target && target.hasAttribute('data-ui-scroll'))
+        row.contract = 'table-header';
+      else if (el.matches('.ui-scroll-hint') && el.clientWidth <= 1 && el.clientHeight <= 1 &&
+               css.position === 'absolute' && css.clipPath === 'inset(50%)')
+        row.contract = 'clipped-hint';
+      if (row.contract && row.contract !== 'clipped-hint') {
+        try {
+          el.scrollLeft = el.scrollWidth;
+          const high = el.scrollLeft;
+          el.scrollLeft = -el.scrollWidth;
+          row.scroll_range = Math.abs(high - el.scrollLeft);
+        } finally {
+          el.scrollLeft = old;
+          row.restored = el.scrollLeft === old;
+        }
+      }
+      return row;
+    });
   const footer = [...document.querySelectorAll('footer, [data-ui-door], [data-dock]')]
     .find(visible) || null;
   const footerRect = footer ? rect(footer) : null;
@@ -177,6 +205,21 @@ def _duplicates(values):
     return dupes
 
 
+def _intentional_scroll(row):
+    """Only declared, keyboard-reachable and measured scrollers are allowed."""
+    kind = row.get("contract")
+    if kind == "clipped-hint":
+        return (row.get("client_width", 2) <= 1 and row.get("client_height", 2) <= 1
+                and row.get("position") == "absolute"
+                and row.get("clip_path") == "inset(50%)"
+                and row.get("overflow_x") == "hidden")
+    return (kind in {"math", "table", "table-header"}
+            and row.get("overflow_x") in {"auto", "scroll"}
+            and bool(row.get("aria_label")) and row.get("role") in {"group", "region"}
+            and row.get("tab_index", -1) >= 0 and row.get("restored") is True
+            and row.get("scroll_range", -1) >= row["scroll_width"] - row["client_width"] - 1)
+
+
 def judge(record: dict) -> list[dict]:
     """One observed tour record -> checks. Pure: the page is not needed."""
     checks = []
@@ -233,9 +276,10 @@ def judge(record: dict) -> list[dict]:
                      for img in seen["broken_images"][:LISTED]))
         ok(f"no_unrendered_markup:{route}", not seen["unrendered_markup"],
            "; ".join(seen["unrendered_markup"][:LISTED]))
-        ok(f"no_child_h_scroll:{route}", not seen["child_scrollers"],
+        unintended = [row for row in seen["child_scrollers"] if not _intentional_scroll(row)]
+        ok(f"no_unintended_child_h_scroll:{route}", not unintended,
            "; ".join(f"{s['selector']} {s['scroll_width']}px in {s['client_width']}px"
-                     for s in seen["child_scrollers"][:LISTED]))
+                     for s in unintended[:LISTED]))
         clipped = [c for c in seen["canvases"]
                    if c["left"] < -mobile_probe.OVERFLOW_TOLERANCE_PX
                    or c["right"] > width + mobile_probe.OVERFLOW_TOLERANCE_PX]

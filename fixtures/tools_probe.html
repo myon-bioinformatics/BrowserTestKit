@@ -29,7 +29,7 @@
   <section id="tetris-board" data-ui-view hidden><h1>テトリス盤</h1><p>盤面の説明です。</p></section>
   <section id="model-studio" data-ui-view hidden><h1>モデル工房</h1><p>モデルの説明です。</p></section>
   <a href="#board">内部見出し（工房ではない）</a>
-  <div class="ui-math-scroll"><span>式は描画済みです</span></div>
+  <div class="ui-math-scroll" tabindex="0" role="group" aria-label="数式"><div style="min-width:600px"><math xmlns="http://www.w3.org/1998/Math/MathML"><mn>1</mn></math></div></div>
   <img alt="dot" width="8" height="8"
        src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNoaGgAAAMEAYFL09IQAAAAAElFTkSuQmCC">
   <canvas id="board" width="200" height="120"></canvas>
@@ -58,6 +58,9 @@
       '<img alt="broken" src="">' +
       '<p class="error">エラー: 読み込めません</p>' +
       '<p class="error">エラー: 読み込めません</p>';
+  }
+  if (fault === 'clipped-scroll') {
+    document.querySelector('.ui-math-scroll').style.overflowX = 'hidden';
   }
   if (fault === 'covered') {
     Object.assign(document.getElementById('board').style,

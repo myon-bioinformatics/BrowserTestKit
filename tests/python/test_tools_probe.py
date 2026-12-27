@@ -76,7 +76,7 @@ def test_judge_names_each_tour_failure(overrides, expected):
     (lambda v: v.update(unrendered_markup=[r"\(x^2\)"]), "no_unrendered_markup:tetris-board"),
     (lambda v: v.update(child_scrollers=[{"selector": ".ui-math-scroll",
                                           "scroll_width": 600, "client_width": 360}]),
-     "no_child_h_scroll:tetris-board"),
+     "no_unintended_child_h_scroll:tetris-board"),
     (lambda v: v["canvases"][0].update(right=460.0), "canvas_in_viewport:tetris-board"),
     (lambda v: v["canvases"][0].update(footer_overlap_px2=1200.0),
      "canvas_not_under_footer:tetris-board"),
@@ -143,6 +143,7 @@ def test_fixture_tour_passes_mobile_audit(browser_name):
     assert rec["viewport"]["width"] == 390
     assert list(rec["views"]) == ROUTES
     for view in rec["views"].values():
+        assert view["child_scrollers"] and view["child_scrollers"][0]["contract"] == "math"
         assert view["hidden_image_candidates"]
         assert view["error_like_prose"]
         assert view["headings"].count("どのカードかな？") == 2
@@ -215,3 +216,27 @@ def test_fixed_canvas_remains_covered_after_scroll():
         canvas = rec["views"][route]["canvases"][0]
         assert canvas["footer_overlap_px2"] > 0
         assert canvas["after_scroll"]["footer_overlap_px2"] > 0
+
+
+def test_declared_scroll_needs_accessibility_and_actual_range():
+    rec = record()
+    seen = rec["views"]["model-studio"]
+    good = {"contract": "math", "selector": ".ui-math-scroll", "scroll_width": 600, "client_width": 300,
+            "overflow_x": "auto", "aria_label": "数式", "role": "group", "tab_index": 0,
+            "restored": True, "scroll_range": 300}
+    seen["child_scrollers"] = [good]
+    assert failed_checks(rec) == set()
+    for overrides in ({"overflow_x": "hidden"}, {"scroll_range": 0}, {"restored": False},
+                      {"tab_index": -1}, {"aria_label": ""}, {"contract": "unverified"}):
+        seen["child_scrollers"] = [{**good, **overrides}]
+        assert failed_checks(rec) == {"no_unintended_child_h_scroll:model-studio"}
+
+
+@pytest.mark.browser
+def test_declared_but_noninteractive_scroll_is_not_accepted():
+    _skip_unless("chromium")
+    rec = tools_probe.probe(FIXTURE.resolve().as_uri() + "?fault=clipped-scroll",
+                            routes=tuple(ROUTES), browser_name="chromium", settle_ms=0)
+    assert rec["status"] == "fail"
+    for route in ROUTES:
+        assert f"no_unintended_child_h_scroll:{route}" in failed_checks(rec)

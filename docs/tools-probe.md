@@ -19,8 +19,11 @@ view and the corresponding declared view is exclusively visible; no uncaught or 
 no broken visible `<img>` (`src=""` or `complete && naturalWidth === 0`); no
 unrendered LaTeX (`\(`, `\[`, `$$`, `\frac`-style commands) or backticks in
 visible prose (`code`/`pre` are exempt — they legitimately show source); no
-child container scrolling sideways (`.ui-math-scroll`, `[class*=scroll]`
-with `scrollWidth > clientWidth`); every visible canvas stays inside the
+undeclared or unreachable child container scrolling sideways (`.ui-math-scroll`, `[class*=scroll]`
+with `scrollWidth > clientWidth`); declared math/table scroll regions are recorded
+and only accepted when labelled, keyboard reachable, scrollable across their
+full range, and restored. Noninteractive clipped accessibility hints are
+recorded separately from unintended horizontal clipping; every visible canvas stays inside the
 viewport horizontally and clear of the footer/dock after normal scrolling (initial
 intersection remains recorded; clearance must have zero intersection, a
 visible canvas, and a center hit, not just a changed scroll offset) (the `#slide-studio` /
