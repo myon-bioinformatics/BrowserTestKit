@@ -1013,15 +1013,16 @@ def test_every_sign_goes_from_its_name_to_a_control_and_back():
                 assert _verdicts(uc.judge_signs(controls, table)[0]) == {"sign_agrees": True, "sign_observed": True}
             assert sign["emoji"] and sign["word"] and sign["en"]
             count += 1
-    assert count >= 30 and signs.shared(table) == {}
+    assert count >= 30 and signs.confusable(table) == {}      # an emoji in several areas has one keeper; the others have their own icon
+    assert signs.keeper("🔥", table) == "world.fire" and not signs.keeps_emoji("switch.warm", table) and signs.icon("switch.warm", table)["width"] == 8
 
 
 def test_an_emoji_reused_for_other_words_is_named_not_passed():
     signs, table = _signs()
     controls = [{"path": "header>details[2]>summary", "text": "🔘", "name": "オン・オフ"},
                 {"path": "label[2]", "text": "🔥", "name": "Warm up ahead"},
-                {"path": "h2", "text": "🔥 熱波", "name": "熱波"},          # 🔥 is switch.warm's: other words after it
-                {"path": "button[4]", "text": "🧭", "name": "進む"},        # 🧭 is switch.si's: another accessible name
+                {"path": "h2", "text": "🔥 熱波", "name": "熱波"},          # 🔥 is a sign's (fire, warm-up, heat): other words after it
+                {"path": "button[4]", "text": "🧭", "name": "進む"},        # 🧭 is a sign's: another accessible name
                 {"path": "button[5]", "text": "保存", "name": "保存"},      # no sign's emoji: not judged
                 {"path": "p", "text": "🦖 恐竜", "name": ""}]               # an emoji no sign has: not judged
     read = uc.read_signs(controls, table)
@@ -1030,8 +1031,9 @@ def test_an_emoji_reused_for_other_words_is_named_not_passed():
     checks, counts = uc.judge_signs(controls, table)
     assert _verdicts(checks) == {"sign_agrees": False, "sign_observed": True}
     detail = dict((name, text) for name, _ok, text in checks)["sign_agrees"]
-    assert '4 control(s) show a sign\'s emoji, 2 with other words' in detail and 'h2 "🔥 熱波" named "熱波" (the emoji is switch.warm)' in detail
-    assert 'button[4] "🧭" named "進む" (the emoji is switch.si)' in detail
+    assert '4 control(s) show a sign\'s emoji, 2 with other words' in detail and 'h2 "🔥 熱波" named "熱波" (the emoji is world.fire, switch.warm, quantity.heat)' in detail
+    assert 'button[4] "🧭" named "進む" (the emoji is world.radar, switch.si, error.clue)' in detail
+    assert _verdicts(uc.judge_signs(controls[2:4], table, "switch")[0]) == {"sign_agrees": False, "sign_observed": True}   # in one area it is one sign's
     assert counts == {"total": 6, "observed": 4, "skipped": 2, "unchecked": 0}
     # in the header's own area 🔥 is nobody's sign, so the heading is not judged there; an empty page is never a pass
     assert _verdicts(uc.judge_signs(controls[2:3], table, "header")[0]) == {"sign_agrees": True, "sign_observed": False}
