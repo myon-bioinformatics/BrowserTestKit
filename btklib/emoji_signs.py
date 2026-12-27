@@ -10,6 +10,16 @@ may have other words for the same thing after `` | `` (``run: ▶ 実行 | 再�
 with as many under ``en``): the first is the word it shows, and any of them
 reads back to it.
 
+A title is not a control: 📋 before the name of a list says "this is a list",
+whatever the list is called. ``kinds`` writes that broad meaning once per emoji
+with the words that show it (``list: 📋 一覧 | 項目 | list``), and ``judge`` says
+of any shown text whether it is a sign (``same``), one of its emoji's kind
+(``kin``, with the word that showed it), another meaning (``other``) or no
+sign's emoji at all (``none``). Nothing is an exception: a text is judged by a
+relation that is written down, and ``edges`` gives those relations as a graph
+(``narrower`` from a kind to its signs) for whoever walks it (OnTautoLogy's
+``reach`` and ``why``).
+
 Emoji are few, so meanings collide. A sign may also have an icon of its own
 under ``icons``: a small square of dots written on one line as its colours, then
 its rows (``f97316 fde047|...1....|..11....|…``: ``.`` is empty, ``1`` the first
@@ -31,11 +41,13 @@ import re
 import unicodedata
 from pathlib import Path
 
-__all__ = ["SCHEMA", "SOURCE", "LABELS", "GRID", "table", "validate", "sign", "show", "read", "name_of", "shared", "misused", "icon", "keeper", "keeps_emoji", "confusable"]
+__all__ = ["SCHEMA", "SOURCE", "LABELS", "GRID", "table", "validate", "sign", "show", "read", "name_of", "shared", "misused", "icon", "keeper", "keeps_emoji", "confusable",
+           "VERDICTS", "kind_of", "judge", "edges"]
 
 SCHEMA = "taxontoy-emoji-signs/1"
 SOURCE = Path(__file__).with_name("emoji-signs.toon")
 LABELS = ("emoji", "words", "both")
+VERDICTS = ("same", "kin", "other", "none")   # what a shown text is to the table, from the closest relation to none
 GRID = "ironmate-pixel-grid/1"   # the dot art an icon is given as: Ironmate's pixel grid, drawn by whoever draws
 _NAME = re.compile(r"[a-z][a-z0-9-]*")
 _ICON = re.compile(r"[0-9a-f]{6}(?: [0-9a-f]{6}){0,8}(?:\|[.1-9]{8,16}){8,16}")
@@ -86,13 +98,26 @@ def _dots(value):
 
 def validate(document):
     """The errors of an emoji-signs document, in reading order; an empty list means it is sound."""
-    if not isinstance(document, dict) or not {"schema", "signs", "en"} <= set(document) <= {"schema", "signs", "en", "icons"} \
+    if not isinstance(document, dict) or not {"schema", "signs", "en"} <= set(document) <= {"schema", "signs", "en", "icons", "kinds"} \
             or document.get("schema") != SCHEMA:
-        return [f"the document has schema {SCHEMA!r}, signs and en (and icons)"]
+        return [f"the document has schema {SCHEMA!r}, signs and en (and icons, kinds)"]
     signs, english = document["signs"], document["en"]
-    if not isinstance(signs, dict) or not signs or not isinstance(english, dict) or not isinstance(document.get("icons", {}), dict):
-        return ["signs, en and icons are areas of names"]
-    errors = []
+    if not isinstance(signs, dict) or not signs or not isinstance(english, dict) or not isinstance(document.get("icons", {}), dict) \
+            or not isinstance(document.get("kinds", {}), dict):
+        return ["signs, en and icons are areas of names, and kinds are names"]
+    errors, broad = [], {}
+    for name, value in document.get("kinds", {}).items():
+        where = f"kinds.{name}"
+        parts = _split(value)
+        if not isinstance(name, str) or not _NAME.fullmatch(name) or parts is None:
+            errors.append(f"{where} is a lower-case name with one emoji, a space and the words that show it")
+            continue
+        if _mark(parts[0]) in broad:
+            errors.append(f"{where} repeats the emoji of kinds.{broad[_mark(parts[0])]}")     # an emoji has one broad meaning
+        broad.setdefault(_mark(parts[0]), name)
+        cues = [_fold(word) for word in _words(value.partition(" ")[2])]
+        if len(set(cues)) != len(cues):
+            errors.append(f"{where} repeats a word")
     for area, names in signs.items():
         if not isinstance(area, str) or not _NAME.fullmatch(area) or not isinstance(names, dict) or not names:
             errors.append(f"signs.{area} is a lower-case area with at least one name")
@@ -250,6 +275,58 @@ def confusable(document):
         if bare:
             left[emoji] = bare
     return left
+
+
+def kind_of(emoji, document):
+    """The broad meaning of an emoji: {"name": ``kind.list``, "emoji", "word", "cues"}, or None when ``kinds`` has none for it."""
+    if not isinstance(emoji, str) or not emoji.strip():
+        raise ValueError("an emoji to look up is nonempty text")
+    for name, value in document.get("kinds", {}).items():
+        mark, word = _split(value)
+        if _mark(mark) == _mark(emoji.strip()):
+            return {"name": f"kind.{name}", "emoji": mark, "word": word, "cues": _words(value.partition(" ")[2])}
+    return None
+
+
+def judge(shown, document, area=None, said=""):
+    """What a shown text is to the table: {"verdict", "names", "kind", "cue"}. Nothing is excepted; each verdict is a relation.
+
+    ``same``: it is a sign (``names``: the sign, or the signs of several areas). ``kin``: its emoji has a broad meaning and
+    one of that kind's words is in the text or in ``said`` (what the control is called): ``kind`` and ``cue`` say which.
+    ``other``: the emoji is a sign's or a kind's and the words are neither: another meaning under one emoji. ``none``: no
+    sign (of ``area`` when given) or kind has its emoji, or it shows none.
+    """
+    if not isinstance(shown, str) or not shown.strip() or not isinstance(said, str):
+        raise ValueError("a text to judge is nonempty, and what it is called is text")
+    text = shown.strip()
+    emoji = text.split(" ", 1)[0]
+    if any(mark.isalnum() for mark in emoji) or not any(unicodedata.category(mark) in ("So", "Sm", "Po") for mark in emoji):
+        return {"verdict": "none", "names": [], "kind": None, "cue": None}
+    whole = read(text, document, area)
+    names = [name for name in whole if not said.strip() or name in read(said, document, area)] if text != emoji or said.strip() else whole
+    if text == emoji and said.strip():
+        names = [name for name in read(emoji, document, area) if name in read(said, document, area)]
+    broad = kind_of(emoji, document)
+    if names:
+        return {"verdict": "same", "names": names, "kind": broad["name"] if broad else None, "cue": None}
+    if broad:
+        heard = _fold(text.partition(" ")[2] + " " + said)
+        cue = next((word for word in broad["cues"] if _fold(word) in heard), None)
+        if cue is not None:
+            return {"verdict": "kin", "names": [], "kind": broad["name"], "cue": cue}
+    known = read(emoji, document, area) or broad           # in one area, another area's emoji is nobody's
+    return {"verdict": "other" if known else "none", "names": read(emoji, document, area), "kind": broad["name"] if broad else None, "cue": None}
+
+
+def edges(document):
+    """The table's relations as a graph: ``{"kind": "narrower", "source": kind, "target": sign}`` for every sign whose emoji
+    has a broad meaning, in table order. The shape is OnTautoLogy's (``check``, ``reach``, ``why``); walking it is the walker's."""
+    found = []
+    for entry in _all(document):
+        broad = kind_of(entry["emoji"], document)
+        if broad:
+            found.append({"kind": "narrower", "source": broad["name"], "target": entry["name"]})
+    return found
 
 
 def misused(shown, document, area=None):
