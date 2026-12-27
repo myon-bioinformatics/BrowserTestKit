@@ -34,6 +34,7 @@ any fragment of it (`scope`, default css:body), as it stands, and are meant to r
 
     check(page, {"contract": "contrast", "scope": "css:#sample"})   # WCAG contrast of every visible text, 4.5:1 / 3:1 large
     check(page, {"contract": "tap_target", "min": 44})              # interactive elements at least 44px in both directions
+    check(page, {"contract": "signs", "area": "header"})            # a control whose emoji is a sign's says that sign's words (TaxOntOy's emoji signs)
 
 contrast: the effective background of each text element is composited from its ancestors' computed colours
 (group opacity included) on a white canvas; the text colour's alpha and opacity are applied the same way. Large text
@@ -767,6 +768,26 @@ _INPUT_READINESS = "async (root, opts) => {" + _QJS + r"""
 }"""
 
 
+# 🪧 What a control shows and what it is called: a button, summary, link, label or ARIA control that is rendered and shows text.
+SIGN_SELECTOR = "button,summary,a[href],label,[role=button],[role=switch],[role=tab],[role=menuitem]"
+_SIGNS = "async (root, opts) => {" + _QJS + r"""
+  const found = new Set(root.matches(opts.selector) ? [root] : []);
+  root.querySelectorAll(opts.selector).forEach((e) => found.add(e));
+  const said = (e) => e ? ((e.getAttribute('aria-label') || '').trim() || (e.getAttribute('title') || '').trim()) : '';
+  const items = [];
+  for (const el of found) {
+    if (opts.exclude && el.closest(opts.exclude)) continue;
+    if (!el.checkVisibility({visibilityProperty: true}) || el.closest('[inert]')) continue;
+    const text = (el.innerText || '').replace(/\s+/g, ' ').trim();
+    if (!text) continue;                                         // a picture alone shows no emoji to read
+    // its own accessible name, or the name of the one field it labels (a switch's track says the words)
+    const field = el.localName === 'label' ? (el.control || el.querySelector('input, select, textarea')) : null;
+    items.push({path: describe(el), text: text.slice(0, 80), name: (said(el) || said(field)).slice(0, 80)});
+  }
+  return {items, ...unseen(root)};
+}"""
+
+
 def _overlay():
     """btklib.element_overlay (luminance and contrast_ratio, shared with svg_text); loaded when a contrast is computed."""
     from btklib import element_overlay
@@ -1070,6 +1091,26 @@ def _input_readiness(run: _Run) -> None:
     _unseen(run, observed)
 
 
+def _signs(run: _Run) -> None:
+    """🪧 Every control in the scope is read back to TaxOntOy's emoji signs: an emoji that is a sign's says that sign's words."""
+    from btklib import emoji_signs
+    from btklib.json_structure import parse_toon
+    table = emoji_signs.table(parse_toon)
+    area = run.entry.get("area")
+    if area is not None and area not in table["signs"]:
+        raise ValueError(f"area must be one of {', '.join(table['signs'])}")
+    run.plan = {"contract": "signs", "scope": run.entry.get("scope") or "css:body", "area": area,
+                **_quality_selectors(run.entry, selector=SIGN_SELECTOR, exclude=None)}
+    scope = _quality_scope(run)
+    if scope is None:
+        return
+    observed = scope.evaluate(_SIGNS, {key: run.plan[key] for key in ("selector", "exclude")})
+    checks, run.counts = judge_signs(observed["items"], table, area)
+    for name, ok, detail in checks:
+        run.ok(name, ok, detail)
+    _unseen(run, observed)
+
+
 CONTRACTS = {
     "dialog": lambda run: _modal(run, drawer=False),
     "drawer": lambda run: _modal(run, drawer=True),
@@ -1079,6 +1120,7 @@ CONTRACTS = {
     "contrast": _contrast,
     "tap_target": _tap_target,
     "input_readiness": _input_readiness,
+    "signs": _signs,
 }
 
 
@@ -1242,7 +1284,7 @@ def main(argv=None) -> int:
     checker.add_argument("--viewports", action="store_true", help="require 390x844 and 1440x900 (and 320x568 for contrast and tap_target) for every contract, name and browser; quality records must also agree on page and plan")
     runner = sub.add_parser("run", help=f"run {' and '.join(QUALITY)} on a page: exit 0 pass, 1 a failed or unsupported record, 2 input error")
     runner.add_argument("page", help="a file path or a URL (to check a fragment, give its container as --scope)")
-    runner.add_argument("--contract", action="append", choices=(*QUALITY, "input_readiness"), help="repeat to choose; default contrast and tap_target")
+    runner.add_argument("--contract", action="append", choices=(*QUALITY, "input_readiness", "signs"), help="repeat to choose; default contrast and tap_target")
     runner.add_argument("--scope", default="css:body", help="btk locator of the element to check (its first match); default css:body")
     runner.add_argument("--min", type=float, default=TAP_MIN_PX, help=f"minimum tap target size in CSS px (default {TAP_MIN_PX})")
     runner.add_argument("--exclude", help="CSS selector of what to leave out (for example a skip link)")

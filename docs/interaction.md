@@ -255,6 +255,19 @@ read_signs([{"path": "label[2]", "text": "🔥", "name": "先に温める"}], ta
 checks, counts = judge_signs(controls, table)                # sign_agrees fails for 🔥 named 熱波: one emoji, another meaning
 ```
 
+On a live page the same judgement is the `signs` contract: it collects every rendered button, summary, link, label and
+ARIA control that shows text (`SIGN_SELECTOR`; `selector`, `exclude`, `scope` and `area` are options), with the accessible
+name of the control or of the field its label holds, and writes one `ui-contract/1` record.
+
+```python
+check(page, {"contract": "signs"})                                         # every area
+check(page, {"contract": "signs", "area": "header", "scope": "css:header"})   # the header's own signs only
+```
+
+```sh
+python -m btklib.ui_contracts run page.html --contract signs
+```
+
 `sign_agrees` names each control whose emoji is a sign's while its words are not; `sign_observed` fails when no control
 showed a sign, so an empty page is never a pass. Which controls a page has is the page's; the table is TaxOntOy's.
 

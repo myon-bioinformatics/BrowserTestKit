@@ -349,7 +349,7 @@ def test_narrow_viewport_is_for_the_quality_contracts():
         assert uc.required_viewports(contract) == ["320x568", "390x844", "1440x900"]
     for contract in ("dialog", "drawer", "disclosure", "tabs", "gesture"):
         assert uc.required_viewports(contract) == ["390x844", "1440x900"]
-    assert set(uc.CONTRACTS) == {"dialog", "drawer", "disclosure", "tabs", "gesture", "contrast", "tap_target", "input_readiness"}
+    assert set(uc.CONTRACTS) == {"dialog", "drawer", "disclosure", "tabs", "gesture", "contrast", "tap_target", "input_readiness", "signs"}
 
 
 def _quality_record(contract="contrast", size=(390, 844), **changes):
@@ -1015,6 +1015,35 @@ def test_every_sign_goes_from_its_name_to_a_control_and_back():
             count += 1
     assert count >= 30 and signs.confusable(table) == {}      # an emoji in several areas has one keeper; the others have their own icon
     assert signs.keeper("🔥", table) == "world.fire" and not signs.keeps_emoji("switch.warm", table) and signs.icon("switch.warm", table)["width"] == 8
+
+
+_SIGN_HEADER = ('<header><details open><summary aria-label="オン・オフ" title="オン・オフ">🔘</summary>'
+                '<label>🔤 <input type="checkbox" role="switch" aria-label="テキスト風"></label>'
+                '<label><svg width="24" height="24"></svg> <input type="checkbox" role="switch" aria-label="先に温める"></label></details>'
+                '<button aria-label="全体設定">⚙️</button><a href="#x">🔗 関連リンク</a><button hidden aria-label="熱波">🔥</button></header>')
+
+
+@pytest.mark.parametrize("markup,plan,expected,observed", [
+    (_SIGN_HEADER + "<main><button>保存する</button></main>", {"contract": "signs"}, set(), 4),                    # 🔘 🔤 ⚙️ 🔗; the picture, the hidden button and 保存する are not judged
+    (_SIGN_HEADER, {"contract": "signs", "area": "header", "scope": "css:header"}, set(), 3),                      # in the header's own area 🔤 is nobody's
+    (_SIGN_HEADER + "<main><button>保存する</button></main>", {"contract": "signs", "scope": "css:main"}, {"sign_observed"}, 0),   # no sign shown: not a pass
+    (_SIGN_HEADER + '<main><button aria-label="熱波">🔥</button><button>🧭 進む</button></main>', {"contract": "signs"}, {"sign_agrees"}, 6),   # one emoji, other words
+    (_SIGN_HEADER, {"contract": "signs", "area": "nowhere"}, {"error"}, None),
+])
+def test_signs_chromium(browsers, markup, plan, expected, observed):
+    """🪧 A real page's controls are read back to TaxOntOy's emoji signs: what each shows and what it is called."""
+    context, page = _page(browsers, "chromium", "390x844")
+    try:
+        page.set_content(markup)
+        record = uc.check(page, plan)
+        assert _failed(record) == expected
+        if observed is not None:
+            assert record["counts"]["observed"] == observed and record["plan"]["selector"] == uc.SIGN_SELECTOR
+        if expected == {"sign_agrees"}:
+            detail = next(c["detail"] for c in record["checks"] if c["name"] == "sign_agrees")
+            assert 'button "🔥" named "熱波" (the emoji is world.fire, switch.warm, quantity.heat)' in detail and '"🧭 進む"' in detail
+    finally:
+        context.close()
 
 
 def test_an_emoji_reused_for_other_words_is_named_not_passed():
