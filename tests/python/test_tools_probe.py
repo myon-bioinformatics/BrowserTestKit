@@ -107,6 +107,51 @@ def test_missing_or_extra_views_never_pass(mutation):
     assert "route_plan_complete" in failed_checks(rec)
 
 
+
+@pytest.mark.parametrize("signature", [None, "", " ", False, 42, [], {"fake": 1}])
+def test_missing_or_invalid_initial_signature_is_not_a_baseline(signature):
+    assert failed_checks(record(initial_signature=signature)) == {"initial_view_observed"}
+
+
+def test_missing_initial_signature_is_not_a_baseline():
+    rec = record()
+    rec.pop("initial_signature")
+    assert failed_checks(rec) == {"initial_view_observed"}
+
+
+@pytest.mark.parametrize("signature", [None, "", " ", True, 42, [], {"fake": 1}])
+def test_invalid_view_signature_cannot_be_used_for_next_transition(signature):
+    rec = record()
+    rec["views"]["tetris-board"]["signature"] = signature
+    assert failed_checks(rec) == {
+        "view_updates:tetris-board", "view_updates:model-studio"}
+
+
+def test_missing_view_signature_cannot_be_used_for_next_transition():
+    rec = record()
+    rec["views"]["tetris-board"].pop("signature")
+    assert failed_checks(rec) == {
+        "view_updates:tetris-board", "view_updates:model-studio"}
+
+
+@pytest.mark.parametrize("count", [3.0, True, "3", None])
+def test_route_count_requires_an_integer(count):
+    assert failed_checks(record(expected_route_count=count)) == {"route_plan_complete"}
+
+
+def test_boolean_route_count_cannot_equal_one():
+    rec = record(expected_routes=[ROUTES[0]], expected_route_count=True,
+                 views={ROUTES[0]: view(ROUTES[0])})
+    assert failed_checks(rec) == {"route_plan_complete"}
+
+
+@pytest.mark.parametrize("observed", [None, [], False])
+def test_route_observation_requires_a_mapping(observed):
+    rec = record()
+    rec["views"]["tetris-board"] = observed
+    assert failed_checks(rec) == {"route_plan_complete"}
+
+
 def test_judge_load_error_is_the_only_check():
     checks = tools_probe.judge({"url": "https://example.org/tools/",
                                 "load_error": "TimeoutError: goto"})
