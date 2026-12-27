@@ -85,7 +85,8 @@ TIMEOUT_MS = 5000
 _ROLE_NAME = re.compile(r"^role:([A-Za-z0-9_-]+)\[name=(.*)\]$")
 
 # Shared page-side helpers. "Shown" is the functional state: connected, not inert, not aria-hidden, not display:none
-# (which also covers the hidden attribute and a closed <dialog>), not visibility:hidden, with a box. Opacity and
+# (which also covers the hidden attribute and a closed <dialog>), not inside the hidden content of a closed <details>,
+# not visibility:hidden, with a box. Opacity and
 # transforms are ignored, so a fade or a slide (motion) never changes the verdict; a panel slid off-screen but still
 # rendered counts as closed only when the page marks it inert or aria-hidden.
 _JS = """
@@ -93,6 +94,12 @@ const shown = (el) => {
   if (!el.isConnected) return false;
   for (let n = el; n && n.nodeType === 1; n = n.parentElement) {
     if (n.inert || n.getAttribute('aria-hidden') === 'true' || getComputedStyle(n).display === 'none') return false;
+    // Closed details skip layout/paint of their content, but the browser can
+    // still report stale or newly forced geometry from that hidden subtree.
+    // Only the first direct summary (and its descendants) remains available.
+    const parent = n.parentElement;
+    if (parent?.localName === 'details' && !parent.open &&
+        n !== Array.from(parent.children).find(child => child.localName === 'summary')) return false;
   }
   const r = el.getBoundingClientRect();
   return getComputedStyle(el).visibility !== 'hidden' && r.width > 0 && r.height > 0;

@@ -399,6 +399,74 @@ def test_native_controls_survive_layout_switch_but_not_state_damage(browsers, br
         context.close()
 
 
+@pytest.mark.browser
+@pytest.mark.parametrize("viewport", list(uc.VIEWPORTS))
+@pytest.mark.parametrize("browser_name", ENGINES)
+def test_native_controls_distinguish_closed_details_content_from_its_summary(browsers, browser_name, viewport):
+    context, page = _page(browsers, browser_name, viewport)
+    try:
+        page.set_content("""
+          <main id="workshop" style="max-width:300px">
+            <details id="outer" open>
+              <summary id="opener">Details <a id="summary-link" href="#keep">Keep</a></summary>
+              <a id="hidden-link" href="#away">Hidden link</a>
+              <textarea id="source">synthetic private draft</textarea>
+              <details id="nested">
+                <summary id="nested-opener">Nested details</summary>
+                <input id="nested-value" value="private nested draft">
+              </details>
+              <summary id="extra-summary">Non-first summary</summary>
+            </details>
+          </main>""")
+
+        def check(visible, hidden):
+            for key in visible:
+                assert page.locator(f"#{key}").evaluate(uc._USABLE) == {"shown": True, "usable": True}, key
+            for key in hidden:
+                assert page.locator(f"#{key}").evaluate(uc._USABLE) == {"shown": False, "usable": False}, key
+
+        check(("opener", "summary-link", "hidden-link", "source", "nested-opener", "extra-summary"),
+              ("nested-value",))
+        # Closing an already laid-out disclosure can leave nonzero geometry for
+        # content the browser no longer paints or focuses. The summary remains live.
+        page.locator("#opener").click(position={"x": 5, "y": 5})
+        assert not page.locator("#outer").evaluate("el => el.open")
+        check(("opener", "summary-link"),
+              ("hidden-link", "source", "nested-opener", "nested-value", "extra-summary"))
+
+        before = uc.capture_native_controls(page.locator("#workshop"))
+        try:
+            page.evaluate("""() => {
+              document.querySelector('#workshop').style.maxWidth='500px';
+              document.querySelector('#source').style.width='90%';
+            }""")
+            assert uc.compare_native_controls(before) == {
+                "ok": True, "before": 7, "after": 7, "added": 0, "changes": []}
+            # Hidden content remains inventoried: changing a draft still fails.
+            page.locator("#source").evaluate("el => {el.value='changed draft'}")
+            record = uc.compare_native_controls(before)
+            assert record["changes"] == [{"index": 3, "fields": ["value"]}]
+            assert not record["ok"] and "draft" not in json.dumps(record)
+            page.locator("#source").evaluate("el => {el.value='synthetic private draft'}")
+            assert uc.compare_native_controls(before)["ok"]
+            # Reopening changes the actual functional state, not just summary text.
+            page.locator("#opener").click(position={"x": 5, "y": 5})
+            assert page.locator("#outer").evaluate("el => el.open")
+            check(("opener", "summary-link", "hidden-link", "source", "nested-opener", "extra-summary"),
+                  ("nested-value",))
+            record = uc.compare_native_controls(before)
+            assert not record["ok"] and record["added"] == 0
+            changes = {row["index"]: set(row["fields"]) for row in record["changes"]}
+            assert "open" in changes[0]
+            for index in (2, 3, 4, 6):
+                assert {"shown", "usable"} <= changes[index]
+            assert 1 not in changes and 5 not in changes
+        finally:
+            before.dispose()
+    finally:
+        context.close()
+
+
 DIALOG = {"contract": "dialog", "opener": "css:#open"}
 
 
