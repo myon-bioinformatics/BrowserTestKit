@@ -15,6 +15,7 @@ declaration at all; 2 input error.
 from __future__ import annotations
 
 import argparse, json, re, sys, tarfile
+from html.parser import HTMLParser
 from pathlib import Path
 
 SUFFIXES = {".html", ".htm", ".css", ".js", ".json"}
@@ -59,6 +60,58 @@ def line_of(text: str, pos: int) -> int:
     return text.count("\n", 0, pos) + 1
 
 
+# HTML attribute parsing gives the browser's actual decoded style value. A
+# quoted CSS family can be serialized as &#x27;Meiryo&#x27; in an attribute;
+# raw CSS matching must not stop at the entity's semicolon.
+_ATTR = re.compile(r"""\s+([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?""")
+
+
+def inline_styles(text: str):
+    """Return decoded real style attributes and blank their raw source spans.
+
+    Keep the existing scanner for CSS/JS, text and declarations elsewhere.
+    Only actual start tags are eligible; HTML examples and scripts retain
+    their raw text. Masking preserves every original newline/line number.
+    """
+    offsets = [0]
+    offsets.extend(m.end() for m in re.finditer("\n", text))
+    spans, styles = [], []
+
+    class Styles(HTMLParser):
+        def __init__(self):
+            super().__init__(convert_charrefs=True)
+
+        def handle_starttag(self, tag, attrs):
+            raw = self.get_starttag_text()
+            decoded = [value for name, value in attrs if name == "style" and value is not None]
+            if not decoded:
+                return
+            matches = [m for m in _ATTR.finditer(raw) if m.group(1).lower() == "style"
+                       and any(m.group(i) is not None for i in (2, 3, 4))]
+            if len(matches) != len(decoded):
+                return  # Malformed input retains the ordinary, fail-closed scanner.
+            line, col = self.getpos()
+            for m, value in zip(matches, decoded):
+                group = next(i for i in (2, 3, 4) if m.group(i) is not None)
+                begin, end = m.span(group)
+                start = offsets[line-1] + col
+                spans.append((start + begin, start + end))
+                styles.append((line + raw.count("\n", 0, begin), value))
+
+        def handle_startendtag(self, tag, attrs):
+            self.handle_starttag(tag, attrs)
+
+    parser = Styles()
+    parser.feed(text)
+    parser.close()
+    parts, start = [], 0
+    for left, right in spans:
+        parts.extend((text[start:left], "".join("\n" if c == "\n" else " " for c in text[left:right])))
+        start = right
+    parts.append(text[start:])
+    return "".join(parts), styles
+
+
 def scan(text: str, suffix: str) -> tuple[int, list[tuple[int, str]]]:
     """(declarations seen, [(line, problem)])."""
     if suffix == ".json":
@@ -94,7 +147,16 @@ def scan(text: str, suffix: str) -> tuple[int, list[tuple[int, str]]]:
                     problems.append((1, "Plotly spec has no layout.font.family (Plotly's default is Open Sans)"))
             return seen, problems
     text = strip_bundles(text)
+    text, styles = inline_styles(text) if suffix in (".html", ".htm") else (text, [])
     seen, problems = 0, []
+    for line, style in styles:
+        for pattern, kind in ((CSS_FAMILY, "font-family"), (CSS_SHORTHAND, "font")):
+            for m in pattern.finditer(style):
+                seen += 1
+                why = reason(m.group(1))
+                if why:
+                    problems.append((line + line_of(style, m.start()) - 1,
+                                     f"{kind}: {m.group(1).strip()[:80]} ({why})"))
     for pattern, kind in ((CSS_FAMILY, "font-family"), (CSS_SHORTHAND, "font"), (PLOTLY_FAMILY, "plotly family")):
         for m in pattern.finditer(text):
             value = m.group(2) if pattern is PLOTLY_FAMILY else m.group(1)
