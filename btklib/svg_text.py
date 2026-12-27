@@ -17,8 +17,13 @@ from btklib.platform_adapter import contains_box
 
 _OBSERVE = r"""(elements, {backgroundSelector, backgroundKind}) => {
   const svg = 'http://www.w3.org/2000/svg';
-  const measure = element => {
-    const style = getComputedStyle(element), box = element.getBoundingClientRect();
+  const measure = (element, textNode = null) => {
+    const style = getComputedStyle(element);
+    // A direct inline text run has the parent's paint and transform, but
+    // its own browser-observed screen geometry. Do not modify the SVG.
+    const range = textNode ? document.createRange() : null;
+    if (range) range.selectNodeContents(textNode);
+    const box = range ? range.getBoundingClientRect() : element.getBoundingClientRect();
     const unsupported = [];
     let background = null;
     if (backgroundKind === 'svg_rect') {
@@ -36,12 +41,22 @@ _OBSERVE = r"""(elements, {backgroundSelector, backgroundKind}) => {
       background = element.parentElement?.closest(backgroundSelector);
     }
     const isText = element.namespaceURI === svg && ['text', 'tspan'].includes(element.localName);
-    const children = [...element.children];
+    const children = textNode ? [] : [...element.children];
     const spans = children.filter(child => child.namespaceURI === svg && child.localName === 'tspan');
+    const nodes = textNode ? [] : [...element.childNodes];
+    const direct = nodes.filter(child => child.nodeType === Node.TEXT_NODE && child.textContent.trim());
+    const mixed = spans.length > 0 && direct.length > 0;
+    // Keep the older positioned-line/mixed case unsupported. An inline
+    // tspan run has no independent coordinate list, text length or children.
+    const inline = mixed && children.length === spans.length && spans.every(child =>
+      !child.children.length && !['x','y','dx','dy','rotate','textLength','lengthAdjust'].some(
+        attr => child.hasAttribute(attr)));
     if (!isText) unsupported.push('not_svg_text');
-    if (children.length !== spans.length || (spans.length && [...element.childNodes].some(
-        child => child.nodeType === Node.TEXT_NODE && child.textContent.trim())))
+    if (children.length !== spans.length || (mixed && !inline))
       unsupported.push('mixed_or_unsupported_text');
+    const runs = inline ? nodes.filter(child => spans.includes(child) || direct.includes(child))
+      .map(child => direct.includes(child) ? measure(element, child) : measure(child))
+      : spans.map(child => measure(child));
     if (!background) unsupported.push('missing_background');
     const backgroundStyle = background ? getComputedStyle(background) : null;
     const backgroundBox = background ? background.getBoundingClientRect() : null;
@@ -96,16 +111,19 @@ _OBSERVE = r"""(elements, {backgroundSelector, backgroundKind}) => {
       unsupported.push('stroke');
     if (style.textShadow !== 'none') unsupported.push('text_shadow');
     const matrix = isText ? element.getScreenCTM() : null;
-    return {label:element.textContent, box:box.toJSON(), font_size:parseFloat(style.fontSize),
+    return {label:textNode ? textNode.textContent : element.textContent, box:box.toJSON(), font_size:parseFloat(style.fontSize),
       matrix:matrix ? [matrix.a, matrix.b, matrix.c, matrix.d] : null,
-      advance:isText ? element.getComputedTextLength() : null, visible,
+      // The existing advance threshold is only positivity. A direct Range
+      // has no independent SVG getComputedTextLength; use its screen extent.
+      geometry_kind:range ? 'text_range' : 'svg_text',
+      advance:range ? Math.max(box.width, box.height) : isText ? element.getComputedTextLength() : null, visible,
       fill:style.fill, fill_opacity:Number(style.fillOpacity), opacity,
       background_kind:backgroundKind,
       background:backgroundStyle ? (backgroundKind === 'svg_rect' ? backgroundStyle.fill : backgroundStyle.backgroundColor) : null,
       background_visible:backgroundVisible, background_box:backgroundBox ? backgroundBox.toJSON() : null,
-      unsupported:[...new Set(unsupported)], line_count:spans.length, lines:spans.map(measure)};
+      unsupported:[...new Set(unsupported)], line_count:runs.length, lines:runs};
   };
-  return elements.map(measure);
+  return elements.map(element => measure(element));
 }"""
 
 _RGB = re.compile(r"rgba?\((\d+(?:\.\d+)?),\s*(\d+(?:\.\d+)?),\s*(\d+(?:\.\d+)?)(?:,\s*(\d+(?:\.\d+)?))?\)")
@@ -180,7 +198,7 @@ def _evaluate(observation, minimum_css_px, minimum_contrast):
     if any(_number(value) and value <= 0 for value in (advance, *dimensions)):
         failed.append("empty_geometry")
     if lines:
-        # A pure tspan group can contain whitespace between spans, but its
+        # A tspan group or inline mixed run can contain whitespace, but its
         # ordered non-whitespace text must agree with the retained line labels.
         labels = [line.get("label") for line in lines]
         label = result.get("label")
@@ -236,8 +254,10 @@ def observe_svg_text(locator, *, background_selector, minimum_css_px, minimum_co
                      background_kind="css_ancestor"):
     """Read selected SVG text/tspan nodes through a synchronous Playwright locator.
 
-    Pure tspan groups retain their observed line count and every line, and report their minimum font size and
-    contrast. Leaves containing only whitespace and selected zero-width format
+    Pure tspan groups and unpositioned inline mixed text/tspan runs retain
+    ordered observations and report their minimum font size and contrast.
+    Direct runs use Range rectangles and positive screen extent, not a separate
+    SVG text advance. Positioned mixed runs remain unsupported. Leaves containing only whitespace and selected zero-width format
     controls fail even with positive advance. This is not glyph coverage.
     Unsupported paint/compositing never passes. ``font_css_px`` is a
     conservative transformed em size, not glyph height or a legibility score.
