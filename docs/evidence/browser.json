@@ -1,39 +1,39 @@
 {
   "schema": "btk-evidence-gif/2",
   "gif": "browser.gif",
-  "bytes": 115070,
-  "sha256": "b487eb3a6e21e7dcb32d5dd51112da44d413520fac5e5bd4241a9acd7e54fca7",
+  "bytes": 115112,
+  "sha256": "ab4d4db05ebc44b2312b78111e207090014760b8f7a47d89426de8b0d616d79d",
   "frames": 17,
   "canvas": "720x512",
-  "browser": "chromium 160.0.8195.19",
+  "browser": "chromium 161.0.8219.4",
   "executable": {
     "source": "playwright",
     "path": null
   },
-  "recorded": "2026-12-26",
-  "commit": "d6ca7f68c7917c2acd43600a0d0c23a190e8d73f",
+  "recorded": "2026-12-27",
+  "commit": "21b85ad1fa075b5bf7584751d7a92bbe84cf43c9",
   "stills": {
     "dir": null,
     "files": []
   },
   "encoder": {
     "module": "PySaiyanWeBoo gif.js",
-    "web_ui": "7aaf9652e5ba641dd8c72c46158689920f03aa63",
-    "bytes": 115070,
+    "web_ui": "96ee0ad234a84bb01bb7d4b1a77fe67c65fed115",
+    "bytes": 115112,
     "frames": 17,
     "colors": 255,
     "thin": 0,
     "attempts": 1,
     "stored": 17,
     "merged": 0,
-    "buckets": 13851,
+    "buckets": 13904,
     "overBudget": false,
-    "encodeMs": 176,
+    "encodeMs": 217,
     "images": 17,
     "reused": 0,
     "patches": 0,
     "synthesized": 0,
-    "capture_s": 10.3
+    "capture_s": 10.8
   },
   "limits": {
     "colors": 255,
@@ -43,12 +43,12 @@
   },
   "transfer": {
     "screenshots": 17,
-    "png_bytes": 432576,
+    "png_bytes": 433220,
     "identical": 0,
     "patches": 0,
     "calls": 9,
-    "sent_bytes": 576800,
-    "gif_bytes": 115070
+    "sent_bytes": 577664,
+    "gif_bytes": 115112
   },
   "mapped": [],
   "summary": {
@@ -146,7 +146,7 @@
       "status": "pass",
       "errors": [],
       "allowed": [
-        "console: Failed to find a valid digest in the 'integrity' attribute for resource 'http://127.0.0.1:46209/vendor/js/seedrandom.js' with computed SHA-384 integrity 'Qj6XJWUAR0RXLEb7I9aNoEMBOPRraB1dFw5WXtFDYrLgA3N/qQWVtz9YLeo0IZV+'. The resource has been blocked. @ http://127.0.0.1:46209/fixtures/platform_probe.html"
+        "console: Failed to find a valid digest in the 'integrity' attribute for resource 'http://127.0.0.1:46579/vendor/js/seedrandom.js' with computed SHA-384 integrity 'Qj6XJWUAR0RXLEb7I9aNoEMBOPRraB1dFw5WXtFDYrLgA3N/qQWVtz9YLeo0IZV+'. The resource has been blocked. @ http://127.0.0.1:46579/fixtures/platform_probe.html"
       ],
       "external": [],
       "generator": null,
@@ -163,7 +163,7 @@
       "errors": [],
       "allowed": [],
       "external": [],
-      "generator": "pysaiyanweboo 73006a157a01eb8f0749b62f37387faa81dd1a87",
+      "generator": "pysaiyanweboo 96ee0ad234a84bb01bb7d4b1a77fe67c65fed115",
       "overlay": null
     },
     {
@@ -175,7 +175,7 @@
       "errors": [],
       "allowed": [],
       "external": [],
-      "generator": "pysaiyanweboo 73006a157a01eb8f0749b62f37387faa81dd1a87",
+      "generator": "pysaiyanweboo 96ee0ad234a84bb01bb7d4b1a77fe67c65fed115",
       "overlay": null
     }
   ],
