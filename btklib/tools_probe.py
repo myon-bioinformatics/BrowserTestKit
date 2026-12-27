@@ -218,8 +218,10 @@ def _intentional_scroll(row):
                 and row.get("position") == "absolute"
                 and row.get("clip_path") == "inset(50%)"
                 and row.get("overflow_x") == "hidden")
-    return (kind in {"math", "table", "table-header"}
-            and row.get("overflow_x") in {"auto", "scroll"}
+    return (kind in ("math", "table", "table-header")
+            and row.get("overflow_x") in ("auto", "scroll")
+            and type(row.get("client_width")) is int and row["client_width"] > 0
+            and type(row.get("scroll_width")) is int and row["scroll_width"] > row["client_width"] + 1
             # Match platform_adapter.horizontal_scroll_checkpoint: a horizontal
             # waiver must not hide vertical clipping or missing observations.
             and row.get("overflow_y") in ("auto", "scroll", "hidden", "clip", "visible")
@@ -227,9 +229,12 @@ def _intentional_scroll(row):
             and type(row.get("scroll_height")) is int and row["scroll_height"] >= row["client_height"]
             and not (row["overflow_y"] in ("hidden", "clip")
                      and row["scroll_height"] > row["client_height"] + .5)
-            and bool(row.get("aria_label")) and row.get("role") in {"group", "region"}
-            and row.get("tab_index", -1) >= 0 and row.get("restored") is True
-            and row.get("scroll_range", -1) >= row["scroll_width"] - row["client_width"] - 1)
+            and isinstance(row.get("aria_label"), str) and bool(row["aria_label"].strip())
+            and row.get("role") in ("group", "region")
+            and type(row.get("tab_index")) is int and row["tab_index"] >= 0
+            and row.get("restored") is True
+            and type(row.get("scroll_range")) in (int, float)
+            and row["scroll_width"] - row["client_width"] - 1 <= row["scroll_range"] < float("inf"))
 
 
 def judge(record: dict) -> list[dict]:
@@ -290,7 +295,7 @@ def judge(record: dict) -> list[dict]:
            "; ".join(seen["unrendered_markup"][:LISTED]))
         unintended = [row for row in seen["child_scrollers"] if not _intentional_scroll(row)]
         ok(f"no_unintended_child_h_scroll:{route}", not unintended,
-           "; ".join(f"{s['selector']} {s['scroll_width']}px in {s['client_width']}px"
+           "; ".join(f"{s.get('selector', '?')} {s.get('scroll_width', '?')}px in {s.get('client_width', '?')}px"
                      for s in unintended[:LISTED]))
         clipped = [c for c in seen["canvases"]
                    if c["left"] < -mobile_probe.OVERFLOW_TOLERANCE_PX
