@@ -1023,6 +1023,7 @@ _SIGN_HEADER = ('<header><details open><summary aria-label="オン・オフ" tit
                 '<button aria-label="全体設定">⚙️</button><a href="#x">🔗 関連リンク</a><button hidden aria-label="熱波">🔥</button></header>')
 
 
+@pytest.mark.browser
 @pytest.mark.parametrize("markup,plan,expected,observed", [
     (_SIGN_HEADER + "<main><button>保存する</button></main>", {"contract": "signs"}, set(), 4),                    # 🔘 🔤 ⚙️ 🔗; the picture, the hidden button and 保存する are not judged
     (_SIGN_HEADER, {"contract": "signs", "area": "header", "scope": "css:header"}, set(), 3),                      # in the header's own area 🔤 is nobody's
