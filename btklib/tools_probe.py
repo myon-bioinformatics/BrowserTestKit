@@ -83,6 +83,7 @@ _OBSERVE = """() => {
       const css = getComputedStyle(el), old = el.scrollLeft;
       const row = {selector: label(el), scroll_width: el.scrollWidth,
         client_width: el.clientWidth, client_height: el.clientHeight,
+        scroll_height: el.scrollHeight, overflow_y: css.overflowY,
         overflow_x: css.overflowX, position: css.position, clip_path: css.clipPath,
         aria_label: el.getAttribute('aria-label'), role: el.getAttribute('role'),
         tab_index: el.tabIndex};
@@ -210,7 +211,7 @@ def _duplicates(values):
 
 
 def _intentional_scroll(row):
-    """Only declared, keyboard-reachable and measured scrollers are allowed."""
+    """Only declared, focusable-by-contract and measured scrollers are allowed."""
     kind = row.get("contract")
     if kind == "clipped-hint":
         return (row.get("client_width", 2) <= 1 and row.get("client_height", 2) <= 1
@@ -219,6 +220,13 @@ def _intentional_scroll(row):
                 and row.get("overflow_x") == "hidden")
     return (kind in {"math", "table", "table-header"}
             and row.get("overflow_x") in {"auto", "scroll"}
+            # Match platform_adapter.horizontal_scroll_checkpoint: a horizontal
+            # waiver must not hide vertical clipping or missing observations.
+            and row.get("overflow_y") in ("auto", "scroll", "hidden", "clip", "visible")
+            and type(row.get("client_height")) is int and row["client_height"] > 0
+            and type(row.get("scroll_height")) is int and row["scroll_height"] >= row["client_height"]
+            and not (row["overflow_y"] in ("hidden", "clip")
+                     and row["scroll_height"] > row["client_height"] + .5)
             and bool(row.get("aria_label")) and row.get("role") in {"group", "region"}
             and row.get("tab_index", -1) >= 0 and row.get("restored") is True
             and row.get("scroll_range", -1) >= row["scroll_width"] - row["client_width"] - 1)
