@@ -1006,10 +1006,11 @@ def test_every_sign_goes_from_its_name_to_a_control_and_back():
             for lang in ("ja", "en"):
                 words = signs.show(name, table, "words", lang)
                 controls = [{"path": "a", "text": signs.show(name, table), "name": words},                     # an icon button with its accessible name
-                            {"path": "b", "text": signs.show(name, table, "both", lang), "name": ""},          # emoji and words shown
-                            {"path": "c", "text": signs.show(name, table, "both", lang), "name": words}]
-                assert [row["sign"] for row in uc.read_signs(controls, table, area)] == [name] * 3, name
-                assert [row["sign"] for row in uc.read_signs(controls, table)] == [name] * 3, name
+                            {"path": "b", "text": signs.show(name, table, "both", lang), "name": signs.show(name, table, "both", lang)},          # emoji and words shown
+                            {"path": "c", "text": signs.show(name, table, "both", lang), "name": words},
+                            {"path": "d", "text": words, "name": words}]
+                assert [row["sign"] for row in uc.read_signs(controls, table, area)] == [name] * 4, name
+                assert [row["sign"] for row in uc.read_signs(controls, table)] == [name] * 4, name
                 assert _verdicts(uc.judge_signs(controls, table)[0]) == {"sign_agrees": True, "sign_observed": True}
             assert sign["emoji"] and sign["word"] and sign["en"]
             count += 1
@@ -1019,13 +1020,13 @@ def test_every_sign_goes_from_its_name_to_a_control_and_back():
 
 _SIGN_HEADER = ('<header><details open><summary aria-label="オン・オフ" title="オン・オフ">🔘</summary>'
                 '<label>🔤 <input type="checkbox" role="switch" aria-label="テキスト風"></label>'
-                '<label><svg width="24" height="24"></svg> <input type="checkbox" role="switch" aria-label="先に温める"></label></details>'
+                '<label><svg width="24" height="24"></svg> <input type="checkbox" role="switch" aria-label="unregistered"></label></details>'
                 '<button aria-label="全体設定">⚙️</button><a href="#x">🔗 関連リンク</a><button hidden aria-label="熱波">🔥</button></header>')
 
 
 @pytest.mark.browser
 @pytest.mark.parametrize("markup,plan,expected,observed", [
-    (_SIGN_HEADER + "<main><button>保存する</button></main>", {"contract": "signs"}, set(), 4),                    # 🔘 🔤 ⚙️ 🔗; the picture, the hidden button and 保存する are not judged
+    (_SIGN_HEADER + "<main><button>保存する</button></main>", {"contract": "signs"}, set(), 4),                    # 🔘 🔤 ⚙️ 🔗; the unregistered picture, the hidden button and 保存する are not judged
     (_SIGN_HEADER, {"contract": "signs", "area": "header", "scope": "css:header"}, set(), 3),                      # in the header's own area 🔤 is nobody's
     (_SIGN_HEADER + "<main><button>保存する</button></main>", {"contract": "signs", "scope": "css:main"}, {"sign_observed"}, 0),   # no sign shown: not a pass
     (_SIGN_HEADER + '<main><h2><a href="#x">📋 顔の項目と選べるもの</a></h2><button aria-label="熱波">🔥</button></main>', {"contract": "signs"}, set(), 6),   # a title and a button of their emoji's kind
@@ -1038,12 +1039,12 @@ def test_signs_chromium(browsers, markup, plan, expected, observed):
     try:
         page.set_content(markup)
         record = uc.check(page, plan)
-        assert _failed(record) == expected
+        assert _failed(record) == expected, record
         if observed is not None:
             assert record["counts"]["observed"] == observed and record["plan"]["selector"] == uc.SIGN_SELECTOR
         if expected == {"sign_agrees"}:
             detail = next(c["detail"] for c in record["checks"] if c["name"] == "sign_agrees")
-            assert 'button "⚖️" named "体重" (the emoji is tool.judge, quantity.weight, chemistry.equilibrium)' in detail and '"🧭 ぐるぐる"' in detail
+            assert 'button "⚖️" named "体重" (face: tool.judge, quantity.weight, chemistry.equilibrium)' in detail and '"🧭 ぐるぐる"' in detail
             assert "4 the sign, 0 of its kind, 2 with another meaning" in detail
     finally:
         context.close()
@@ -1068,11 +1069,150 @@ def test_an_emoji_reused_for_other_words_is_named_not_passed():
     checks, counts = uc.judge_signs(controls, table)
     assert _verdicts(checks) == {"sign_agrees": False, "sign_observed": True}
     detail = dict((name, text) for name, _ok, text in checks)["sign_agrees"]
-    assert "6 control(s) show a sign's emoji: 2 the sign, 2 of its kind, 2 with another meaning" in detail
-    assert 'h3 "⚖️ 体重" named "" (the emoji is tool.judge, quantity.weight, chemistry.equilibrium)' in detail
-    assert 'button[4] "🧭" named "ぐるぐる" (the emoji is world.radar, switch.si, error.clue)' in detail
+    assert "6 control(s) show a sign: 2 the sign, 2 of its kind, 2 with another meaning" in detail
+    assert 'h3 "⚖️ 体重" named "" (face: tool.judge, quantity.weight, chemistry.equilibrium)' in detail
+    assert 'button[4] "🧭" named "ぐるぐる" (face: world.radar, switch.si, error.clue)' in detail
     assert counts == {"total": 8, "observed": 6, "skipped": 2, "unchecked": 0}
     assert _verdicts(uc.judge_signs(controls[:4], table)[0]) == {"sign_agrees": True, "sign_observed": True}            # signs and their kin pass together
     assert _verdicts(uc.judge_signs(controls[5:6], table, "switch")[0]) == {"sign_agrees": False, "sign_observed": True}   # in one area it is one sign's
     assert _verdicts(uc.judge_signs(controls[6:], table)[0]) == {"sign_agrees": True, "sign_observed": False}           # no sign shown is never a pass
     assert _verdicts(uc.judge_signs([], table)[0]) == {"sign_agrees": True, "sign_observed": False}
+
+
+@pytest.mark.parametrize("lang", ["ja", "en"])
+def test_sign_words_and_accessible_name_are_independent(lang):
+    signs, table = _signs()
+    for area, entries in table["signs"].items():
+        for short in entries:
+            key = f"{area}.{short}"
+            words = signs.show(key, table, "words", lang)
+            # A known different name (including aliases) and a missing/emoji-only name are not successful evidence.
+            wrong = signs.show("action.close" if key == "action.run" else "action.run", table, "words", lang)
+            for face in signs.LABELS:
+                text = signs.show(key, table, face, lang)
+                for said in (wrong, "", signs.show(key, table)):
+                    row = uc.read_signs([{"text": text, "name": said}], table)[0]
+                    assert row["verdict"] == "other" and row["sign"] is None, (key, face, said, row)
+    for text in ("実行", "Run", "再生", "PLAY", "計算", "calculate"):
+        row = uc.read_signs([{"text": text, "name": text}], table)[0]
+        assert (row["sign"], row["emoji"]) == ("action.run", "")
+    for text, name in (("📋 一覧", "unrelated"), ("実行", "閉じる"), ("Run", "Close"), ("unregistered", "Run"), ("", "Run")):
+        assert _verdicts(uc.judge_signs([{"text": text, "name": name}], table)[0]) == {
+            "sign_agrees": False, "sign_observed": True}
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize("browser_name", ENGINES)
+@pytest.mark.parametrize("size", ["320x568", "1440x900"])
+@pytest.mark.parametrize("theme", ["light", "dark"])
+@pytest.mark.parametrize("lang", ["ja", "en"])
+def test_sign_faces_and_accessible_names_on_rendered_page(browsers, browser_name, size, theme, lang):
+    signs, table = _signs()
+    context, page = _page(browsers, browser_name, size)
+    try:
+        page.emulate_media(color_scheme=theme)
+        word = signs.show("action.run", table, "words", lang)
+        wrong = signs.show("action.close", table, "words", lang)
+        glyph = signs.show("action.run", table)
+        icons = (FIXTURES / "sign-icons.html").read_text()
+        page.set_content(f"""<html lang="{lang}"><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>body{{color-scheme:{theme};background:Canvas;color:CanvasText}} button,label{{display:block;min-height:40px}} [hidden]{{display:none}}</style>
+        <span id="said" hidden>{word}</span><button id="emoji" aria-label="{word}">{glyph}</button>
+        <button id="words">{word}</button><button id="both">{glyph} {word}</button>
+        <button id="reference" aria-label="{wrong}" aria-labelledby="said">{glyph}</button>
+        <button id="excluded" hidden aria-label="{wrong}">{glyph}</button>
+        {icons}</html>""")
+        # PSWB-generated switch markup: the field speaks, the aria-hidden SVG supplies the independent face.
+        for key in ("tool.judge", "quantity.weight", "chemistry.equilibrium", "switch.warm"):
+            field = page.locator(f'[data-chrome-switch="{key.replace(".", "-")}"]')
+            field.evaluate("(el, name) => el.setAttribute('aria-label', name)", signs.show(key, table, "words", lang))
+            assert field.aria_snapshot().startswith('- switch "')
+        assert page.evaluate("matchMedia('(prefers-color-scheme: dark)').matches") == (theme == "dark")
+        assert page.evaluate("document.documentElement.clientWidth") == int(size.split("x")[0])
+        plan = {"contract": "signs"}
+        result = uc.check(page, plan)
+        assert _failed(result) == set(), result
+        assert result["counts"] == {"total": 8, "observed": 8, "skipped": 0, "unchecked": 0}
+        for selector, js in (
+            ("#emoji", "(el, wrong) => el.setAttribute('aria-label', wrong)"),
+            ("#words", "(el, wrong) => el.setAttribute('aria-label', wrong)"),
+            ("#both", "(el, wrong) => el.setAttribute('aria-label', wrong)"),
+            ("#reference", "(el, wrong) => el.removeAttribute('aria-labelledby')"),
+            ('[data-chrome-switch="quantity-weight"]', "(el, wrong) => el.setAttribute('aria-label', wrong)"),
+        ):
+            loc = page.locator(selector)
+            before = loc.get_attribute("aria-label")
+            ref = loc.get_attribute("aria-labelledby")
+            loc.evaluate(js, wrong)
+            result = uc.check(page, plan)
+            assert _failed(result) == {"sign_agrees"}, (selector, result)
+            assert result["counts"]["observed"] == 8
+            loc.evaluate("(el, attrs) => {for (const [k,v] of Object.entries(attrs)) v===null?el.removeAttribute(k):el.setAttribute(k,v)}",
+                         {"aria-label": before, "aria-labelledby": ref})
+        cell = page.locator('label:has([data-chrome-switch="quantity-weight"]) rect').first
+        original = cell.get_attribute("fill")
+        cell.evaluate("el => el.setAttribute('fill','#ff00ff')")
+        assert _failed(uc.check(page, plan)) == {"sign_agrees"}
+        cell.evaluate("(el, fill) => el.setAttribute('fill',fill)", original)
+        cell.evaluate("el => el.setAttribute('x', '99')")
+        assert _failed(uc.check(page, plan)) == {"sign_agrees"}
+        cell.evaluate("el => el.remove()")
+        assert _failed(uc.check(page, plan)) == {"sign_agrees"}
+        # Restore the fixture before testing an independent outline mutation.
+        weight = page.locator('label:has([data-chrome-switch="quantity-weight"])')
+        weight.evaluate("(el, markup) => {const doc=new DOMParser().parseFromString(markup,'text/html'); el.querySelector('svg').replaceWith(doc.querySelector('label:has([data-chrome-switch=quantity-weight]) svg'));}", icons)
+        assert _failed(uc.check(page, plan)) == set()
+        svg = weight.locator("svg")
+        svg.evaluate("el => el.style.display='none'")
+        assert _failed(uc.check(page, plan)) == {"sign_agrees"}
+        svg.evaluate("el => el.style.removeProperty('display')")
+        assert _failed(uc.check(page, plan)) == set()
+        path = page.locator('label:has([data-chrome-switch="switch-warm"]) path')
+        original = path.get_attribute("d")
+        path.evaluate("el => el.setAttribute('d','M0 0L8 8Z')")
+        assert _failed(uc.check(page, plan)) == {"sign_agrees"}
+        path.evaluate("(el, value) => el.setAttribute('d',value)", original)
+        field = page.locator('[data-chrome-switch="quantity-weight"]')
+        saved_name, saved_title = field.get_attribute("aria-label"), field.get_attribute("title")
+        field.evaluate("el => {el.removeAttribute('aria-label'); el.removeAttribute('title');}")
+        assert _failed(uc.check(page, plan)) == {"sign_agrees"}
+        field.evaluate("(el, values) => {el.setAttribute('aria-label',values[0]); el.setAttribute('title',values[1]);}", [saved_name, saved_title])
+        page.locator("#emoji").evaluate("el => el.removeAttribute('aria-label')")
+        assert _failed(uc.check(page, plan)) == {"sign_agrees"}
+        page.locator("#emoji").evaluate("(el, word) => el.setAttribute('aria-label', word)", word)
+        assert _failed(uc.check(page, plan)) == set()
+    finally:
+        context.close()
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize("browser_name", ENGINES)
+def test_sign_native_summary_name_is_observed_or_explicitly_unchecked(browsers, browser_name):
+    """Never promote a native role omitted from ARIA snapshots to semantic agreement."""
+    context, page = _page(browsers, browser_name, "390x844")
+    try:
+        page.set_content('<details open><summary aria-label="オン・オフ">🔘</summary></details>')
+        plan = {"contract": "signs"}
+        record = uc.check(page, plan)
+        if record.get("not_checked", {}).get("summary_name"):
+            assert browser_name != "chromium", record
+            assert _failed(record) == {"sign_observed"}, record
+            assert record["counts"] == {"total": 1, "observed": 0, "skipped": 0, "unchecked": 1}
+        else:
+            assert _failed(record) == set(), record
+            assert record["counts"] == {"total": 1, "observed": 1, "skipped": 0, "unchecked": 0}
+            page.locator("summary").evaluate("el => el.setAttribute('aria-label','実行')")
+            assert _failed(uc.check(page, plan)) == {"sign_agrees"}
+    finally:
+        context.close()
+
+
+def test_sign_unchecked_name_is_not_positive_or_negative_evidence():
+    _, table = _signs()
+    unchecked = {"text": "🔘", "name": "", "name_unchecked": True}
+    checks, counts = uc.judge_signs([unchecked], table)
+    assert _verdicts(checks) == {"sign_agrees": True, "sign_observed": False}
+    assert counts == {"total": 1, "observed": 0, "skipped": 0, "unchecked": 1}
+    checks, counts = uc.judge_signs([unchecked, {"text": "実行", "name": "実行"}], table)
+    assert _verdicts(checks) == {"sign_agrees": True, "sign_observed": True}
+    assert counts == {"total": 2, "observed": 1, "skipped": 0, "unchecked": 1}
