@@ -6,6 +6,7 @@ never the live site, so CI does not depend on the deployment.
 from __future__ import annotations
 
 import copy
+import json
 import os
 import subprocess
 import sys
@@ -31,18 +32,21 @@ def params(gap=12.0, right=300.0):
 
 
 def record(**overrides):
-    names = ["物理", *simulation_probe.DEFAULT_CATEGORIES, "数学"]
+    names = list(simulation_probe.DEFAULT_CATEGORIES)
     base = {"url": "https://example.org/tools/#simulation", "http_status": 200,
             "profile": "mobile", "viewport": {"width": 390, "height": 844},
             "overflow_px": 0, "page_errors": [],
             "expected_categories": list(simulation_probe.DEFAULT_CATEGORIES),
+            "expected_modes": list(simulation_probe.DEFAULT_MODES),
             "expected_category_count": 7, "categories_tagged": True,
             "categories": [{"name": n, "text": n, "height": 44.0} for n in names],
-            "category_views": {n: {"found": True, "loading": False, "overflow_px": 0,
-                                   "params": params(), "headings": []}
+            "category_views": {n: {"found": True, "selected": True, "loading": False, "overflow_px": 0,
+                                   "params": params(), "params_total": 2, "headings": []}
                                for n in simulation_probe.DEFAULT_CATEGORIES},
-            "design_modes": {label: {"found": True, "overflow_px": 0, "signature": label}
-                             for label in simulation_probe.DEFAULT_MODES},
+            "design_modes": {label: {"found": True, "selected": True, "overflow_px": 0,
+                                     "signature": json.dumps([["condition", 100+i*10, 0, 100, 40]]),
+                                     "geometry_total": 1, "geometry_truncated": False, "controls_preserved": True}
+                             for i, label in enumerate(simulation_probe.DEFAULT_MODES)},
             "chrome": copy.deepcopy(CHROME), "home_chrome": copy.deepcopy(CHROME)}
     return {**base, **overrides}
 
@@ -91,8 +95,36 @@ def test_judge_detects_stuck_loading_and_missing_mode():
 def test_judge_detects_modes_that_do_not_differ():
     rec = record()
     for seen in rec["design_modes"].values():
-        seen["signature"] = "same layout"
+        seen["signature"] = json.dumps([["condition", 100, 0, 100, 40]])
     assert failed_checks(rec) == {"design_modes_differ"}
+
+
+@pytest.mark.parametrize("mutation,check", [
+    (lambda r: r.update(category_views={}), "category_plan_complete"),
+    (lambda r: r["category_views"].pop("化学"), "category_plan_complete"),
+    (lambda r: r.update(design_modes={}), "mode_plan_complete"),
+    (lambda r: r["design_modes"].pop(simulation_probe.DEFAULT_MODES[1]), "mode_plan_complete"),
+    (lambda r: r["design_modes"].update(D={}), "mode_plan_complete"),
+    (lambda r: r.update(expected_categories=[]), "category_plan_complete"),
+    (lambda r: r["expected_categories"].append("化学"), "category_plan_complete"),
+    (lambda r: r.update(expected_modes=[]), "mode_plan_complete"),
+    (lambda r: r["expected_modes"].append(simulation_probe.DEFAULT_MODES[0]), "mode_plan_complete"),
+    (lambda r: r["category_views"]["化学"].update(selected=False), "category_opens:化学"),
+    (lambda r: r["category_views"]["化学"].update(params_total=41), "param_observation_complete:化学"),
+    (lambda r: r["category_views"]["化学"]["params"][0].update(left=-5), "param_rows_in_viewport:化学"),
+    (lambda r: r["design_modes"][simulation_probe.DEFAULT_MODES[0]].update(selected=False),
+     f"design_mode_switches:{simulation_probe.DEFAULT_MODES[0]}"),
+    (lambda r: r["design_modes"][simulation_probe.DEFAULT_MODES[0]].update(controls_preserved=False),
+     f"mode_controls_preserved:{simulation_probe.DEFAULT_MODES[0]}"),
+    (lambda r: r["design_modes"][simulation_probe.DEFAULT_MODES[0]].update(geometry_truncated=True),
+     f"mode_geometry_complete:{simulation_probe.DEFAULT_MODES[0]}"),
+    (lambda r: r["design_modes"][simulation_probe.DEFAULT_MODES[0]].update(signature="class-only"),
+     f"mode_geometry_complete:{simulation_probe.DEFAULT_MODES[0]}"),
+])
+def test_missing_or_invalid_observations_never_pass(mutation, check):
+    rec = record()
+    mutation(rec)
+    assert check in failed_checks(rec)
 
 
 def test_compare_chrome_names_font_header_and_dock_drift():
@@ -142,9 +174,25 @@ def _skip_unless(browser_name):
 
 @pytest.mark.browser
 @pytest.mark.parametrize("browser_name", ["chromium", "webkit"])
-def test_fixture_workshop_passes_mobile_audit(browser_name):
+@pytest.mark.parametrize("profile,width", [("mobile",390),("desktop",1280)])
+@pytest.mark.parametrize("theme", ["light", "dark"])
+def test_fixture_workshop_passes_mobile_audit(browser_name, profile, width, theme):
     _skip_unless(browser_name)
-    rec = simulation_probe.probe(str(FIXTURE), home=str(FIXTURE), browser_name=browser_name)
+    rec = simulation_probe.probe(str(FIXTURE), home=str(FIXTURE), browser_name=browser_name,
+                                 profile=profile, theme=theme, settle_ms=0)
     assert rec["status"] == "pass", rec["checks"]
-    assert len(rec["categories"]) == 7 and rec["viewport"]["width"] == 390
-    assert all(seen["found"] for seen in rec["design_modes"].values())
+    assert len(rec["categories"]) == 7 and rec["viewport"]["width"] == width
+    assert all(seen["found"] and seen["selected"] for seen in rec["category_views"].values())
+    assert len(rec["category_views"]) == 7
+    assert all(seen["found"] and seen["selected"] and seen["controls_preserved"] for seen in rec["design_modes"].values())
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize("fault,expected", [("class-only", "design_modes_differ"),
+                                           ("category-noop", "category_opens:化学")])
+def test_fixture_state_changes_are_required(fault, expected):
+    _skip_unless("chromium")
+    rec = simulation_probe.probe(FIXTURE.resolve().as_uri()+"?fault="+fault,
+                                 browser_name="chromium", settle_ms=0)
+    assert rec["status"] == "fail", rec["checks"]
+    assert expected in {c["name"] for c in rec["checks"] if not c["ok"]}

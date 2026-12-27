@@ -25,18 +25,18 @@
 <main>
   <h1>🧪 シミュレーション工房</h1>
   <div id="gear-menu" hidden>
-    <button type="button" data-mode="a">A · 標準アイコン・条件先</button>
-    <button type="button" data-mode="b">B · テキスト・観測先</button>
-    <button type="button" data-mode="c">C · 操作卓（数値・並列表示）</button>
+    <button type="button" aria-pressed="false" data-mode="a">A · 標準アイコン・条件先</button>
+    <button type="button" aria-pressed="false" data-mode="b">B · テキスト・観測先</button>
+    <button type="button" aria-pressed="false" data-mode="c">C · 操作卓（数値・並列表示）</button>
   </div>
   <div id="categories">
-    <button type="button" data-category="物理（フィクスチャ）">⚛ 物理（フィクスチャ）</button>
-    <button type="button" data-category="化学">🧪 化学</button>
-    <button type="button" data-category="生命・医療">🧬 生命・医療</button>
-    <button type="button" data-category="地球・環境">🌍 地球・環境</button>
-    <button type="button" data-category="情報・流れ">🧠 情報・流れ</button>
-    <button type="button" data-category="確率・統計">🎲 確率・統計</button>
-    <button type="button" data-category="数学（フィクスチャ）">📐 数学（フィクスチャ）</button>
+    <button type="button" aria-pressed="false" data-category="物理・工学">⚛ 物理・工学</button>
+    <button type="button" aria-pressed="false" data-category="化学">🧪 化学</button>
+    <button type="button" aria-pressed="false" data-category="生命・医療">🧬 生命・医療</button>
+    <button type="button" aria-pressed="false" data-category="地球・環境">🌍 地球・環境</button>
+    <button type="button" aria-pressed="false" data-category="情報・流れ">🧠 情報・流れ</button>
+    <button type="button" aria-pressed="false" data-category="確率・統計">🎲 確率・統計</button>
+    <button type="button" aria-pressed="false" data-category="資格・学習">📐 資格・学習</button>
   </div>
   <section id="condition"><h2>条件</h2>
     <div id="params">
@@ -54,6 +54,7 @@
   // modes that visibly rearrange the page, spaced parameter rows, and a
   // header/dock that matches the home page. btklib.simulation_probe clicks
   // through all of it; the two fixture-only fields are named as such.
+  const fault = new URLSearchParams(location.search).get('fault');
   const menu = document.getElementById('gear-menu');
   document.getElementById('gear').addEventListener('click', () => { menu.hidden = !menu.hidden; });
   const condition = document.getElementById('condition');
@@ -62,8 +63,13 @@
   for (const button of menu.querySelectorAll('[data-mode]')) {
     button.addEventListener('click', () => {
       const mode = button.dataset.mode;
-      document.body.className = 'mode-' + mode;
+      for (const other of menu.querySelectorAll('[data-mode]')) other.setAttribute('aria-pressed', String(other === button));
       menu.hidden = true;
+      if (fault === 'class-only') {
+        document.body.className = 'unrelated-' + mode;
+        return;
+      }
+      document.body.className = 'mode-' + mode;
       if (mode === 'b') main.insertBefore(observation, condition);
       else main.insertBefore(condition, observation);
       for (const cat of document.querySelectorAll('[data-category]')) {
@@ -77,6 +83,8 @@
   for (const cat of document.querySelectorAll('[data-category]')) {
     cat.dataset.emoji = cat.textContent.trim().split(' ')[0];
     cat.addEventListener('click', () => {
+      if (fault === 'category-noop' && cat.dataset.category === '化学') return;
+      for (const other of document.querySelectorAll('[data-category]')) other.setAttribute('aria-pressed', String(other === cat));
       document.getElementById('obs-title').textContent = '観測: ' + cat.dataset.category;
       document.getElementById('obs-body').textContent = cat.dataset.category + ' の結果です。';
     });
