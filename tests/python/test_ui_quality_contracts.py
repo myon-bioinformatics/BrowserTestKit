@@ -1014,7 +1014,7 @@ def test_every_sign_goes_from_its_name_to_a_control_and_back():
             assert sign["emoji"] and sign["word"] and sign["en"]
             count += 1
     assert count >= 30 and signs.confusable(table) == {}      # an emoji in several areas has one keeper; the others have their own icon
-    assert signs.keeper("🔥", table) == "world.fire" and not signs.keeps_emoji("switch.warm", table) and signs.icon("switch.warm", table)["width"] == 8
+    assert signs.keeper("🔥", table) == "world.fire" and not signs.keeps_emoji("switch.warm", table) and signs.icon("switch.warm", table)["schema"] == signs.PATH
 
 
 _SIGN_HEADER = ('<header><details open><summary aria-label="オン・オフ" title="オン・オフ">🔘</summary>'
