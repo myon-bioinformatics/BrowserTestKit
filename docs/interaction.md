@@ -268,8 +268,10 @@ check(page, {"contract": "signs", "area": "header", "scope": "css:header"})   # 
 python -m btklib.ui_contracts run page.html --contract signs
 ```
 
-`sign_agrees` names each control whose emoji is a sign's while its words are not; `sign_observed` fails when no control
-showed a sign, so an empty page is never a pass. Which controls a page has is the page's; the table is TaxOntOy's.
+Nothing is excepted. Each control gets a verdict from a relation the table writes: `same` (a sign), `kin` (a title of its
+emoji's broad meaning, with the `cue` word that showed it: 📋 before the name of a list), `other` (another meaning under
+one emoji) or `none` (no sign's emoji). `sign_agrees` names each `other`; `sign_observed` fails when no control showed a
+sign's emoji, so an empty page is never a pass. Which controls a page has is the page's; the table is TaxOntOy's.
 
 ## Source and adoption
 

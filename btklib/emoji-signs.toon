@@ -150,3 +150,18 @@ icons:
   action:
     rotate: 3b82f6|..111.1.|.1...11.|1...111.|1.......|.......1|.111...1|.11...1.|.1.111..
     confirm: 16a34a f8fafc|.111111.|11111121|11111211|12112111|11221111|11211111|11111111|.111111.
+kinds:
+  list: 📋 一覧 | 項目 | 一覧表 | ファイル | 手帳 | クエスト | ミッション | list | items
+  find: 🔎 探す | 検索 | 探し方 | 集め方 | 根拠 | 使われている | レンズ | search | find
+  talk: 💬 会話 | チャット | 話 | コメント | 吹き出し | 送る | chat | talk
+  paper: 📄 書類 | PDF | 文書 | 様式 | 印刷 | document
+  judge: ⚖️ 判定 | 判断 | judge
+  guide: 🧭 案内 | 方角 | 手がかり | 進む | 始点 | 現場 | guide
+  more: ⋯ その他 | 設定 | 中間データ | 追加 | more
+  control: 🎛️ 調整 | 音色 | 割当 | パッド | 表示形式 | control
+  art: 🎨 絵 | 色 | 見た目 | 外観 | コマ | look | color
+  help: ❓ 使い方 | 説明 | 記法 | help
+  picture: 🖼️ 画像 | 画面 | image
+  heat: 🔥 熱 | 温 | 火 | 炎 | heat | warm | fire
+  door: 🚪 出入り | ドア | 部屋 | 出典 | 参考 | door
+  link: 🔗 つなぐ | リンク | 結合 | 候補線 | 共鳴 | link | bond

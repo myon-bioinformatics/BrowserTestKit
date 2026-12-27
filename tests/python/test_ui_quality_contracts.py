@@ -1028,7 +1028,8 @@ _SIGN_HEADER = ('<header><details open><summary aria-label="オン・オフ" tit
     (_SIGN_HEADER + "<main><button>保存する</button></main>", {"contract": "signs"}, set(), 4),                    # 🔘 🔤 ⚙️ 🔗; the picture, the hidden button and 保存する are not judged
     (_SIGN_HEADER, {"contract": "signs", "area": "header", "scope": "css:header"}, set(), 3),                      # in the header's own area 🔤 is nobody's
     (_SIGN_HEADER + "<main><button>保存する</button></main>", {"contract": "signs", "scope": "css:main"}, {"sign_observed"}, 0),   # no sign shown: not a pass
-    (_SIGN_HEADER + '<main><button aria-label="熱波">🔥</button><button>🧭 ぐるぐる</button></main>', {"contract": "signs"}, {"sign_agrees"}, 6),   # one emoji, other words
+    (_SIGN_HEADER + '<main><h2><a href="#x">📋 顔の項目と選べるもの</a></h2><button aria-label="熱波">🔥</button></main>', {"contract": "signs"}, set(), 6),   # a title and a button of their emoji's kind
+    (_SIGN_HEADER + '<main><button aria-label="体重">⚖️</button><button>🧭 ぐるぐる</button></main>', {"contract": "signs"}, {"sign_agrees"}, 6),   # one emoji, another meaning
     (_SIGN_HEADER, {"contract": "signs", "area": "nowhere"}, {"error"}, None),
 ])
 def test_signs_chromium(browsers, markup, plan, expected, observed):
@@ -1042,29 +1043,36 @@ def test_signs_chromium(browsers, markup, plan, expected, observed):
             assert record["counts"]["observed"] == observed and record["plan"]["selector"] == uc.SIGN_SELECTOR
         if expected == {"sign_agrees"}:
             detail = next(c["detail"] for c in record["checks"] if c["name"] == "sign_agrees")
-            assert 'button "🔥" named "熱波" (the emoji is world.fire, switch.warm, quantity.heat)' in detail and '"🧭 ぐるぐる"' in detail
+            assert 'button "⚖️" named "体重" (the emoji is tool.judge, quantity.weight, chemistry.equilibrium)' in detail and '"🧭 ぐるぐる"' in detail
+            assert "4 the sign, 0 of its kind, 2 with another meaning" in detail
     finally:
         context.close()
 
 
 def test_an_emoji_reused_for_other_words_is_named_not_passed():
+    """🧬 Nothing is excepted: a control is its sign, a title is of its emoji's kind, and only another meaning fails."""
     signs, table = _signs()
-    controls = [{"path": "header>details[2]>summary", "text": "🔘", "name": "オン・オフ"},
-                {"path": "label[2]", "text": "🔥", "name": "Warm up ahead"},
-                {"path": "h2", "text": "🔥 熱波", "name": "熱波"},          # 🔥 is a sign's (fire, warm-up, heat): other words after it
-                {"path": "button[4]", "text": "🧭", "name": "ぐるぐる"},        # 🧭 is a sign's: another accessible name
-                {"path": "button[5]", "text": "保存", "name": "保存"},      # no sign's emoji: not judged
-                {"path": "p", "text": "🦖 恐竜", "name": ""}]               # an emoji no sign has: not judged
+    controls = [{"path": "header>details[2]>summary", "text": "🔘", "name": "オン・オフ"},     # same: the sign, by its emoji and its name
+                {"path": "label[2]", "text": "🔥", "name": "Warm up ahead"},                    # same: what it is called settles which 🔥
+                {"path": "h2", "text": "📋 顔の項目と選べるもの", "name": ""},                  # kin: a title of 📋's kind (a list)
+                {"path": "button[3]", "text": "🎛", "name": "メロディ の音色"},                  # kin: the word is in its accessible name
+                {"path": "h3", "text": "⚖️ 体重", "name": ""},                                  # other: ⚖️ is judging here
+                {"path": "button[4]", "text": "🧭", "name": "ぐるぐる"},                        # other: neither a sign's words nor its kind's
+                {"path": "button[5]", "text": "保存", "name": "保存"},                          # none: no emoji
+                {"path": "p", "text": "🦖 恐竜", "name": ""}]                                   # none: an emoji no sign has
     read = uc.read_signs(controls, table)
-    assert [row["sign"] for row in read] == ["header.switches", "switch.warm", None, None, None, None]
-    assert [row["emoji"] for row in read] == ["🔘", "🔥", "🔥", "🧭", "", ""]
+    assert [row["verdict"] for row in read] == ["same", "same", "kin", "kin", "other", "other", "none", "none"]
+    assert [row["sign"] for row in read] == ["header.switches", "switch.warm", None, None, None, None, None, None]
+    assert [(row["kind"], row["cue"]) for row in read[2:4]] == [("kind.list", "項目"), ("kind.control", "音色")]
+    assert [row["emoji"] for row in read] == ["🔘", "🔥", "📋", "🎛", "⚖️", "🧭", "", ""]
     checks, counts = uc.judge_signs(controls, table)
     assert _verdicts(checks) == {"sign_agrees": False, "sign_observed": True}
     detail = dict((name, text) for name, _ok, text in checks)["sign_agrees"]
-    assert '4 control(s) show a sign\'s emoji, 2 with other words' in detail and 'h2 "🔥 熱波" named "熱波" (the emoji is world.fire, switch.warm, quantity.heat)' in detail
+    assert "6 control(s) show a sign's emoji: 2 the sign, 2 of its kind, 2 with another meaning" in detail
+    assert 'h3 "⚖️ 体重" named "" (the emoji is tool.judge, quantity.weight, chemistry.equilibrium)' in detail
     assert 'button[4] "🧭" named "ぐるぐる" (the emoji is world.radar, switch.si, error.clue)' in detail
-    assert _verdicts(uc.judge_signs(controls[2:4], table, "switch")[0]) == {"sign_agrees": False, "sign_observed": True}   # in one area it is one sign's
-    assert counts == {"total": 6, "observed": 4, "skipped": 2, "unchecked": 0}
-    # in the header's own area 🔥 is nobody's sign, so the heading is not judged there; an empty page is never a pass
-    assert _verdicts(uc.judge_signs(controls[2:3], table, "header")[0]) == {"sign_agrees": True, "sign_observed": False}
+    assert counts == {"total": 8, "observed": 6, "skipped": 2, "unchecked": 0}
+    assert _verdicts(uc.judge_signs(controls[:4], table)[0]) == {"sign_agrees": True, "sign_observed": True}            # signs and their kin pass together
+    assert _verdicts(uc.judge_signs(controls[5:6], table, "switch")[0]) == {"sign_agrees": False, "sign_observed": True}   # in one area it is one sign's
+    assert _verdicts(uc.judge_signs(controls[6:], table)[0]) == {"sign_agrees": True, "sign_observed": False}           # no sign shown is never a pass
     assert _verdicts(uc.judge_signs([], table)[0]) == {"sign_agrees": True, "sign_observed": False}

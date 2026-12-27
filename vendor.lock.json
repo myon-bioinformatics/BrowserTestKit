@@ -193,25 +193,25 @@
     {
       "repository": "myon-bioinformatics/TaxOntOy",
       "ref": "main",
-      "commit": "fdd78f993100f70a50c0c94a7a832af46c8f60d2",
+      "commit": "1040dd0cdd242b18c2cf30f5de2615c95bc7bdc1",
       "source": "taxolib/emoji_signs.py",
       "destination": "btklib/emoji_signs.py",
-      "blob_sha": "3cedf2ebdb346dd4cda5a617ab36e1d1e9f2a32b",
-      "sha256": "01a886d5a7ca6a180001665fa70f5fe446541ddea5f9e664512986d1c42aa392"
+      "blob_sha": "6f636764bb2a814005cf328c94757842449b192f",
+      "sha256": "4425b2c3bf0e714ede46f615a4caf50338e5a46221c65825b97ecde2d48aa093"
     },
     {
       "repository": "myon-bioinformatics/TaxOntOy",
       "ref": "main",
-      "commit": "fdd78f993100f70a50c0c94a7a832af46c8f60d2",
+      "commit": "1040dd0cdd242b18c2cf30f5de2615c95bc7bdc1",
       "source": "taxolib/emoji-signs.toon",
       "destination": "btklib/emoji-signs.toon",
-      "blob_sha": "d39caf6473274759dd3873de13c11a6957aa5c44",
-      "sha256": "7c5c35534cc799df37bff3b0400c25684f0293fd71d37c4b318762424278339d"
+      "blob_sha": "7a474f5b4642416f82255e39b14117e211cf3484",
+      "sha256": "2969467522e9462c381a3bb78511f5a8ac4900ca19fdf32568ae7d3342c33a72"
     },
     {
       "repository": "myon-bioinformatics/TaxOntOy",
       "ref": "main",
-      "commit": "fdd78f993100f70a50c0c94a7a832af46c8f60d2",
+      "commit": "1040dd0cdd242b18c2cf30f5de2615c95bc7bdc1",
       "source": "LICENSE",
       "destination": "vendor/taxontoy-LICENSE",
       "blob_sha": "4ec4989b801bf1a3df6184d21f79e6e7ed5931f6",
