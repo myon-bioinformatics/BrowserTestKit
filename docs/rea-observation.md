@@ -74,7 +74,7 @@ Deterministic logic borrowed from other code, with no model call:
 
 Not ported: Stagehand's model tools, its `Runtime.callFunctionOn` scroll, and its mouse-wheel scroll. `scroll:DX,DY` stays one Playwright `mouse.wheel`. `Input.synthesizeScrollGesture` with `gestureSourceType: "touch"` was measured on headless Chromium and did not change `cssVisualViewport.pageY`. The same call without that source scrolled as a mouse wheel, so it is not used as touch-scroll.
 
-`long-press:LOCATOR` holds for 700 milliseconds. `long-press:LOCATOR=MS` is from 500 to 3000. `swipe:LOCATOR` moves the finger `160,0`. `swipe:LOCATOR=DX,DY` is that finger movement. `touch-scroll:LOCATOR` scrolls the content by `0,400`, the same sign as `mouse.wheel`; the finger moves the opposite way. A stroke that does not fit in the viewport is repeated from the element. Later strokes do not scroll that element back into view, so a document scroll is not undone. `limits.scroll_y` after `touch-scroll` is the same `Page.getLayoutMetrics` value as after the wheel.
+`long-press:LOCATOR` holds for 700 milliseconds. `long-press:LOCATOR=MS` is from 500 to 3000 milliseconds. `swipe:LOCATOR` moves the finger `160,0` (CSS pixels). `swipe:LOCATOR=DX,DY` is that finger movement. `touch-scroll:LOCATOR` scrolls the content by `0,400` (CSS pixels), the same sign as `mouse.wheel`; the finger moves the opposite way. A stroke that does not fit in the viewport is repeated from the element. Later strokes do not scroll that element back into view, so a document scroll is not undone. `limits.scroll_y` after `touch-scroll` is the same `Page.getLayoutMetrics` value as after the wheel.
 
 ## Child frames, step files, and settle
 

@@ -20,7 +20,7 @@ uv run --locked --group browser python -m btklib.guide_cli_capture \
   --out docs/evidence/cli.gif
 ```
 
-The first invocation executes the real CLI and checks the assertions without starting Chromium. The second also produces `cli.gif`, the standard `cli.json` BrowserTestKit GIF receipt, and the separate `cli-cli.json` executable-output receipt. GIF sizes are 720 × 512 (480 content + 32 caption), all multiples of eight.
+The first invocation executes the real CLI and checks the assertions without starting Chromium. The second also produces `cli.gif`, the standard `cli.json` BrowserTestKit GIF receipt, and the separate `cli-cli.json` executable-output receipt. GIF sizes are 720 × 512 px (480 px content + 32 px caption), all multiples of 8 px.
 
 Use a TOON plan (JSON is read too) with `schema: btk-guide-cli-demo/1` and 1–12 steps. Each step has a `label`, `argv` array starting with `python` or `node`, and a nonempty `expect_stdout_contains`; the step must exit 0. Node steps start through the locked cli_args; there is no second launcher.
 

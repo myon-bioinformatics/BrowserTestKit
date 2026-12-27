@@ -220,7 +220,7 @@ def main(argv=None):
     parser.add_argument('--list', action='store_true', help='list selected paths as JSON without decoding or writing images')
     parser.add_argument('--shot', default='width-384', help='screenshot stem (initial, width-320, width-384, ...)')
     parser.add_argument('--reference', help='environment id to compare against (default Linux-chromium-desktop)')
-    parser.add_argument('--tile', default='160x320', help='tile WIDTHxHEIGHT (default on the 8 px grid; any size works)')
+    parser.add_argument('--tile', default='160x320', help='tile WIDTHxHEIGHT in px (default on the 8 px grid; any size works)')
     parser.add_argument('--gap', type=int, default=GAP, help='pixels between tiles (default 8)')
     args = parser.parse_args(argv)
     if not args.list and args.out is None:

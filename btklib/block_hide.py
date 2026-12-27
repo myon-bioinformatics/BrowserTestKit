@@ -605,13 +605,13 @@ def main(argv=None) -> int:
     checker.add_argument("--add", action="append", default=[], help="insert one temporary tag")
     checker.add_argument("--add-parent", help="parent selector for added tags; default body")
     checker.add_argument("--add-text", action="append", default=[], help="text for the added tag at the same index")
-    checker.add_argument("--add-box", action="append", default=[], help="viewport box x,y,width,height for the added tag")
+    checker.add_argument("--add-box", action="append", default=[], help="viewport box x,y,width,height in CSS px for the added tag")
     checker.add_argument("--watch", action="append", default=[], help="selector whose box is judged")
-    checker.add_argument("--expect", action="append", default=[], help="SELECTOR=x,y,width,height")
+    checker.add_argument("--expect", action="append", default=[], help="SELECTOR=x,y,width,height in CSS px")
     checker.add_argument("--tolerance", type=float, default=DEFAULT_TOLERANCE,
                          help="maximum edge delta in CSS pixels; default 0.5")
     checker.add_argument("--slack", type=float, default=DEFAULT_SLACK,
-                         help="overlap intersection must exceed this on both axes; default 0.5")
+                         help="overlap intersection must exceed this many CSS pixels on both axes; default 0.5")
     checker.add_argument("--allow-overlap", nargs=2, action="append", default=[], metavar=("A", "B"),
                          help="allow this watched pair to overlap")
     checker.add_argument("--headed", action="store_true")

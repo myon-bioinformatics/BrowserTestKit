@@ -69,7 +69,7 @@ fits, zooms and captions them on a canvas, and ``gif.js`` keeps only changed rec
 delta frames and LZW — the GIF crosses the socket once, pixels never come back. Captions are drawn by the browser in Meiryo
 (Japanese fallbacks), so no font file is bundled.
 
-🎚️ Limits: ``--width/--height`` (canvas under a 32 px caption, multiples of 8), ``--colors`` (palette, ≤ 255),
+🎚️ Limits: ``--width/--height`` (canvas under a 32 px caption, multiples of 8 px), ``--colors`` (palette, ≤ 255),
 ``--max-bytes`` (e.g. ``800K``: fewer colours, then fewer ⏺ frames, until it fits; over budget is reported, not fatal),
 ``--max-frames`` (⏺ frames are cut first), ``--hold`` / ``--last-hold`` (ms per frame / on the last frame). GIF delays are
 centiseconds, at least 2 (browsers stretch 0–1 cs to 10 cs), rounded on the real timeline so the total stays true.
@@ -1253,8 +1253,8 @@ def main(argv: list[str] | None = None) -> int:
                         help="📘 build and serve the guide the Pages workflow publishes (PAGE: its spec when not the workflow's); no plan: a tour of its tabs")
     parser.add_argument("--map", action="append", default=[], metavar="PREFIX=DIR",
                         help="answer URLs under PREFIX from DIR (a pinned CDN asset served locally; repeatable)")
-    parser.add_argument("--width", type=int, default=720, help="canvas width (default 720)")
-    parser.add_argument("--height", type=int, default=480, help="canvas height below the caption (default 480)")
+    parser.add_argument("--width", type=int, default=720, help="canvas width in px (default 720)")
+    parser.add_argument("--height", type=int, default=480, help="canvas height in px below the caption (default 480)")
     parser.add_argument("--sha", help="tested commit, recorded in the receipt")
     parser.add_argument("--browser", choices=ENGINES, default="chromium", help="engine that takes the screenshots and encodes (default chromium)")
     parser.add_argument("--colors", type=int, default=255, help="palette size, 2-255 (default 255)")

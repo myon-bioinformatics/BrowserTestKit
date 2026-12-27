@@ -143,7 +143,7 @@ def main(argv=None) -> int:
     parser.add_argument("--plan", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--root", type=Path, default=Path("."))
-    parser.add_argument("--timeout", type=int, default=20)
+    parser.add_argument("--timeout", type=int, default=20, help="seconds per step, 1-60 (default 20)")
     parser.add_argument("--prepare-only", action="store_true", help="validate genuine commands without Chromium")
     args = parser.parse_args(argv)
     if not 1 <= args.timeout <= 60:

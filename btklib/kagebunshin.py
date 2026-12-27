@@ -204,7 +204,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--target", action="append", required=True, help="btk locator; repeat for each hover judgment")
     parser.add_argument("--browser", choices=BROWSERS, default="chromium")
     parser.add_argument("--workers", type=int, default=None, help="parallel pages, 1..32; default is the worker budget")
-    parser.add_argument("--viewport", default="1280x800", help="WIDTHxHEIGHT")
+    parser.add_argument("--viewport", default="1280x800", help="WIDTHxHEIGHT in CSS px")
     parser.add_argument("--timeout-ms", type=int, default=5000)
     parser.add_argument("--json", action="store_true", help="write the cursor-probe-run/1 document")
     parser.add_argument("--out", help="write the JSON document to this path")

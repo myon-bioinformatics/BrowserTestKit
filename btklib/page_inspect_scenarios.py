@@ -328,7 +328,7 @@ def main(argv=None):
     parser.add_argument("--profile", choices=tuple(api.PROFILES), default="desktop")
     parser.add_argument("--channel", default=None, help="chromium only: chrome or msedge")
     parser.add_argument("--headed", action="store_true")
-    parser.add_argument("--viewport", default=None, help="WIDTHxHEIGHT, each 200..4096")
+    parser.add_argument("--viewport", default=None, help="WIDTHxHEIGHT in CSS px, each 200..4096")
     parser.add_argument("--color-scheme", choices=("light", "dark", "no-preference"), default="light")
     parser.add_argument("--reduced-motion", choices=("reduce", "no-preference"), default="no-preference")
     parser.add_argument("--locale", default="en-US")

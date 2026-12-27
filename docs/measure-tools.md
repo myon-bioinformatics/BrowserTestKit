@@ -4,7 +4,7 @@
 
 ## Instruments
 
-| Tool | Placement | Reading |
+| Tool | Placement | Reading (lengths in CSS px, angles in degrees) |
 | --- | --- | --- |
 | 📏 ruler | origin, length, angle | length, `dx`, `dy`, angle |
 | 📐 set square | right-angle origin, leg, angle; `45` is 45-45-90, `30` is 30-60-90 | both legs and the hypotenuse |

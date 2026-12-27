@@ -549,7 +549,7 @@ def main(argv=None) -> int:
     parser.add_argument('--timeout-ms', type=int, default=10000, help='per navigation/wait timeout')
     parser.add_argument('--run-timeout', type=int, default=120, help='overall subprocess deadline in seconds')
     parser.add_argument('--ready-selector', help='default visible marker for pages without a ready record')
-    parser.add_argument('--viewport', metavar='WxH', help='page size for --run, e.g. 390x844')
+    parser.add_argument('--viewport', metavar='WxH', help='page size in CSS px for --run, e.g. 390x844')
     parser.add_argument('--page-checks', action='store_true',
                         help='with --run: fail on an uncaught page error or content wider than the window')
     args = parser.parse_args(argv)

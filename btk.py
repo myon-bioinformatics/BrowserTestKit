@@ -3875,7 +3875,7 @@ def build_parser() -> argparse.ArgumentParser:
     observe.add_argument("--role", default="", help="only this role")
     observe.add_argument("--start", type=_bounded(100000), default=0)
     observe.add_argument("--limit", type=_bounded(SURVEY_LIMIT_MAX), default=SURVEY_LIMIT_DEFAULT)
-    observe.add_argument("--viewport", type=_viewport_arg, default=None, help="WIDTHxHEIGHT size. Not a physical device")
+    observe.add_argument("--viewport", type=_viewport_arg, default=None, help="WIDTHxHEIGHT size in CSS px. Not a physical device")
     observe.add_argument("--touch", action="store_true", help="set hasTouch on the context. Not a physical device")
     observe.add_argument("--dialog-policy", choices=("dismiss", "accept"), default="dismiss",
                          help="record JavaScript dialogs. accept only when this is accept; the default dismisses")
@@ -3901,7 +3901,7 @@ def build_parser() -> argparse.ArgumentParser:
     act.add_argument("--text-file", default=None, help="read the action value from this UTF-8 file")
     act.add_argument("--to", default=None, help="destination locator for drag")
     act.add_argument("--timeout-ms", type=_bounded(120000), default=5000)
-    act.add_argument("--viewport", type=_viewport_arg, default=None, help="WIDTHxHEIGHT size. Not a physical device")
+    act.add_argument("--viewport", type=_viewport_arg, default=None, help="WIDTHxHEIGHT size in CSS px. Not a physical device")
     act.add_argument("--touch", action="store_true", help="set hasTouch on the context. Not a physical device")
     act.add_argument("--dialog-policy", choices=("dismiss", "accept"), default="dismiss")
     act.add_argument("--browser", choices=("chromium", "firefox", "webkit"), default="chromium")
