@@ -74,9 +74,11 @@ _OBSERVE = """() => {
     const value = node.textContent.replace(/\\s+/g, ' ').trim();
     if (value && markupPattern.test(value)) unrendered.push(value.slice(0, 120));
   }
-  const scrollers = [...document.querySelectorAll(
-      '.ui-math-scroll, [data-ui-math-scroll], [class*=scroll]')].filter(visible)
+  const scrollers = [...document.querySelectorAll('body *')]
     .filter((el) => el.scrollWidth > el.clientWidth + 1)
+    .filter((el) => el.matches('.ui-math-scroll, [data-ui-math-scroll], [data-ui-scroll], [class*=scroll]')
+      || ['auto', 'scroll'].includes(getComputedStyle(el).overflowX))
+    .filter(visible)
     .map((el) => {
       const css = getComputedStyle(el), old = el.scrollLeft;
       const row = {selector: label(el), scroll_width: el.scrollWidth,
