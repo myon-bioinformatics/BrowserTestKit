@@ -798,7 +798,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--find", help="Filter elements by label, name, role, or selector")
     parser.add_argument("--assert-role", help="Assert presence of element with given role")
     parser.add_argument("--assert-min-count", type=int, default=1, help="Assert minimum element count")
-    parser.add_argument("--viewport", help="Viewport dimensions WxH (e.g. 1280x720)")
+    parser.add_argument("--viewport", help="Viewport dimensions WxH in CSS px (e.g. 1280x720)")
     parser.add_argument("--color", default="#ff0055", help="Color for CSS highlight or SVG overlay")
     parser.add_argument("--shape", choices=MARK_SHAPES, help="svg: 🔲 marks (evidence_gif's shapes) instead of boxes and dots")
     parser.add_argument("--label-field", help="svg --shape: callout text from this element field (name, role, selector, ...)")

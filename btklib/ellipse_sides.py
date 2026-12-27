@@ -144,7 +144,7 @@ def main(argv=None) -> int:
     check.add_argument("target")
     check.add_argument("--selector", required=True)
     check.add_argument("--size", default="800x600")
-    check.add_argument("--inset", type=float, default=1)
+    check.add_argument("--inset", type=float, default=1, help="probe inset from each side contact in CSS px (default 1)")
     args = parser.parse_args(argv)
     try:
         if args.command == "geom":

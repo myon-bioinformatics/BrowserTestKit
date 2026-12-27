@@ -35,7 +35,7 @@ listeners are removed on success and failure. Applications own screenshots,
 attachments, JUnit annotations, build identity and assertion policy.
 
 Candidate enumeration now bounds each editable/enabled state check to 250 ms
-(`candidateTimeout`, integer 1..1000). A single step stops collecting candidates
+(`candidateTimeout`, integer 1..1000 ms). A single step stops collecting candidates
 after a one-second budget, plus at most one in-flight state check. This budget is
 not a hard page-operation deadline. Initial zero counts, invisible/disabled
 controls, availability timeouts after inventory, truncated scans and exhausted

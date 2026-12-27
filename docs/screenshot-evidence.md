@@ -447,8 +447,8 @@ checkpoint; cleanup or drawing failures retain the measurement and an annotation
 
 Output canvas width and content height must be positive multiples of 8 px; width
 and total height, including the 32 px caption, must not exceed 65535 px. For example,
-`--width 720 --height 480` produces 720×512, and `--width 392 --height 848` produces
-392×880. The tested viewport is unchanged: a 390×844 viewport remains valid and
+`--width 720 --height 480` produces 720×512 px, and `--width 392 --height 848` produces
+392×880 px. The tested viewport is unchanged: a 390×844 px viewport remains valid and
 source screenshots retain those dimensions. rAF sample counts and encoded GIF
 frame counts are separate because the encoder can merge identical images.
 

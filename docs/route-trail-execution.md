@@ -58,7 +58,7 @@ btklib/route_trail.py … --run --json` (the former `--backend node` and its `.m
 helper are gone; Python is the one runtime).
 
 `--browser chromium|firefox|webkit`, `--timeout-ms` (per Playwright wait, default
-10000), `--run-timeout` (whole subprocess, default 120 seconds), `--path-routing`
+10000 ms), `--run-timeout` (whole subprocess, default 120 seconds), `--path-routing`
 and `--ready-selector` (visible default marker for pages without their own marker)
 are available. Limits: 1000 steps, 2 MiB worker input, 120000 ms per wait,
 3600 seconds whole run. Execution accepts absolute HTTP(S) and local file URLs;

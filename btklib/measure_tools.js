@@ -404,12 +404,12 @@
     for (const t of state.tools) {
       const r = reading(t);
       if (r.kind === "ruler") lines.push("定規 " + r.length.toFixed(1) + "px  ∠" + r.angle.toFixed(1) + "°");
-      else if (r.kind === "square") lines.push("三角定規 " + r.variant + "  脚 " + r.leg.toFixed(1) + " / " + r.other_leg.toFixed(1) + "  斜辺 " + r.hypotenuse.toFixed(1));
+      else if (r.kind === "square") lines.push("三角定規 " + r.variant + "  脚 " + r.leg.toFixed(1) + " / " + r.other_leg.toFixed(1) + "px  斜辺 " + r.hypotenuse.toFixed(1) + "px");
       else if (r.kind === "compass") lines.push("コンパス r=" + r.radius.toFixed(1) + "px");
       else lines.push("分度器 " + r.sweep.toFixed(1) + "°  r=" + r.radius.toFixed(1) + "px  底辺 " + r.angle.toFixed(1) + "°");
     }
     for (const tr of state.traces) {
-      lines.push("色領域 " + tr.area + "px  box " + [tr.box.x, tr.box.y, tr.box.width, tr.box.height].map((n) => n.toFixed(1)).join(","));
+      lines.push("色領域 " + tr.area + "px  box " + [tr.box.x, tr.box.y, tr.box.width, tr.box.height].map((n) => n.toFixed(1)).join(",") + "px");
     }
     readout.textContent = lines.join("\n");
     host.style.opacity = "1";

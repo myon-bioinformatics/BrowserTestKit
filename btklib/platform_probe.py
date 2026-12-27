@@ -377,13 +377,13 @@ function diagram(r) {
   const s = r.facts.screen, w = r.facts.window, v = r.facts.viewport;
   const k = Math.min(400 / Math.max(s.width, w.outer_width), 280 / Math.max(s.height, w.outer_height));
   const ox = 10, oy = 10;
-  rect(svg, ox, oy, s.width * k, s.height * k, 'currentColor', '', `screen ${s.width}×${s.height}`);
+  rect(svg, ox, oy, s.width * k, s.height * k, 'currentColor', '', `screen ${s.width}×${s.height} px`);
   rect(svg, ox + (s.avail_left || 0) * k, oy + (s.avail_top || 0) * k, s.avail_width * k, s.avail_height * k, 'currentColor', '4 3');
   const wx = ox + Math.max(0, w.screen_x) * k, wy = oy + Math.max(0, w.screen_y) * k;
-  rect(svg, wx, wy, w.outer_width * k, w.outer_height * k, 'var(--ui-border)', '', `window ${w.outer_width}×${w.outer_height}（枠 ${w.frame_width}×${w.frame_height}）`, 1);
+  rect(svg, wx, wy, w.outer_width * k, w.outer_height * k, 'var(--ui-border)', '', `window ${w.outer_width}×${w.outer_height} px（枠 ${w.frame_width}×${w.frame_height} px）`, 1);
   const side = Math.max(0, w.frame_width) / 2;
   const ix = wx + side * k, iy = wy + Math.max(0, w.frame_height - side) * k;
-  rect(svg, ix, iy, w.inner_width * k, w.inner_height * k, 'var(--ui-accent)', '', `viewport ${w.inner_width}×${w.inner_height}`, 2);
+  rect(svg, ix, iy, w.inner_width * k, w.inner_height * k, 'var(--ui-accent)', '', `viewport ${w.inner_width}×${w.inner_height} px`, 2);
   if (v.scrollbar_width > 0) rect(svg, ix + v.client_width * k, iy, v.scrollbar_width * k, w.inner_height * k, 'var(--ui-danger)', '');
 }
 function show() {
@@ -464,7 +464,7 @@ def main(argv=None) -> int:
     c.add_argument("--headed", action="store_true", help="a real window, so the frame size is measured")
     c.add_argument('--adapter', help='JSON adapter for an application: FILE, FILE#ID for one of a set, or a set FILE to measure every adapter in it (default: original local fixture)')
     c.add_argument('--url', help='override adapter HTTP(S) target URL')
-    c.add_argument('--widths', nargs='+', type=int, default=[320, 384], help='additional real-click widths; any width from 250, e.g. device widths 390 412')
+    c.add_argument('--widths', nargs='+', type=int, default=[320, 384], help='additional real-click widths; in CSS px; any width from 250, e.g. device widths 390 412')
     c.add_argument('--width-step', type=int, default=WIDTH_STEP,
                    help='width search grid in px: 8 (default, aligns results) or 1 (exact breakpoint edges)')
     c.add_argument('--evidence-dir', help='screenshots; use a separate directory per environment ({adapter} becomes the adapter id)')
