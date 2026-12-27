@@ -272,7 +272,9 @@ def judge(record: dict) -> list[dict]:
                and all(isinstance(r, str) and r for r in planned)
                and len(set(planned)) == len(planned)
                and isinstance(views, dict) and set(views) == set(planned)
-               and len(planned) == record.get("expected_route_count"))
+               and all(isinstance(views[r], dict) for r in planned)
+               and type(record.get("expected_route_count")) is int
+               and len(planned) == record["expected_route_count"])
     ok("route_plan_complete", plan_ok,
        f"{len(views) if isinstance(views, dict) else 0} view(s) for "
        f"{len(planned) if isinstance(planned, list) else 0} planned route(s), "
@@ -281,13 +283,19 @@ def judge(record: dict) -> list[dict]:
         return checks
 
     previous = record.get("initial_signature")
+    if not ok("initial_view_observed", isinstance(previous, str) and bool(previous.strip()),
+              "initial signature missing or invalid"):
+        return checks
     for route in planned:
         seen = views[route]
-        updated = bool(seen.get("signature")) and seen["signature"] != previous
+        signature = seen.get("signature")
+        updated = (isinstance(previous, str) and bool(previous.strip())
+                   and isinstance(signature, str) and bool(signature.strip())
+                   and signature != previous)
         ok(f"view_updates:{route}", seen.get("hash") == route and updated,
            f"hash={seen.get('hash')!r}" if seen.get("hash") != route
-           else "" if updated else "view signature unchanged after hashchange")
-        previous = seen.get("signature")
+           else "" if updated else "view signature missing, invalid or unchanged after hashchange")
+        previous = signature
         if record.get("declared_views"):
             ok(f"active_view:{route}", seen.get("active_views") == [route],
                f"active views={seen.get('active_views')!r}")
