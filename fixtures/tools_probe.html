@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>tools probe fixture</title>
+<style>
+  body { font-family: sans-serif; font-size: 16px; margin: 0; }
+  header { height: 48px; display: flex; align-items: center; padding: 0 12px; }
+  nav a { margin-right: 12px; }
+  main { padding: 12px; }
+  .ticker { height: 24px; overflow: hidden; white-space: nowrap; }
+  .ui-math-scroll { overflow-x: auto; max-width: 100%; }
+  canvas { display: block; width: 200px; height: 120px; background: #dde; }
+  footer { height: 48px; display: flex; align-items: center; padding: 0 12px; }
+</style>
+</head>
+<body>
+<header><strong>工房一覧</strong></header>
+<div class="ticker" data-ticker>お知らせ</div>
+<nav>
+  <a href="#slide-studio">スライド工房</a>
+  <a href="#tetris-board">テトリス</a>
+  <a href="#model-studio">モデル工房</a>
+</nav>
+<main>
+  <section id="home" data-ui-view><h1>工房を選ぶ</h1></section>
+  <section id="slide-studio" data-ui-view hidden><h1>スライド工房</h1><p>スライドの説明です。</p></section>
+  <section id="tetris-board" data-ui-view hidden><h1>テトリス盤</h1><p>盤面の説明です。</p></section>
+  <section id="model-studio" data-ui-view hidden><h1>モデル工房</h1><p>モデルの説明です。</p></section>
+  <a href="#board">内部見出し（工房ではない）</a>
+  <div class="ui-math-scroll" tabindex="0" role="group" aria-label="数式"><div style="min-width:600px"><math xmlns="http://www.w3.org/1998/Math/MathML"><mn>1</mn></math></div></div>
+  <img alt="dot" width="8" height="8"
+       src="data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==">
+  <canvas id="board" width="200" height="120"></canvas>
+  <img alt="pending selection" hidden src="">
+  <p>エラーの手がかりを説明する文章</p><p>エラーの手がかりを説明する文章</p>
+  <section aria-labelledby="quiz-one-title"><h2 id="quiz-one-title">どのカードかな？</h2></section>
+  <section aria-labelledby="quiz-two-title"><h2 id="quiz-two-title">どのカードかな？</h2></section>
+  <div id="faults"></div>
+</main>
+<footer>フッター</footer>
+<script>
+  // The shape #442 audits: hash sub-pages that swap the view on hashchange,
+  // a fitting math container, a loaded image, a canvas clear of the footer
+  // and a ticker that overlaps nothing. ?fault=broken injects the defects
+  // the probe must name (broken img, unrendered LaTeX, doubled title,
+  // duplicated error) on every view.
+  const views = {
+    'slide-studio': ['スライド工房', 'スライドの説明です。'],
+    'tetris-board': ['テトリス盤', '盤面の説明です。'],
+    'model-studio': ['モデル工房', 'モデルの説明です。'],
+  };
+  const fault = new URLSearchParams(location.search).get('fault');
+  if (fault === 'broken') {
+    document.getElementById('faults').innerHTML =
+      '<h1 id="dup-title"></h1><p>未描画の式 \\(x^2\\) と `code`</p>' +
+      '<img alt="broken" src="">' +
+      '<p class="error">エラー: 読み込めません</p>' +
+      '<p class="error">エラー: 読み込めません</p>';
+  }
+  if (fault === 'clipped-scroll') {
+    document.querySelector('.ui-math-scroll').style.overflowX = 'hidden';
+  }
+  if (fault === 'covered') {
+    Object.assign(document.getElementById('board').style,
+      {position: 'fixed', bottom: '0', left: '12px'});
+    Object.assign(document.querySelector('footer').style,
+      {position: 'fixed', bottom: '0', left: '0', width: '100%', zIndex: '10'});
+  }
+  function render() {
+    const route = location.hash.replace(/^#/, '') || 'home';
+    const view = views[route] || ['工房を選ぶ'];
+    document.querySelectorAll('[data-ui-view]').forEach(el => {el.hidden = el.id !== route;});
+    document.title = view[0];
+    const dup = document.getElementById('dup-title');
+    if (dup) dup.textContent = view[0];
+  }
+  addEventListener('hashchange', render);
+  render();
+</script>
+</body>
+</html>
