@@ -497,3 +497,47 @@ def test_browser_observes_declared_svg_rect_background(text_browser, width, dark
         assert svg.evaluate("e => e.outerHTML") == original
     finally:
         page.close()
+
+@pytest.mark.browser
+@pytest.mark.parametrize("dark", (False, True))
+@pytest.mark.parametrize("width", (320, 1280))
+def test_browser_observes_inline_unit_runs_without_ignoring_parent_or_child(text_browser, dark, width):
+    page = text_browser.new_page(viewport={"width": width, "height": 360})
+    ink, ground = ("#eeeeee", "#101820") if dark else ("#111111", "#ffffff")
+    page.set_content(f"""<!doctype html><div id="ground" style="background:{ground};width:300px">
+      <svg width="288" height="144" style="fill:{ink};font-size:16px">
+        <text id="inline" x="5" y="40">速さ (<tspan id="unit" font-weight="bold">km/h</tspan>)</text>
+        <text id="positioned" x="5" y="76">速さ (<tspan x="40">km/h</tspan>)</text>
+      </svg></div>""")
+    def read(selector="#inline"):
+        return observe_svg_text(page.locator(selector), background_selector="#ground",
+                                minimum_css_px=12, minimum_contrast=4.5)
+    try:
+        original = page.locator("#inline").evaluate("e => e.outerHTML")
+        receipt = read()
+        assert receipt["status"] == "pass", receipt
+        item = receipt["items"][0]
+        assert item["label"] == "速さ (km/h)" and item["line_count"] == 3
+        assert [v["label"] for v in item["lines"]] == ["速さ (", "km/h", ")"]
+        assert [v["geometry_kind"] for v in item["lines"]] == ["text_range", "svg_text", "text_range"]
+        assert all(v["box"]["width"] > 0 and v["box"]["height"] > 0 for v in item["lines"])
+        assert evaluate(item)["status"] == "pass"
+        assert evaluate(dict(item, lines=item["lines"][1:]))["status"] == "unsupported"
+        assert read("#positioned")["status"] == "unsupported"
+        for selector, css in [
+            ("#inline", f"fill:{ground}"), ("#unit", f"fill:{ground}"),
+            ("#inline", "font-size:6px"), ("#unit", "font-size:6px"),
+            ("#unit", "visibility:hidden"),
+        ]:
+            el = page.locator(selector)
+            el.evaluate("(e, css) => e.style.cssText = css", css)
+            try:
+                bad = read()
+                assert bad["status"] == "fail", (selector, css, bad)
+                assert bad["items"][0]["failed"] == ["line_failed"]
+            finally:
+                el.evaluate("e => e.removeAttribute('style')")
+            assert read()["status"] == "pass"
+        assert page.locator("#inline").evaluate("e => e.outerHTML") == original
+    finally:
+        page.close()
