@@ -237,12 +237,13 @@ prefilled value does not count as a hint for a cleared text field. The label
 check looks for explicit naming evidence, including text in a resolved
 `aria-labelledby` reference; it is not a full accessible-name or contrast audit.
 
-### Emoji signs: from a control back to its name
+### Signs: from a control's face and accessible name back to its meaning
 
-`read_signs(items, table, area=None)` and `judge_signs(items, table, area=None)` read observed controls by TaxOntOy's
-emoji signs (`btklib/emoji_signs.py` and `btklib/emoji-signs.toon`, vendored and pinned in `vendor.lock.json`): one table
-that says what an emoji stands for (`switch.warm: 🔥 先に温める`). Both are pure, like `judge_contrast`: give them what a
-page showed (`path`, `text`, the accessible `name`).
+`read_signs(items, table, area=None)` and `judge_signs(items, table, area=None)` use TaxOntOy's
+pinned vocabulary (`btklib/emoji_signs.py` and `btklib/emoji-signs.toon`). The face and name are
+independent evidence: words (including single words such as 実行 and Run), emoji, both, or a
+registered icon must agree with the accessible name. Use the table's aliases and optional
+area, not a second dictionary.
 
 ```python
 from btklib import emoji_signs
@@ -250,28 +251,41 @@ from btklib.json_structure import parse_toon
 from btklib.ui_contracts import judge_signs, read_signs
 
 table = emoji_signs.table(parse_toon)
-emoji_signs.show("switch.warm", table)                       # "🔥": what to look for on the page
-read_signs([{"path": "label[2]", "text": "🔥", "name": "先に温める"}], table)[0]["sign"]   # "switch.warm": and the way back
-checks, counts = judge_signs(controls, table)                # sign_agrees fails for 🔥 named 熱波: one emoji, another meaning
+read_signs([{"path": "button", "text": "実行", "name": "実行"}], table)[0]["sign"]  # action.run
+read_signs([{"path": "button", "text": "Run", "name": "Close"}], table)[0]["verdict"]  # other
 ```
 
-On a live page the same judgement is the `signs` contract: it collects every rendered button, summary, link, label and
-ARIA control that shows text (`SIGN_SELECTOR`; `selector`, `exclude`, `scope` and `area` are options), with the accessible
-name of the control or of the field its label holds, and writes one `ui-contract/1` record.
+On a live page the same judgement is the `signs` contract. It collects rendered controls
+(`SIGN_SELECTOR`; `selector`, `exclude`, `scope`, `area` are options), visible text and
+actual SVG shape/colour evidence; the accessible name comes from Playwright's ARIA
+snapshot of the control or the field its label operates, not the raw aria-label/title.
+A label and its associated field are one observation. Chromium's native summary name
+uses the browser's AX tree when the Playwright snapshot omits the disclosure triangle;
+on other engines an omitted native summary role is counted as unchecked, not as agreement or contradiction.
+A scope with only unchecked signs fails sign_observed.
 
 ```python
-check(page, {"contract": "signs"})                                         # every area
-check(page, {"contract": "signs", "area": "header", "scope": "css:header"})   # the header's own signs only
+check(page, {"contract": "signs"})
+check(page, {"contract": "signs", "area": "header", "scope": "css:header"})
 ```
 
 ```sh
 python -m btklib.ui_contracts run page.html --contract signs
 ```
 
-Nothing is excepted. Each control gets a verdict from a relation the table writes: `same` (a sign), `kin` (a title of its
-emoji's broad meaning, with the `cue` word that showed it: 📋 before the name of a list), `other` (another meaning under
-one emoji) or `none` (no sign's emoji). `sign_agrees` names each `other`; `sign_observed` fails when no control showed a
-sign's emoji, so an empty page is never a pass. Which controls a page has is the page's; the table is TaxOntOy's.
+The canonical grid or outline comes from `emoji_signs.icon`. DRAW's registered SVG form
+(one rect per nontransparent cell or one filled path) is checked against its actual
+view box, cell positions, sizes, computed fill and opacity, not a self-declared sign ID.
+The check is structural and does not claim equivalence of arbitrary SVG paths, images,
+canvas artwork, CSS overlays or pixel-level appearance. Unregistered artwork without
+any known sign evidence is outside the contract; a known name with no visible face
+or a known face with no matching name is a failure.
+
+`same` means exactly one matching sign; `kin` retains TaxOntOy's broader emoji relation
+(e.g. 📋 for a list title), `other` means a contradiction or missing name, and `none`
+means no applicable sign evidence. `sign_agrees` diagnoses every observed `other`;
+`sign_observed` fails when no sign was observed. The table and icon data are TaxOntOy's,
+rendering is DRAW/PSWB's, and the observation and verdict are BTK's.
 
 ## Source and adoption
 
