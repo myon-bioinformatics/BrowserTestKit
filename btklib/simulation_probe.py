@@ -65,8 +65,10 @@ _OBSERVE = """(known) => {
   const paramNodes = paramCandidates.filter(el => !wrappingLabel(el));
   const paramRect = el => {
     const r = rect(el), control = el.tagName === 'LABEL' && el.control;
-    if (!control || !paramSet.has(control) || wrappingLabel(control) !== el) return r;
-    // Preserve overflow evidence: a control can extend outside its label.
+    if (!control || !visible(control) || !el.contains(control)
+        || (paramSet.has(control) && wrappingLabel(control) !== el)) return r;
+    // Preserve overflow evidence even when the wrapping label, not its
+    // associated control, is the only tagged/fallback parameter candidate.
     const c = rect(control), top = Math.min(r.top, c.top), left = Math.min(r.left, c.left),
           right = Math.max(r.right, c.right), bottom = Math.max(r.bottom, c.bottom);
     return {top, left, right, bottom, width: round(right - left), height: round(bottom - top)};

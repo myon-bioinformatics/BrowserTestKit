@@ -227,23 +227,40 @@ def test_observe_wrapped_controls_once_and_keep_overflow(browser_name):
     with sync_playwright() as pw:
         browser = getattr(pw, browser_name).launch()
         try:
-            page = browser.new_page(viewport={"width": 320, "height": 400})
-            page.set_content('''<style>
-                body {margin:0} main {display:grid;gap:12px}
-                label {display:block;width:100px;height:32px}
-                input {display:block;width:80px;height:16px;box-sizing:border-box}
-                #wide {width:340px} </style>
-                <main><label>One <input data-param="one"></label>
-                <label>Two <input data-param="two" id="wide"></label>
-                <input data-param="standalone"></main>''')
-            seen = page.evaluate(simulation_probe._OBSERVE, [])
-            assert seen["params_total"] == len(seen["params"]) == 3
-            assert [p["label"] for p in seen["params"]] == ["One", "Two", ""]
-            assert seen["params"][1]["right"] > 320  # preserve overflowing child evidence
-            assert simulation_probe.min_param_gap(seen["params"]) >= 4
-            rec = record(viewport={"width": 320, "height": 400})
-            rec["category_views"]["化学"].update(params=seen["params"], params_total=3)
-            assert "param_rows_in_viewport:化学" in failed_checks(rec)
+            page = browser.new_page()
+            # Root overflow alone does not expose a locally clipped control.
+            # For all widths/themes, the fallback label and a tagged pair
+            # must retain the actual control boundary without counting twice.
+            for width in (320, 1280):
+                page.set_viewport_size({"width": width, "height": 400})
+                for theme in ("light", "dark"):
+                    page.emulate_media(color_scheme=theme)
+                    for tagged in (False, True):
+                        for oversized in (False, True):
+                            control_width = width + 20 if oversized else 80
+                            marker = 'data-param="two"' if tagged else ''
+                            page.set_content(f"""<style>
+                                body {{margin:0}} main {{display:grid;gap:12px;width:100%;overflow:hidden}}
+                                label {{display:block;width:100px;height:36px}}
+                                input {{display:block;width:80px;height:16px;box-sizing:border-box}}
+                                #wide {{width:{control_width}px}} </style>
+                                <main><label>One <input data-param="one"></label>
+                                <label>Two <input {marker} id="wide"></label>
+                                <input data-param="standalone"></main>""")
+                            seen = page.evaluate(simulation_probe._OBSERVE, [])
+                            condition = (width, theme, tagged, oversized)
+                            assert seen["overflow_px"] == 0, condition
+                            assert seen["params_total"] == len(seen["params"]) == 3, condition
+                            assert [p["label"] for p in seen["params"]] == ["One", "Two", ""], condition
+                            actual = page.locator("#wide").evaluate("el => el.getBoundingClientRect().right")
+                            assert actual == control_width, condition
+                            assert seen["params"][1]["right"] == max(100, actual), condition
+                            assert simulation_probe.min_param_gap(seen["params"]) >= 4, condition
+                            rec = record(profile="mobile" if width == 320 else "desktop",
+                                         viewport={"width": width, "height": 400})
+                            rec["category_views"]["化学"].update(params=seen["params"], params_total=3)
+                            expected = {"param_rows_in_viewport:化学"} if oversized else set()
+                            assert failed_checks(rec) == expected, condition
         finally:
             browser.close()
 
