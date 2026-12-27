@@ -98,6 +98,8 @@ def _assert_sentinel(job):
 def _assert_browser_groups(workflow):
     for name in ("python-browser", "python-browser-optional"):
         job = workflow["jobs"][name]
+        setup = next(step["with"] for step in job["steps"] if step.get("uses", "").startswith("astral-sh/setup-uv@"))
+        assert setup.get("cache-suffix") == "browser-pages"
         runs = [s["run"] for s in job["steps"] if "run" in s]
         commands = [line.strip() for run in runs for line in run.splitlines()
                     if "uv run " in line]
