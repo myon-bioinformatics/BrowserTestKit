@@ -98,12 +98,14 @@ _OBSERVE = """() => {
         row.contract = 'clipped-hint';
       if (row.contract && row.contract !== 'clipped-hint') {
         try {
-          el.scrollLeft = el.scrollWidth;
+          // Match platform_adapter.horizontal_scroll_checkpoint: CSS smooth
+          // scrolling must not make a synchronous geometry probe asynchronous.
+          el.scrollTo({left: el.scrollWidth, behavior: 'instant'});
           const high = el.scrollLeft;
-          el.scrollLeft = -el.scrollWidth;
+          el.scrollTo({left: -el.scrollWidth, behavior: 'instant'});
           row.scroll_range = Math.abs(high - el.scrollLeft);
         } finally {
-          el.scrollLeft = old;
+          el.scrollTo({left: old, behavior: 'instant'});
           row.restored = el.scrollLeft === old;
         }
       }
