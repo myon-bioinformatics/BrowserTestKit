@@ -24,11 +24,14 @@
   <a href="#model-studio">モデル工房</a>
 </nav>
 <main>
-  <h1 id="view-title">スライド工房</h1>
-  <p id="view-body">スライドの説明です。</p>
+  <section id="home" data-ui-view><h1>工房を選ぶ</h1></section>
+  <section id="slide-studio" data-ui-view hidden><h1>スライド工房</h1><p>スライドの説明です。</p></section>
+  <section id="tetris-board" data-ui-view hidden><h1>テトリス盤</h1><p>盤面の説明です。</p></section>
+  <section id="model-studio" data-ui-view hidden><h1>モデル工房</h1><p>モデルの説明です。</p></section>
+  <a href="#board">内部見出し（工房ではない）</a>
   <div class="ui-math-scroll"><span>式は描画済みです</span></div>
   <img alt="dot" width="8" height="8"
-       src="data:image/gif;base64,R0lGODlhAQABAAAAACw=">
+       src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNoaGgAAAMEAYFL09IQAAAAAElFTkSuQmCC">
   <canvas id="board" width="200" height="120"></canvas>
   <div id="faults"></div>
 </main>
@@ -53,10 +56,9 @@
       '<p class="error">エラー: 読み込めません</p>';
   }
   function render() {
-    const route = location.hash.replace(/^#/, '') || 'slide-studio';
-    const view = views[route] || views['slide-studio'];
-    document.getElementById('view-title').textContent = view[0];
-    document.getElementById('view-body').textContent = view[1];
+    const route = location.hash.replace(/^#/, '') || 'home';
+    const view = views[route] || ['工房を選ぶ'];
+    document.querySelectorAll('[data-ui-view]').forEach(el => {el.hidden = el.id !== route;});
     document.title = view[0];
     const dup = document.getElementById('dup-title');
     if (dup) dup.textContent = view[0];

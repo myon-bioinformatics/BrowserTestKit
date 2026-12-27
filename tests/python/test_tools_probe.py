@@ -20,7 +20,7 @@ ROUTES = ["slide-studio", "tetris-board", "model-studio"]
 
 
 def view(route, **overrides):
-    base = {"hash": route, "title": route, "headings": [f"{route} 工房"],
+    base = {"hash": route, "active_views": [route], "title": route, "headings": [f"{route} 工房"],
             "viewport": {"width": 390, "height": 844}, "overflow_px": 0,
             "broken_images": [], "unrendered_markup": [], "child_scrollers": [],
             "canvases": [{"selector": "#board", "top": 300.0, "left": 12.0,
@@ -38,6 +38,7 @@ def record(**overrides):
             "viewport": {"width": 390, "height": 844},
             "page_errors": [], "console_errors": [],
             "expected_routes": list(ROUTES), "expected_route_count": len(ROUTES),
+            "declared_views": ["home", *ROUTES],
             "initial_signature": "signature:home",
             "views": {route: view(route) for route in ROUTES}}
     return {**base, **overrides}
@@ -65,6 +66,8 @@ def test_judge_names_each_tour_failure(overrides, expected):
 
 @pytest.mark.parametrize("mutation,check", [
     (lambda v: v.update(hash="other"), "view_updates:tetris-board"),
+    (lambda v: v.update(active_views=["slide-studio"]), "active_view:tetris-board"),
+    (lambda v: v.pop("active_views"), "active_view:tetris-board"),
     (lambda v: v.update(signature="signature:slide-studio"), "view_updates:tetris-board"),
     (lambda v: v.update(overflow_px=30), "no_horizontal_overflow:tetris-board"),
     (lambda v: v.update(broken_images=[{"src": "", "natural_width": 0}]),
@@ -141,12 +144,13 @@ def test_fixture_tour_passes_mobile_audit(browser_name):
 
 
 @pytest.mark.browser
-def test_fixture_discovery_counts_hash_links():
+def test_fixture_discovery_uses_view_declarations_not_nested_hash_links():
     _skip_unless("chromium")
     rec = tools_probe.probe(str(FIXTURE), expected_route_count=len(ROUTES),
                             browser_name="chromium", settle_ms=0)
     assert rec["status"] == "pass", rec["checks"]
     assert rec["expected_routes"] == ROUTES
+    assert rec["declared_views"] == ["home", *ROUTES]
     short = tools_probe.probe(str(FIXTURE), browser_name="chromium", settle_ms=0)
     assert "route_plan_complete" in {c["name"] for c in short["checks"] if not c["ok"]}
 
@@ -161,3 +165,12 @@ def test_fixture_faults_are_named_per_view():
     for route in ROUTES:
         assert {f"no_broken_images:{route}", f"no_unrendered_markup:{route}",
                 f"no_duplicate_titles:{route}", f"no_duplicate_errors:{route}"} <= failed
+
+
+@pytest.mark.browser
+def test_already_selected_first_view_is_left_and_revisited():
+    _skip_unless("chromium")
+    rec = tools_probe.probe(FIXTURE.resolve().as_uri() + "#slide-studio",
+                            routes=tuple(ROUTES), browser_name="chromium", settle_ms=0)
+    assert rec["status"] == "pass", rec["checks"]
+    assert rec["initial_signature"] != rec["views"]["slide-studio"]["signature"]

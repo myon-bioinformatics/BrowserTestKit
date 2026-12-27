@@ -1,7 +1,7 @@
 """Audit every /tools/ hash sub-page mechanically at mobile width (#442).
 
 Issue #442 (linked to github.io #807/#809/#810) asks for automatic detection,
-not eyeballs, across all 18 ``/tools/`` sub-pages: the view really updates
+not eyeballs, across all 20 ``/tools/`` sub-pages: the view really updates
 after a ``hashchange``, no broken ``<img>`` (``src=""`` / ``naturalWidth===0``),
 no unrendered LaTeX or backticks left in visible text, no child container
 scrolling sideways (``.ui-math-scroll`` and friends), no canvas clipped by
@@ -10,8 +10,9 @@ no doubled title (``#tetris-board``, ``#etch-sketch``), no duplicated error
 (``#model-studio``), and no top ticker / floating icon overlapping content --
 all at a phone width around 390px.
 
-Routes are discovered from the page's own hash links by default and the tour
-expects ``--expect-route-count`` of them (18 for /tools/); ``--route`` plans
+Routes are discovered from the original document's declared view IDs, excluding
+home (the live router may park inactive views), and the tour expects
+``--expect-route-count`` of them (20 for /tools/); ``--route`` plans
 them explicitly instead. Either way every planned route must produce exactly
 one observation, so a missing sub-page fails rather than shrinking the tour.
 One ``btk-tools-probe/1`` record; a page that fails to load is a failed
@@ -34,7 +35,7 @@ from btklib import mobile_probe
 
 SCHEMA = "btk-tools-probe/1"
 BROWSERS = mobile_probe.BROWSERS
-EXPECTED_ROUTE_COUNT = 18       # /tools/ sub-pages (#442); --expect-route-count overrides
+EXPECTED_ROUTE_COUNT = 20       # /tools/ sub-pages (#442); --expect-route-count overrides
 LISTED = 5                      # offenders named in a check detail
 
 _OBSERVE = """() => {
@@ -107,6 +108,7 @@ _OBSERVE = """() => {
   const bodyText = (document.body ? document.body.innerText : '').replace(/\\s+/g, ' ').trim();
   return {
     hash: location.hash.replace(/^#/, ''),
+    active_views: [...document.querySelectorAll('[data-ui-view][id]')].filter(visible).map(el => el.id),
     title: document.title, headings,
     viewport: {width: innerWidth, height: innerHeight},
     overflow_px: Math.max(0, root.scrollWidth - root.clientWidth),
@@ -120,8 +122,17 @@ _OBSERVE = """() => {
   };
 }"""
 
-_DISCOVER = """() => [...new Set([...document.querySelectorAll('a[href^="#"]')]
-  .map((a) => a.getAttribute('href').slice(1)).filter(Boolean))]"""
+_DISCOVER = """html => {
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  return [...doc.querySelectorAll('[data-ui-view][id]')].map(el => el.id);
+}"""
+_VIEW_READY = """route => {
+  const views = [...document.querySelectorAll('[data-ui-view][id]')].filter(el =>
+    el.checkVisibility({visibilityProperty: true}) &&
+    el.getBoundingClientRect().width > 0 && el.getBoundingClientRect().height > 0);
+  return location.hash.slice(1) === route && views.length === 1 &&
+    views[0].id === route && !views[0].querySelector(':scope>[data-ui-view-wait]');
+}"""
 
 
 def _duplicates(values):
@@ -178,6 +189,9 @@ def judge(record: dict) -> list[dict]:
            f"hash={seen.get('hash')!r}" if seen.get("hash") != route
            else "" if updated else "view signature unchanged after hashchange")
         previous = seen.get("signature")
+        if record.get("declared_views"):
+            ok(f"active_view:{route}", seen.get("active_views") == [route],
+               f"active views={seen.get('active_views')!r}")
         ok(f"no_horizontal_overflow:{route}",
            seen["overflow_px"] <= mobile_probe.OVERFLOW_TOLERANCE_PX,
            f"overflow {seen['overflow_px']}px")
@@ -243,13 +257,25 @@ def probe(target: str, *, routes=(), expected_route_count: int = EXPECTED_ROUTE_
                     page.wait_for_timeout(settle_ms)
                 initial = page.evaluate(_OBSERVE)
                 record["viewport"] = initial["viewport"]
-                record["initial_signature"] = initial["signature"] if initial["hash"] not in planned else None
+                # The router can park inactive views outside the live DOM.
+                # Read the same browser response, not unrelated nested anchors.
+                declared = page.evaluate(_DISCOVER, response.text()) if response else []
+                record["declared_views"] = declared
                 if not planned:
-                    planned = page.evaluate(_DISCOVER)
+                    planned = [route for route in declared if route != "home"]
+                # Start the tour at a distinct, observed view when the input
+                # already opens the first planned route.
+                if planned and initial.get("active_views") == [planned[0]] and "home" in declared:
+                    page.evaluate("() => { location.hash = 'home'; }")
+                    page.wait_for_function(_VIEW_READY, arg="home", timeout=timeout_ms)
+                    initial = page.evaluate(_OBSERVE)
+                record["initial_signature"] = initial["signature"]
                 record["expected_routes"] = list(planned)
                 record["views"] = {}
                 for route in planned:
                     page.evaluate("(route) => { location.hash = route; }", route)
+                    if declared:
+                        page.wait_for_function(_VIEW_READY, arg=route, timeout=timeout_ms)
                     if settle_ms:
                         page.wait_for_timeout(settle_ms)
                     record["views"][route] = page.evaluate(_OBSERVE)
@@ -278,9 +304,9 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("target", help="/tools/ URL or local HTML file")
     parser.add_argument("--route", action="append", default=[],
-                        help="hash route to tour, without '#' (repeatable; default: discover hash links)")
+                        help="hash route to tour, without '#' (repeatable; default: discover declared view IDs)")
     parser.add_argument("--expect-route-count", type=int, default=EXPECTED_ROUTE_COUNT,
-                        help="discovered routes must number exactly this (default 18, the /tools/ sub-pages)")
+                        help="discovered routes must number exactly this (default 20, the /tools/ sub-pages)")
     parser.add_argument("--browser", choices=BROWSERS, default="webkit",
                         help="engine for the iPhone profile (default webkit, closest to Mobile Safari)")
     parser.add_argument("--timeout-ms", type=int, default=30000)

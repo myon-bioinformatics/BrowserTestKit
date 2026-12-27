@@ -6,14 +6,16 @@ Playwright's iPhone 13 profile (390px, reusing `mobile_probe`'s context;
 WebKit by default), tours each hash route, and judges one
 `btk-tools-probe/1` record. Emulation, not a real device.
 
-Routes are discovered from the page's own hash links and must number exactly
-`--expect-route-count` (18, the /tools/ sub-pages); `--route` plans them
+Routes are discovered from the loaded document's `data-ui-view` declarations
+(excluding home, even when the router parks views outside the live DOM), not
+its unrelated fragment links. They must number exactly
+`--expect-route-count` (20, the current /tools/ sub-pages); `--route` plans them
 explicitly instead. Every planned route must produce exactly one observation,
 so a missing sub-page fails rather than shrinking the tour.
 
 Per view, after the `hashchange` settles: the hash matches and the view
 signature (title, headings, visible text) actually changed from the previous
-view; no uncaught or duplicated page/console error; no horizontal overflow;
+view and the corresponding declared view is exclusively visible; no uncaught or duplicated page/console error; no horizontal overflow;
 no broken `<img>` (`src=""` or `complete && naturalWidth === 0`); no
 unrendered LaTeX (`\(`, `\[`, `$$`, `\frac`-style commands) or backticks in
 visible prose (`code`/`pre` are exempt — they legitimately show source); no
