@@ -986,3 +986,53 @@ def test_locale_observation_handoff_to_blueprobe(browsers, browser_name, viewpor
             ("document_lang", "ja")]
     finally:
         context.close()
+
+
+# ═══ · read_signs / judge_signs: a control goes back to the name its builder wrote (TaxOntOy's emoji signs) ═══
+
+def _signs():
+    from btklib import emoji_signs
+    from btklib.json_structure import parse_toon
+    return emoji_signs, emoji_signs.table(parse_toon)
+
+
+def test_every_sign_goes_from_its_name_to_a_control_and_back():
+    """🪧 name → what a control shows (emoji, words or both, ja or en) → the same name: the table is read both ways."""
+    signs, table = _signs()
+    count = 0
+    for area, names in table["signs"].items():
+        for short in names:
+            name, sign = f"{area}.{short}", signs.sign(f"{area}.{short}", table)
+            for lang in ("ja", "en"):
+                words = signs.show(name, table, "words", lang)
+                controls = [{"path": "a", "text": signs.show(name, table), "name": words},                     # an icon button with its accessible name
+                            {"path": "b", "text": signs.show(name, table, "both", lang), "name": ""},          # emoji and words shown
+                            {"path": "c", "text": signs.show(name, table, "both", lang), "name": words}]
+                assert [row["sign"] for row in uc.read_signs(controls, table, area)] == [name] * 3, name
+                assert [row["sign"] for row in uc.read_signs(controls, table)] == [name] * 3, name
+                assert _verdicts(uc.judge_signs(controls, table)[0]) == {"sign_agrees": True, "sign_observed": True}
+            assert sign["emoji"] and sign["word"] and sign["en"]
+            count += 1
+    assert count >= 30 and signs.shared(table) == {}
+
+
+def test_an_emoji_reused_for_other_words_is_named_not_passed():
+    signs, table = _signs()
+    controls = [{"path": "header>details[2]>summary", "text": "🔘", "name": "オン・オフ"},
+                {"path": "label[2]", "text": "🔥", "name": "Warm up ahead"},
+                {"path": "h2", "text": "🔥 熱波", "name": "熱波"},          # 🔥 is switch.warm's: other words after it
+                {"path": "button[4]", "text": "🧭", "name": "進む"},        # 🧭 is switch.si's: another accessible name
+                {"path": "button[5]", "text": "保存", "name": "保存"},      # no sign's emoji: not judged
+                {"path": "p", "text": "🦖 恐竜", "name": ""}]               # an emoji no sign has: not judged
+    read = uc.read_signs(controls, table)
+    assert [row["sign"] for row in read] == ["header.switches", "switch.warm", None, None, None, None]
+    assert [row["emoji"] for row in read] == ["🔘", "🔥", "🔥", "🧭", "", ""]
+    checks, counts = uc.judge_signs(controls, table)
+    assert _verdicts(checks) == {"sign_agrees": False, "sign_observed": True}
+    detail = dict((name, text) for name, _ok, text in checks)["sign_agrees"]
+    assert '4 control(s) show a sign\'s emoji, 2 with other words' in detail and 'h2 "🔥 熱波" named "熱波" (the emoji is switch.warm)' in detail
+    assert 'button[4] "🧭" named "進む" (the emoji is switch.si)' in detail
+    assert counts == {"total": 6, "observed": 4, "skipped": 2, "unchecked": 0}
+    # in the header's own area 🔥 is nobody's sign, so the heading is not judged there; an empty page is never a pass
+    assert _verdicts(uc.judge_signs(controls[2:3], table, "header")[0]) == {"sign_agrees": True, "sign_observed": False}
+    assert _verdicts(uc.judge_signs([], table)[0]) == {"sign_agrees": True, "sign_observed": False}

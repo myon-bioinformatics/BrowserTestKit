@@ -920,6 +920,47 @@ def judge_tap_targets(items, width, minimum=TAP_MIN_PX):
     ], {"total": len(items), "observed": len(live), "skipped": len(items) - len(live), "unchecked": 0}
 
 
+def read_signs(items, table, area=None):
+    """Observed controls → what each stands for, by TaxOntOy's emoji signs (``btklib.emoji_signs``, vendored): the way back
+    from a page to the names its builder wrote. Pure: the page is not needed.
+
+    ``items`` are controls as observed: ``path``, ``text`` (what it shows: ``🔥``, ``🔥 先に温める`` or words) and ``name``
+    (its accessible name). Each comes back with ``sign`` (the one name both agree on, or None), ``by_text`` and ``by_name``
+    (the names each reads as, in ``area`` when given) and ``emoji`` (its leading emoji when a sign has it).
+    """
+    from btklib import emoji_signs
+    read = []
+    for item in items:
+        text, name = (item.get("text") or "").strip(), (item.get("name") or "").strip()
+        emoji = text.split(" ", 1)[0] if text else ""
+        by_emoji = emoji_signs.read(emoji, table, area) if emoji and not any(mark.isalnum() for mark in emoji) else []
+        by_text = emoji_signs.read(text, table, area) if text else []
+        by_name = emoji_signs.read(name, table, area) if name else []
+        found = by_emoji if text == emoji else by_text                 # an emoji alone, or the emoji with its words: both must be the sign's
+        both = [one for one in found if one in by_name] if name else found   # a control with a name says the sign's words there too
+        read.append({"path": item.get("path", ""), "text": text, "name": name, "sign": both[0] if len(both) == 1 else None,
+                     "by_text": by_text or by_emoji, "by_name": by_name, "emoji": emoji if by_emoji else ""})
+    return read
+
+
+def judge_signs(items, table, area=None):
+    """Observed controls → (checks, counts): does each control that shows a sign's emoji say that sign's words?
+
+    ``sign_agrees`` fails for a control whose emoji belongs to a sign while its accessible name (or the words it shows after
+    the emoji) is not that sign's: one emoji used for another meaning. ``sign_observed`` fails when no control showed a
+    sign at all, so an empty page is never a pass. A control that shows no sign's emoji is not judged.
+    """
+    read = read_signs(items, table, area)
+    shown = [row for row in read if row["emoji"]]
+    reused = [row for row in shown if row["sign"] is None]
+    return [
+        ("sign_agrees", not reused,
+         f"{len(shown)} control(s) show a sign's emoji, {len(reused)} with other words" + (": " + _listing([
+             f"{row['path']} \"{row['text']}\" named \"{row['name']}\" (the emoji is {', '.join(row['by_text'])})" for row in reused]) if reused else "")),
+        ("sign_observed", bool(shown), f"{len(shown)} judged of {len(items)} control(s)"),
+    ], {"total": len(items), "observed": len(shown), "skipped": len(items) - len(shown), "unchecked": 0}
+
+
 def _unseen(run: _Run, observed: dict) -> None:
     """What the walk cannot enter is not_checked, never silently passed."""
     if observed["shadow"]:
