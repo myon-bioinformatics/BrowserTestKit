@@ -99,6 +99,27 @@ def test_judge_detects_modes_that_do_not_differ():
     assert failed_checks(rec) == {"design_modes_differ"}
 
 
+@pytest.mark.parametrize("variant", ["spacing", "order", "numeric"])
+def test_geometry_serialization_does_not_manufacture_a_layout_change(variant):
+    rec = record()
+    first, second, third = rec["design_modes"].values()
+    rows = [["condition", 100, 0, 100, 40], ["observation", 200, 0, 100, 40]]
+    first.update(signature=json.dumps(rows, separators=(",", ":")), geometry_total=2)
+    if variant == "order":
+        rows = rows[::-1]
+    elif variant == "numeric":
+        rows = [[row[0], *map(float, row[1:])] for row in rows]
+    second.update(signature=json.dumps(rows), geometry_total=2)
+    assert failed_checks(rec) == {"design_modes_differ"}
+
+
+def test_geometry_receipt_rejects_unrepresentable_coordinate():
+    rec = record()
+    label = simulation_probe.DEFAULT_MODES[0]
+    rec["design_modes"][label]["signature"] = json.dumps([["condition", 10**400, 0, 100, 40]])
+    assert f"mode_geometry_complete:{label}" in failed_checks(rec)
+
+
 @pytest.mark.parametrize("mutation,check", [
     (lambda r: r.update(category_views={}), "category_plan_complete"),
     (lambda r: r["category_views"].pop("化学"), "category_plan_complete"),
