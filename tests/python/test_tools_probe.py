@@ -276,3 +276,25 @@ def test_scroll_discovery_survives_class_rename(tmp_path, browser_name, attrs, o
             if expected == "math":
                 assert rows[0]["contract"] == "math"
                 assert rows[0]["restored"] is True
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize("browser_name", ["chromium", "webkit"])
+@pytest.mark.parametrize("direction", ["ltr", "rtl"])
+def test_smooth_scroll_contract(tmp_path, browser_name, direction):
+    _skip_unless(browser_name)
+    source = FIXTURE.read_text(encoding="utf-8")
+    source = source.replace('class="ui-math-scroll"',
+                            f'class="ui-math-scroll" dir="{direction}" style="scroll-behavior:smooth"')
+    target = tmp_path / "tools.html"
+    target.write_text(source, encoding="utf-8")
+    rec = tools_probe.probe(str(target), routes=tuple(ROUTES),
+                            browser_name=browser_name, settle_ms=0)
+    assert rec["status"] == "pass", rec["checks"]
+    for route in ROUTES:
+        rows = [row for row in rec["views"][route]["child_scrollers"]
+                if row["contract"] == "math"]
+        assert len(rows) == 1
+        row = rows[0]
+        assert row["scroll_range"] >= row["scroll_width"] - row["client_width"] - 1
+        assert row["restored"] is True
