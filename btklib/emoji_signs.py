@@ -21,10 +21,12 @@ relation that is written down, and ``edges`` gives those relations as a graph
 ``reach`` and ``why``).
 
 Emoji are few, so meanings collide. A sign may also have an icon of its own
-under ``icons``: a small square of dots written on one line as its colours, then
+under ``icons``: an outline (``svg 24 2563eb M12 2…``: the size of its square view
+box, its colour and SVG path data; ``credits`` says whose shapes they are and
+under which licence), or a small square of dots written on one line as its colours, then
 its rows (``f97316 fde047|...1....|..11....|…``: ``.`` is empty, ``1`` the first
-colour). ``icon`` gives it as a pixel grid (``ironmate-pixel-grid/1``, the dot
-art PySaiyanWeBoo's ``pixel_grid_svg`` draws). Of the signs that share an emoji,
+colour). ``icon`` gives either as data (``PATH`` or ``GRID``); drawing it is
+DRAgoWing's (``icon_svg``). Of the signs that share an emoji,
 the first in the table keeps it (``keeper``): areas are written in priority
 order, the virtual world's first, since it took its emoji first. The others
 show their icon (``keeps_emoji`` says which), and ``confusable`` lists those
@@ -41,8 +43,8 @@ import re
 import unicodedata
 from pathlib import Path
 
-__all__ = ["SCHEMA", "SOURCE", "LABELS", "GRID", "table", "validate", "sign", "show", "read", "name_of", "shared", "misused", "icon", "keeper", "keeps_emoji", "confusable",
-           "VERDICTS", "kind_of", "judge", "edges"]
+__all__ = ["SCHEMA", "SOURCE", "LABELS", "GRID", "table", "validate", "sign", "show", "read", "name_of", "shared", "misused", "icon", "PATH", "keeper", "keeps_emoji", "confusable",
+           "VERDICTS", "kind_of", "judge", "edges", "tables"]
 
 SCHEMA = "taxontoy-emoji-signs/1"
 SOURCE = Path(__file__).with_name("emoji-signs.toon")
@@ -50,6 +52,8 @@ LABELS = ("emoji", "words", "both")
 VERDICTS = ("same", "kin", "other", "none")   # what a shown text is to the table, from the closest relation to none
 GRID = "ironmate-pixel-grid/1"   # the dot art an icon is given as: Ironmate's pixel grid, drawn by whoever draws
 _NAME = re.compile(r"[a-z][a-z0-9-]*")
+PATH = "taxontoy-icon-path/1"      # an icon given as one filled outline: a square view box, a fill and SVG path data
+_PATH = re.compile(r"svg (\d{2}) ([0-9a-f]{6}) ([MmLlHhVvCcSsQqTtAaZz][0-9MmLlHhVvCcSsQqTtAaZz .,\-]*)")
 _ICON = re.compile(r"[0-9a-f]{6}(?: [0-9a-f]{6}){0,8}(?:\|[.1-9]{8,16}){8,16}")
 
 
@@ -98,14 +102,17 @@ def _dots(value):
 
 def validate(document):
     """The errors of an emoji-signs document, in reading order; an empty list means it is sound."""
-    if not isinstance(document, dict) or not {"schema", "signs", "en"} <= set(document) <= {"schema", "signs", "en", "icons", "kinds"} \
+    if not isinstance(document, dict) or not {"schema", "signs", "en"} <= set(document) <= {"schema", "graph", "signs", "en", "icons", "kinds", "credits"} \
             or document.get("schema") != SCHEMA:
-        return [f"the document has schema {SCHEMA!r}, signs and en (and icons, kinds)"]
+        return [f"the document has schema {SCHEMA!r}, signs and en (and icons, kinds, credits, graph)"]
     signs, english = document["signs"], document["en"]
     if not isinstance(signs, dict) or not signs or not isinstance(english, dict) or not isinstance(document.get("icons", {}), dict) \
             or not isinstance(document.get("kinds", {}), dict):
         return ["signs, en and icons are areas of names, and kinds are names"]
     errors, broad = [], {}
+    credits = document.get("credits", {})
+    if not isinstance(credits, dict) or any(not isinstance(text, str) or not text.strip() for text in credits.values()):
+        errors.append("credits are names with whose work it is and under which licence")
     for name, value in document.get("kinds", {}).items():
         where = f"kinds.{name}"
         parts = _split(value)
@@ -157,8 +164,9 @@ def validate(document):
             where = f"icons.{area}.{name}"
             if not isinstance(signs.get(area), dict) or name not in signs[area]:
                 errors.append(f"{where} has no signs.{area}.{name}")
-            if _dots(value) is None:
-                errors.append(f"{where} is its colours (rrggbb), then a square of 8 to 16 rows of . and 1-9 that uses each colour")
+            if _dots(value) is None and _outline(value) is None:
+                errors.append(f"{where} is its colours (rrggbb), then a square of 8 to 16 rows of . and 1-9 that uses each colour, "
+                              "or svg, a view box size, a colour and closed SVG path data")
             elif value in drawn:
                 errors.append(f"{where} repeats the icon of {drawn[value]}")          # an icon is one sign's
             drawn.setdefault(value, f"{area}.{name}")
@@ -237,11 +245,22 @@ def shared(document):
     return {emoji: names for emoji, names in by.values() if len(names) > 1}
 
 
+def _outline(value):
+    """An icon's (size, colour, path data), or None when it is not ``svg``, a view box size, a colour and SVG path data."""
+    found = _PATH.fullmatch(value) if isinstance(value, str) else None
+    return (int(found[1]), found[2], found[3]) if found and found[3].rstrip()[-1] in "Zz" else None
+
+
 def icon(name, document):
-    """A sign's own icon as a pixel grid (``GRID``: width, height, colors ``#RRGGBBAA`` with 0 transparent, pixels), or None
-    when it has none. The dots are the table's; drawing them (an SVG, a PNG) is the drawer's."""
+    """A sign's own icon, or None when it has none: an outline (``PATH``: size of its square view box, fill ``#RRGGBB``, SVG
+    path data ``d``) or a pixel grid (``GRID``: width, height, colors ``#RRGGBBAA`` with 0 transparent, pixels). The shape
+    is the table's; drawing it (an SVG, a PNG) is the drawer's."""
     found = sign(name, document)
-    dots = _dots(document.get("icons", {}).get(found["area"], {}).get(name.partition(".")[2]))
+    value = document.get("icons", {}).get(found["area"], {}).get(name.partition(".")[2])
+    outline = _outline(value)
+    if outline:
+        return {"schema": PATH, "size": outline[0], "fill": f"#{outline[1]}", "d": outline[2]}
+    dots = _dots(value)
     if dots is None:
         return None
     colours, rows = dots
@@ -327,6 +346,21 @@ def edges(document):
         if broad:
             found.append({"kind": "narrower", "source": broad["name"], "target": entry["name"]})
     return found
+
+
+def tables(document):
+    """The vocabulary as plain rows, with the document's ``graph``: what ONTO's ``table_graph`` reads as a knowledge graph.
+
+    ``signs``: name, area, emoji, word, en, ``also`` (its other words) and the ``kind`` its emoji has. ``kinds``: name, emoji, word
+    and ``cues``. The line ``name: emoji words`` stays the one place a sign is written; these rows are only its reading."""
+    signs, kinds = [], []
+    for entry in _all(document):
+        broad, short = kind_of(entry["emoji"], document), entry["name"].partition(".")[2]
+        also = _words(document["signs"][entry["area"]][short].partition(" ")[2])[1:] + _words(document["en"][entry["area"]][short])[1:]
+        signs.append({**{key: entry[key] for key in ("name", "area", "emoji", "word", "en")}, "also": also, "kind": broad["name"] if broad else ""})
+    for value in document.get("kinds", {}).values():
+        kinds.append(kind_of(_split(value)[0], document))
+    return {"signs": signs, "kinds": kinds, "graph": document.get("graph")}
 
 
 def misused(shown, document, area=None):
