@@ -2,19 +2,19 @@ schema: taxontoy-emoji-signs/1
 signs:
   world:
     fire: 🔥 火
-    radar: 🧭 行き先の方角
+    radar: 🧭 行き先の方角 | 町 | 進む
     resonance: 🔗 異界共鳴
   header:
     home: 🏠 ホーム
     favorites: ⭐ お気に入り
     switches: 🔘 オン・オフ
     settings: ⚙️ 全体設定
-    notices: 🔔 処理状況
+    notices: 🔔 通知
     places: 🗒️ 行き先の一覧
-    chat: 💬 横断チャット
-    open: 📂 ファイルを開く
+    chat: 💬 チャット | チャットを開く | 横断チャット
+    open: 📂 ファイルを開く | 開く
     save: 💾 このページを保存
-    clipboard: 📋 クリップボード
+    clipboard: 📋 クリップボード | コピー
     sources: 🚪 出典・参考リンク
     links: 🔗 関連リンク
     help: ❓ 使い方
@@ -22,7 +22,7 @@ signs:
     screen: ⋯ この画面の操作
   switch:
     si: 🧭 SI 基本単位での値
-    warm: 🔥 先に温める
+    warm: 🔥 先に温める | 温める
     labels: 🔤 テキスト風
     steps: 🪜 途中式
   setting:
@@ -38,38 +38,46 @@ signs:
     cancelled: ⏹️ 中止
     blocked: ⛔ 停止
   action:
-    run: ▶ 実行
-    copy: 📄 コピー
-    share: 📤 共有
-    clear: 🧹 消去
+    run: ▶ 実行 | 再生 | 計算 | つくる | プレビュー更新
     close: ✖ 閉じる
-    search: 🔎 検索
+    search: 🔎 検索 | 探す
+    send: 📤 送信 | 共有
+    rotate: 🔄 回転
+    confirm: ✅ 決定 | これにする
+    clear: 🧹 消去
   tool:
-    judge: ⚖️ 判定
+    judge: ⚖️ 判定 | 多角的判断工房
+    pdf: 📄 PDF工房 | 書類
+    notation: 🔤 記法
+    comment: 💬 コメント | 吹き出し | 話す | 送る
+    sound: 🎛️ 音色 | キー割当 | 仮想パッド
+    picture: 🎨 絵 | コマにする | トラックの見た目
   quantity:
-    heat: 🔥 熱
+    heat: 🔥 熱 | はじめの温度
     weight: ⚖️ 重さ
   chemistry:
-    bond: 🔗 結合
+    bond: 🔗 結合 | 候補線
     equilibrium: ⚖️ 平衡
   error:
     clue: 🧭 エラーの手がかり
+  foot:
+    door: 🚪 ドア to ドア
 en:
   world:
     fire: Fire
-    radar: Way to the goal
+    radar: Way to the goal | Town | Go on
     resonance: Resonance
   header:
     home: Home
     favorites: Favorites
     switches: On / off
     settings: Settings
-    notices: Running operations
+    notices: Notifications
     places: Places
-    chat: Cross-repo chat
-    open: Open a file
+    chat: Chat | Open chat | Cross-repo chat
+    open: Open a file | Open
     save: Save this page
-    clipboard: Clipboard
+    clipboard: Clipboard | Copy
     sources: Sources and references
     links: Related links
     help: How to use
@@ -77,7 +85,7 @@ en:
     screen: This screen
   switch:
     si: Value in SI base units
-    warm: Warm up ahead
+    warm: Warm up ahead | Warm up
     labels: Text-like
     steps: Steps
   setting:
@@ -93,22 +101,30 @@ en:
     cancelled: Cancelled
     blocked: Blocked
   action:
-    run: Run
-    copy: Copy
-    share: Share
-    clear: Clear
+    run: Run | Play | Calculate | Make | Refresh the preview
     close: Close
-    search: Search
+    search: Search | Find
+    send: Send | Share
+    rotate: Rotate
+    confirm: Confirm | Choose this
+    clear: Clear
   tool:
-    judge: Judge
+    judge: Judge | Judgment studio
+    pdf: PDF studio | Document
+    notation: Notation
+    comment: Comment | Speech bubble | Talk | Send a message
+    sound: Tone | Key map | Virtual pad
+    picture: Picture | Make a frame | Track look
   quantity:
-    heat: Heat
+    heat: Heat | Starting temperature
     weight: Weight
   chemistry:
-    bond: Bond
+    bond: Bond | Candidate line
     equilibrium: Equilibrium
   error:
     clue: Error clue
+  foot:
+    door: Door-to-Door
 icons:
   header:
     links: 2563eb 38bdf8|.1111...|1....1..|1..2222.|1.2..1.2|.1211..2|..2....2|...2222.|........
@@ -117,6 +133,10 @@ icons:
     warm: f97316 fde047|...1....|..11....|..111.1.|.11211..|.112211.|.122221.|.112211.|..1111..
   tool:
     judge: 64748b eab308|...11...|11111111|1..11..1|222..222|.2.11.2.|...11...|..1111..|.111111.
+    comment: 0ea5e9 e2e8f0|.111111.|11111111|12222211|11111111|12221111|11111111|.11.....|1.......
+    notation: 8b5cf6|11....11|1......1|1..11..1|1.1..1.1|1.1111.1|1.1..1.1|1......1|11....11
+    picture: 64748b 22c55e facc15|11111111|1.....31|1......1|1..2...1|1.222..1|12222221|11111111|........
+    sound: 94a3b8 ec4899|.1..1..1|.1..2..1|.2..2..1|.2..1..2|.1..1..2|.1..1..1|.1..1..1|........
   quantity:
     heat: 64748b ef4444|..111...|..1.1...|..1.1...|..121...|..121...|.12221..|.12221..|..111...
     weight: 64748b cbd5e1|...11...|..1..1..|..1111..|.111111.|.112211.|11122111|11111111|11111111
@@ -125,3 +145,8 @@ icons:
     equilibrium: 16a34a 0d9488|........|.....1..|1111111.|........|.2222222|..2.....|........|........
   error:
     clue: d97706 1f2937|...11...|..1111..|.112211.|11122111|11122111|.111111.|..1221..|...11...
+  foot:
+    door: b45309 fbbf24|..1111..|..1111..|..1111..|..1121..|..1111..|..1111..|..1111..|.111111.
+  action:
+    rotate: 3b82f6|..111.1.|.1...11.|1...111.|1.......|.......1|.111...1|.11...1.|.1.111..
+    confirm: 16a34a f8fafc|.111111.|11111121|11111211|12112111|11221111|11211111|11111111|.111111.

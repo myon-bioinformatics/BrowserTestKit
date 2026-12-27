@@ -1027,7 +1027,7 @@ _SIGN_HEADER = ('<header><details open><summary aria-label="オン・オフ" tit
     (_SIGN_HEADER + "<main><button>保存する</button></main>", {"contract": "signs"}, set(), 4),                    # 🔘 🔤 ⚙️ 🔗; the picture, the hidden button and 保存する are not judged
     (_SIGN_HEADER, {"contract": "signs", "area": "header", "scope": "css:header"}, set(), 3),                      # in the header's own area 🔤 is nobody's
     (_SIGN_HEADER + "<main><button>保存する</button></main>", {"contract": "signs", "scope": "css:main"}, {"sign_observed"}, 0),   # no sign shown: not a pass
-    (_SIGN_HEADER + '<main><button aria-label="熱波">🔥</button><button>🧭 進む</button></main>', {"contract": "signs"}, {"sign_agrees"}, 6),   # one emoji, other words
+    (_SIGN_HEADER + '<main><button aria-label="熱波">🔥</button><button>🧭 ぐるぐる</button></main>', {"contract": "signs"}, {"sign_agrees"}, 6),   # one emoji, other words
     (_SIGN_HEADER, {"contract": "signs", "area": "nowhere"}, {"error"}, None),
 ])
 def test_signs_chromium(browsers, markup, plan, expected, observed):
@@ -1041,7 +1041,7 @@ def test_signs_chromium(browsers, markup, plan, expected, observed):
             assert record["counts"]["observed"] == observed and record["plan"]["selector"] == uc.SIGN_SELECTOR
         if expected == {"sign_agrees"}:
             detail = next(c["detail"] for c in record["checks"] if c["name"] == "sign_agrees")
-            assert 'button "🔥" named "熱波" (the emoji is world.fire, switch.warm, quantity.heat)' in detail and '"🧭 進む"' in detail
+            assert 'button "🔥" named "熱波" (the emoji is world.fire, switch.warm, quantity.heat)' in detail and '"🧭 ぐるぐる"' in detail
     finally:
         context.close()
 
@@ -1051,7 +1051,7 @@ def test_an_emoji_reused_for_other_words_is_named_not_passed():
     controls = [{"path": "header>details[2]>summary", "text": "🔘", "name": "オン・オフ"},
                 {"path": "label[2]", "text": "🔥", "name": "Warm up ahead"},
                 {"path": "h2", "text": "🔥 熱波", "name": "熱波"},          # 🔥 is a sign's (fire, warm-up, heat): other words after it
-                {"path": "button[4]", "text": "🧭", "name": "進む"},        # 🧭 is a sign's: another accessible name
+                {"path": "button[4]", "text": "🧭", "name": "ぐるぐる"},        # 🧭 is a sign's: another accessible name
                 {"path": "button[5]", "text": "保存", "name": "保存"},      # no sign's emoji: not judged
                 {"path": "p", "text": "🦖 恐竜", "name": ""}]               # an emoji no sign has: not judged
     read = uc.read_signs(controls, table)
@@ -1061,7 +1061,7 @@ def test_an_emoji_reused_for_other_words_is_named_not_passed():
     assert _verdicts(checks) == {"sign_agrees": False, "sign_observed": True}
     detail = dict((name, text) for name, _ok, text in checks)["sign_agrees"]
     assert '4 control(s) show a sign\'s emoji, 2 with other words' in detail and 'h2 "🔥 熱波" named "熱波" (the emoji is world.fire, switch.warm, quantity.heat)' in detail
-    assert 'button[4] "🧭" named "進む" (the emoji is world.radar, switch.si, error.clue)' in detail
+    assert 'button[4] "🧭" named "ぐるぐる" (the emoji is world.radar, switch.si, error.clue)' in detail
     assert _verdicts(uc.judge_signs(controls[2:4], table, "switch")[0]) == {"sign_agrees": False, "sign_observed": True}   # in one area it is one sign's
     assert counts == {"total": 6, "observed": 4, "skipped": 2, "unchecked": 0}
     # in the header's own area 🔥 is nobody's sign, so the heading is not judged there; an empty page is never a pass
