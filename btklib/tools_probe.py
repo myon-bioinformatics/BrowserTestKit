@@ -2,11 +2,11 @@
 
 Issue #442 (linked to github.io #807/#809/#810) asks for automatic detection,
 not eyeballs, across all 20 ``/tools/`` sub-pages: the view really updates
-after a ``hashchange``, no broken ``<img>`` (``src=""`` / ``naturalWidth===0``),
+after a ``hashchange``, no broken visible ``<img>`` (``src=""`` / ``naturalWidth===0``),
 no unrendered LaTeX or backticks left in visible text, no child container
 scrolling sideways (``.ui-math-scroll`` and friends), no canvas clipped by
 the viewport or covered by the footer (``#slide-studio``, ``#tetris-board``),
-no doubled title (``#tetris-board``, ``#etch-sketch``), no duplicated error
+no doubled title in the same semantic region (``#tetris-board``, ``#etch-sketch``), no duplicated error
 (``#model-studio``), and no top ticker / floating icon overlapping content --
 all at a phone width around 390px.
 
@@ -49,13 +49,20 @@ _OBSERVE = """() => {
   const label = (el) => el.id ? '#' + el.id
     : el.tagName.toLowerCase() + (el.className && typeof el.className === 'string'
         ? '.' + el.className.trim().split(/\\s+/).join('.') : '');
-  const headings = [...document.querySelectorAll('h1, h2')].filter(visible).map(text).filter(Boolean);
-  const brokenImages = [...document.querySelectorAll('img')].filter((el) => {
+  const headingNodes = [...document.querySelectorAll('h1, h2')].filter(visible);
+  const scopes = [...document.querySelectorAll('[data-ui-quiz], section[aria-labelledby], article')];
+  const headings = headingNodes.map(text).filter(Boolean);
+  const headingScopes = headingNodes.map(el => ({
+    title: text(el), scope: scopes.indexOf(el.closest('[data-ui-quiz], section[aria-labelledby], article'))
+  })).filter(row => row.title);
+  const imageCandidates = [...document.querySelectorAll('img')].filter((el) => {
     const src = el.getAttribute('src');
     return !src || !src.trim() || (el.complete && el.naturalWidth === 0);
   }).map((el) => ({src: (el.getAttribute('src') || '').slice(0, 120),
                    natural_width: el.naturalWidth, complete: el.complete,
                    visible: visible(el)}));
+  const brokenImages = imageCandidates.filter(row => row.visible);
+  const hiddenImageCandidates = imageCandidates.filter(row => !row.visible);
   // Visible prose only: code/pre legitimately show backticks and LaTeX source.
   const markupPattern = /\\\\\\(|\\\\\\[|\\$\\$|\\\\(?:frac|sqrt|sum|int|alpha|beta|theta|pi|infty|cdot|times|leq|geq|neq|approx)\\b|`/;
   const unrendered = [];
@@ -75,18 +82,44 @@ _OBSERVE = """() => {
   const footer = [...document.querySelectorAll('footer, [data-ui-door], [data-dock]')]
     .find(visible) || null;
   const footerRect = footer ? rect(footer) : null;
+  const intersection = (a, b) => b
+    ? Math.max(0, Math.min(a.right, b.right) - Math.max(a.left, b.left))
+      * Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top))
+    : 0;
   const canvases = [...document.querySelectorAll('canvas')].filter(visible).map((el) => {
     const r = rect(el);
-    const overlap = footerRect
-      ? Math.max(0, Math.min(r.right, footerRect.right) - Math.max(r.left, footerRect.left))
-        * Math.max(0, Math.min(r.bottom, footerRect.bottom) - Math.max(r.top, footerRect.top))
-      : 0;
-    return {selector: label(el), ...r, footer_overlap_px2: round(overlap)};
+    const overlap = intersection(r, footerRect);
+    const row = {selector: label(el), ...r, footer_overlap_px2: round(overlap)};
+    if (overlap > 0) {
+      // A viewport-fixed footer can cover a scrollable canvas at an arbitrary
+      // scroll offset. Check whether normal scrolling actually clears it.
+      const offsets = [];
+      for (let parent = el.parentElement; parent; parent = parent.parentElement)
+        offsets.push([parent, parent.scrollLeft, parent.scrollTop]);
+      const x = window.scrollX, y = window.scrollY;
+      try {
+        el.scrollIntoView({block: 'center', inline: 'nearest', behavior: 'instant'});
+        const a = rect(el), f = footer ? rect(footer) : null;
+        const area = intersection(a, f);
+        const hit = document.elementFromPoint((a.left+a.right)/2, (a.top+a.bottom)/2);
+        row.after_scroll = {canvas: a, footer: f, footer_overlap_px2: round(area),
+          center_hit: hit === el || el.contains(hit),
+          within_viewport: a.top >= -1 && a.bottom <= innerHeight + 1};
+      } finally {
+        for (const [parent, left, top] of offsets)
+          parent.scrollTo({left, top, behavior: 'instant'});
+        window.scrollTo({left: x, top: y, behavior: 'instant'});
+      }
+    }
+    return row;
   });
   const errorLike = /エラー|error|できません|未対応|unsupported|使えません/i;
-  const errorTexts = [...document.querySelectorAll('[role=alert], [class*=error], [id*=error], p, li, div, span')]
-    .filter((el) => visible(el) && el.children.length === 0 && errorLike.test(el.textContent || ''))
-    .map((el) => text(el).slice(0, 160)).filter(Boolean);
+  const errorNodes = [...document.querySelectorAll('[role=alert], [class*=error], [id*=error], p, li, div, span')]
+    .filter((el) => visible(el) && el.children.length === 0 && errorLike.test(el.textContent || ''));
+  const isErrorMessage = el => el.closest('[role=alert], .error, [aria-invalid=true]')
+    || /^(?:エラー|error|unsupported|未対応)(?:[：:\\s]|$)/i.test(text(el));
+  const errorTexts = errorNodes.filter(isErrorMessage).map(text).filter(Boolean);
+  const errorLikeProse = errorNodes.filter(el => !isErrorMessage(el)).map(text).filter(Boolean);
   const overlays = [...document.querySelectorAll(
       '[data-ticker], [class*=ticker], [data-floating], [class*=floating], [class*=float-]')]
     .filter(visible);
@@ -109,15 +142,15 @@ _OBSERVE = """() => {
   return {
     hash: location.hash.replace(/^#/, ''),
     active_views: [...document.querySelectorAll('[data-ui-view][id]')].filter(visible).map(el => el.id),
-    title: document.title, headings,
+    title: document.title, headings, heading_scopes: headingScopes,
     viewport: {width: innerWidth, height: innerHeight},
     overflow_px: Math.max(0, root.scrollWidth - root.clientWidth),
-    broken_images: brokenImages.slice(0, 20),
-    unrendered_markup: unrendered.slice(0, 20),
-    child_scrollers: scrollers.slice(0, 20),
-    canvases: canvases.slice(0, 20), footer: footerRect,
-    error_texts: errorTexts.slice(0, 20),
-    overlay_overlaps: overlayOverlaps.slice(0, 20),
+    broken_images: brokenImages, hidden_image_candidates: hiddenImageCandidates,
+    unrendered_markup: unrendered,
+    child_scrollers: scrollers,
+    canvases, footer: footerRect,
+    error_texts: errorTexts, error_like_prose: errorLikeProse,
+    overlay_overlaps: overlayOverlaps,
     signature: JSON.stringify([document.title, headings, bodyText.slice(0, 2000)]),
   };
 }"""
@@ -209,11 +242,15 @@ def judge(record: dict) -> list[dict]:
         ok(f"canvas_in_viewport:{route}", not clipped,
            "; ".join(f"{c['selector']} left={c['left']} right={c['right']} viewport={width}"
                      for c in clipped[:LISTED]))
-        covered = [c for c in seen["canvases"] if c["footer_overlap_px2"] > 0]
+        covered = [c for c in seen["canvases"] if c["footer_overlap_px2"] > 0
+                   and not (c.get("after_scroll", {}).get("footer_overlap_px2") == 0
+                            and c["after_scroll"].get("center_hit") is True
+                            and c["after_scroll"].get("within_viewport") is True)]
         ok(f"canvas_not_under_footer:{route}", not covered,
-           "; ".join(f"{c['selector']} overlap {c['footer_overlap_px2']}px2"
+           "; ".join(f"{c['selector']} initial overlap {c['footer_overlap_px2']}px2; after scroll {c.get('after_scroll', {})}"
                      for c in covered[:LISTED]))
-        dup_titles = _duplicates(seen["headings"])
+        dup_titles = [title for _, title in _duplicates(
+            (row["scope"], row["title"]) for row in seen["heading_scopes"])]
         ok(f"no_duplicate_titles:{route}", not dup_titles, "; ".join(dup_titles[:LISTED]))
         dup_texts = _duplicates(seen["error_texts"])
         ok(f"no_duplicate_errors:{route}", not dup_texts, "; ".join(dup_texts[:LISTED]))
@@ -282,7 +319,7 @@ def probe(target: str, *, routes=(), expected_route_count: int = EXPECTED_ROUTE_
             except Exception as exc:                    # a stuck page is a failed record, not a crash
                 record.setdefault("load_error", f"{type(exc).__name__}: {str(exc).splitlines()[0][:300]}")
             record["page_errors"] = page_errors
-            record["console_errors"] = console_errors[:20]
+            record["console_errors"] = console_errors
         finally:
             browser.close()
     record["checks"] = judge(record)

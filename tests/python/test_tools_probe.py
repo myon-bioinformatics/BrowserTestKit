@@ -21,6 +21,7 @@ ROUTES = ["slide-studio", "tetris-board", "model-studio"]
 
 def view(route, **overrides):
     base = {"hash": route, "active_views": [route], "title": route, "headings": [f"{route} 工房"],
+            "heading_scopes": [{"title": f"{route} 工房", "scope": -1}],
             "viewport": {"width": 390, "height": 844}, "overflow_px": 0,
             "broken_images": [], "unrendered_markup": [], "child_scrollers": [],
             "canvases": [{"selector": "#board", "top": 300.0, "left": 12.0,
@@ -79,7 +80,7 @@ def test_judge_names_each_tour_failure(overrides, expected):
     (lambda v: v["canvases"][0].update(right=460.0), "canvas_in_viewport:tetris-board"),
     (lambda v: v["canvases"][0].update(footer_overlap_px2=1200.0),
      "canvas_not_under_footer:tetris-board"),
-    (lambda v: v.update(headings=["テトリス盤", "テトリス盤"]),
+    (lambda v: v.update(heading_scopes=[{"scope": -1, "title": "テトリス盤"}] * 2),
      "no_duplicate_titles:tetris-board"),
     (lambda v: v.update(error_texts=["エラー: x", "エラー: x"]),
      "no_duplicate_errors:tetris-board"),
@@ -141,6 +142,10 @@ def test_fixture_tour_passes_mobile_audit(browser_name):
     assert rec["status"] == "pass", rec["checks"]
     assert rec["viewport"]["width"] == 390
     assert list(rec["views"]) == ROUTES
+    for view in rec["views"].values():
+        assert view["hidden_image_candidates"]
+        assert view["error_like_prose"]
+        assert view["headings"].count("どのカードかな？") == 2
 
 
 @pytest.mark.browser
@@ -174,3 +179,39 @@ def test_already_selected_first_view_is_left_and_revisited():
                             routes=tuple(ROUTES), browser_name="chromium", settle_ms=0)
     assert rec["status"] == "pass", rec["checks"]
     assert rec["initial_signature"] != rec["views"]["slide-studio"]["signature"]
+
+
+def test_duplicate_title_requires_same_scope_and_checks_late_errors():
+    rec = record()
+    seen = rec["views"]["model-studio"]
+    seen["heading_scopes"] = [{"scope": 1, "title": "問題"}, {"scope": 2, "title": "問題"}]
+    assert failed_checks(rec) == set()
+    seen["heading_scopes"].append({"scope": 1, "title": "問題"})
+    seen["error_texts"] = [f"Error: {i}" for i in range(21)] + ["Error: 21", "Error: 21"]
+    assert failed_checks(rec) == {"no_duplicate_titles:model-studio", "no_duplicate_errors:model-studio"}
+
+
+def test_canvas_footer_overlap_requires_verified_reachability():
+    rec = record()
+    canvas = rec["views"]["model-studio"]["canvases"][0]
+    canvas["footer_overlap_px2"] = 42
+    for observed in ({}, {"footer_overlap_px2": 0, "center_hit": False, "within_viewport": True},
+                     {"footer_overlap_px2": 1, "center_hit": True, "within_viewport": True},
+                     {"footer_overlap_px2": 0, "center_hit": True, "within_viewport": False}):
+        canvas["after_scroll"] = observed
+        assert "canvas_not_under_footer:model-studio" in failed_checks(rec)
+    canvas["after_scroll"] = {"footer_overlap_px2": 0, "center_hit": True, "within_viewport": True}
+    assert failed_checks(rec) == set()
+
+
+@pytest.mark.browser
+def test_fixed_canvas_remains_covered_after_scroll():
+    _skip_unless("chromium")
+    rec = tools_probe.probe(FIXTURE.resolve().as_uri() + "?fault=covered",
+                            routes=tuple(ROUTES), browser_name="chromium", settle_ms=0)
+    assert rec["status"] == "fail"
+    for route in ROUTES:
+        assert f"canvas_not_under_footer:{route}" in failed_checks(rec)
+        canvas = rec["views"][route]["canvases"][0]
+        assert canvas["footer_overlap_px2"] > 0
+        assert canvas["after_scroll"]["footer_overlap_px2"] > 0

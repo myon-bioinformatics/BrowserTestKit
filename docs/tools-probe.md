@@ -16,18 +16,20 @@ so a missing sub-page fails rather than shrinking the tour.
 Per view, after the `hashchange` settles: the hash matches and the view
 signature (title, headings, visible text) actually changed from the previous
 view and the corresponding declared view is exclusively visible; no uncaught or duplicated page/console error; no horizontal overflow;
-no broken `<img>` (`src=""` or `complete && naturalWidth === 0`); no
+no broken visible `<img>` (`src=""` or `complete && naturalWidth === 0`); no
 unrendered LaTeX (`\(`, `\[`, `$$`, `\frac`-style commands) or backticks in
 visible prose (`code`/`pre` are exempt — they legitimately show source); no
 child container scrolling sideways (`.ui-math-scroll`, `[class*=scroll]`
 with `scrollWidth > clientWidth`); every visible canvas stays inside the
-viewport horizontally and clear of the footer/dock (the `#slide-studio` /
-`#tetris-board` 見切れ・被り detection); no doubled visible `h1`/`h2` title
+viewport horizontally and clear of the footer/dock after normal scrolling (initial
+intersection remains recorded; clearance must have zero intersection, a
+visible canvas, and a center hit, not just a changed scroll offset) (the `#slide-studio` /
+`#tetris-board` 見切れ・被り detection); no doubled visible `h1`/`h2` title within the same semantic region
 (`#tetris-board`, `#etch-sketch`); no duplicated visible error text
 (`#model-studio`); and no ticker / floating element
 (`[data-ticker]`, `[class*=ticker]`, `[data-floating]`, `[class*=floating]`)
 overlapping a heading, canvas or control. Offenders are named in each check
-detail, capped at five.
+detail, capped at five; the raw record retains all observations. Hidden image placeholders and explanatory error-like prose are reported separately, while visible broken images and actual error messages still fail. Repeated headings in distinct labelled regions or quizzes are not duplicate page titles.
 
 ## Live audit (#442)
 
