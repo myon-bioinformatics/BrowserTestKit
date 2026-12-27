@@ -5,7 +5,10 @@ under an area (``switch`` → ``warm: 🔥 先に温める``), with the same nam
 ``en`` for the English words. A sign's full name is ``area.name``
 (``switch.warm``). Inside one area an emoji, a Japanese word and an English word
 each belong to one sign, so a control is read back to its name from any of the
-three; an emoji that appears in several areas is listed by ``shared``.
+three; an emoji that appears in several areas is listed by ``shared``. A sign
+may have other words for the same thing after `` | `` (``run: ▶ 実行 | 再生``,
+with as many under ``en``): the first is the word it shows, and any of them
+reads back to it.
 
 Emoji are few, so meanings collide. A sign may also have an icon of its own
 under ``icons``: a small square of dots written on one line as its colours, then
@@ -48,15 +51,26 @@ def _mark(text):
     return text.replace("\ufe0f", "")
 
 
+def _words(text):
+    """``実行 | 再生`` as its words, the shown one first; None when one is empty or untrimmed."""
+    words = text.split(" | ") if isinstance(text, str) else [""]
+    return words if all(word and word == word.strip() and "|" not in word for word in words) else None
+
+
 def _split(value):
-    """``🔥 先に温める`` as (emoji, words), or None when it is not one emoji and its words."""
+    """``🔥 先に温める`` as (emoji, the word it shows), or None when it is not one emoji and its words."""
     if not isinstance(value, str) or value != value.strip():
         return None
     emoji, _, words = value.partition(" ")
-    if not words or words != words.strip() or any(mark.isalnum() for mark in emoji) \
+    if _words(words) is None or any(mark.isalnum() for mark in emoji) \
             or not any(unicodedata.category(mark) in ("So", "Sm", "Po") for mark in emoji):
         return None
-    return emoji, words
+    return emoji, _words(words)[0]
+
+
+def _said(value, english):
+    """Every folded word a sign answers to: its Japanese words, then its English ones."""
+    return [_fold(word) for word in _words(value.partition(" ")[2]) + _words(english)]
 
 
 def _dots(value):
@@ -97,13 +111,13 @@ def validate(document):
                 errors.append(f"{where} is one emoji, a space and its words")
                 continue
             said = words.get(name)
-            if words and (not isinstance(said, str) or not said or said != said.strip()):
+            if words and _words(said) is None:
                 errors.append(f"en.{area}.{name} is the English words")
                 said = None
-            for kind, key in (("emoji", _mark(parts[0])), ("word", _fold(parts[1])), ("en", _fold(said) if said else None)):
-                if key is None:
-                    continue
-                if key in seen[kind]:
+            keys = [("emoji", _mark(parts[0])), *(("word", _fold(word)) for word in _words(value.partition(" ")[2])),
+                    *(("en", _fold(word)) for word in (_words(said) if said else []))]
+            for kind, key in dict.fromkeys(keys):
+                if key in seen[kind] and seen[kind][key] != name:
                     errors.append(f"{where} repeats the {kind} of {area}.{seen[kind][key]}")   # one meaning per emoji and word in an area
                 seen[kind].setdefault(key, name)
     for area in english:
@@ -139,7 +153,8 @@ def _all(document):
     for area, names in document["signs"].items():
         for name, value in names.items():
             emoji, word = _split(value)
-            yield {"name": f"{area}.{name}", "area": area, "emoji": emoji, "word": word, "en": document["en"][area][name]}
+            yield {"name": f"{area}.{name}", "area": area, "emoji": emoji, "word": word, "en": _words(document["en"][area][name])[0],
+                   "said": _said(value, document["en"][area][name])}
 
 
 def sign(name, document):
@@ -149,7 +164,7 @@ def sign(name, document):
     if value is None:
         raise ValueError(f"no sign is named {name!r}")
     emoji, word = _split(value)
-    return {"name": name, "area": area, "emoji": emoji, "word": word, "en": document["en"][area][short]}
+    return {"name": name, "area": area, "emoji": emoji, "word": word, "en": _words(document["en"][area][short])[0]}
 
 
 def show(name, document, labels="emoji", lang="ja"):
@@ -170,13 +185,13 @@ def read(text, document, area=None):
         raise ValueError("a text to read is nonempty")
     if area is not None and area not in document["signs"]:
         raise ValueError(f"no area is named {area!r}")
-    asked, parts, found = text.strip(), _split(text.strip()), []
+    asked, found = text.strip(), []
+    emoji, _, rest = asked.partition(" ")
     for entry in _all(document):
         if area is not None and entry["area"] != area:
             continue
-        words = (_fold(entry["word"]), _fold(entry["en"]))
-        if _mark(asked) == _mark(entry["emoji"]) or _fold(asked) in words \
-                or parts is not None and _mark(parts[0]) == _mark(entry["emoji"]) and _fold(parts[1]) in words:
+        if _mark(asked) == _mark(entry["emoji"]) or _fold(asked) in entry["said"] \
+                or rest and _mark(emoji) == _mark(entry["emoji"]) and _fold(rest) in entry["said"]:
             found.append(entry["name"])
     return found
 
