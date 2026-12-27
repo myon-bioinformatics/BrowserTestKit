@@ -288,6 +288,63 @@ def test_declared_scroll_needs_accessibility_and_actual_range():
         assert failed_checks(rec) == {"no_unintended_child_h_scroll:model-studio"}
 
 
+def test_clipped_hint_requires_real_nonnegative_integer_dimensions():
+    rec = record()
+    seen = rec["views"]["model-studio"]
+    good = {"contract": "clipped-hint", "selector": ".ui-scroll-hint",
+            "client_width": 1, "client_height": 1, "scroll_width": 85,
+            "position": "absolute", "clip_path": "inset(50%)", "overflow_x": "hidden"}
+    failure = {"no_unintended_child_h_scroll:model-studio"}
+    for size in (0, 1):
+        seen["child_scrollers"] = [{**good, "client_width": size, "client_height": size}]
+        assert failed_checks(rec) == set()
+    for key in ("client_width", "client_height"):
+        for value in (None, True, False, -1, .5, float("inf"), float("nan"), "1", 2):
+            seen["child_scrollers"] = [{**good, key: value}]
+            assert failed_checks(rec) == failure
+    for value in (None, True, -1, 0, 1, 2, 3.5, float("inf"), "600"):
+        seen["child_scrollers"] = [{**good, "scroll_width": value}]
+        assert failed_checks(rec) == failure
+    for key in ("client_width", "client_height", "scroll_width"):
+        seen["child_scrollers"] = [{k: v for k, v in good.items() if k != key}]
+        assert failed_checks(rec) == failure
+    for overrides in ({"position": "relative"}, {"clip_path": "none"}, {"overflow_x": "auto"}):
+        seen["child_scrollers"] = [{**good, **overrides}]
+        assert failed_checks(rec) == failure
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize("browser_name", ["chromium", "webkit"])
+def test_observed_clipped_hint_accepts_zero_or_one_client_pixel(browser_name):
+    _skip_unless(browser_name)
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as runtime:
+        browser = getattr(runtime, browser_name).launch()
+        try:
+            for width in (320, 1280):
+                for theme in ("light", "dark"):
+                    page = browser.new_page(viewport={"width": width, "height": 800},
+                                            color_scheme=theme)
+                    try:
+                        for size in (0, 1):
+                            page.set_content(
+                                '<span class="ui-scroll-hint" style="position:absolute;'
+                                'clip-path:inset(50%);overflow:hidden;border:1px solid;'
+                                f'white-space:nowrap;width:{size}px;height:{size}px">'
+                                '日本語 ABC</span>')
+                            rows = page.evaluate(tools_probe._OBSERVE)["child_scrollers"]
+                            assert len(rows) == 1, rows
+                            row = rows[0]
+                            assert row["contract"] == "clipped-hint"
+                            assert row["client_width"] == row["client_height"] == size
+                            assert tools_probe._intentional_scroll(row), row
+                    finally:
+                        page.close()
+        finally:
+            browser.close()
+
+
 @pytest.mark.browser
 def test_declared_but_noninteractive_scroll_is_not_accepted():
     _skip_unless("chromium")
