@@ -875,8 +875,7 @@ def _validated(config) -> dict:
         raise ValueError('adapter needs schema btk-platform-adapter/1')
     if not isinstance(config.get('id'), str) or not config['id'].replace('-', '').isalnum():
         raise ValueError('adapter id must be alphanumeric with optional hyphens')
-    if not config.get('elements') or not all(isinstance(s, str) and s for s in config['elements']):
-        raise ValueError('adapter elements must be nonempty selectors')
+    layout_options({'selectors': config.get('elements'), 'targets': []})
     click = config.get('click', {})
     if not isinstance(click, dict) or not all(isinstance(click.get(k), str) and click[k] for k in ('target', 'observe', 'attribute')):
         raise ValueError('click needs target, observe and attribute strings')
