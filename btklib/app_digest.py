@@ -41,6 +41,7 @@ _PAGE_CSS = ".ui-table th,.ui-table td{text-align:center}.ui-table td img{displa
 def _page(pages, envs, cells, tiles, encode, tile, run_url):
     """The digest page comes from PySaiyanWeBoo (pysaiyanweboo) (``pages`` dependency group); only the cells are built here."""
     import pysaiyanweboo as ui  # PySaiyanWeBoo, pinned in pyproject's pages group
+    from pswlib.page import render_document
 
     rows = []
     for page in pages:
@@ -68,7 +69,7 @@ def _page(pages, envs, cells, tiles, encode, tile, run_url):
             f'<p class="ui-muted">Thumbnails {tile[0]}x{tile[1]} px · builds {html.escape(", ".join(builds) or "unknown")}{link}. '
             'Mobile profiles are emulation; thumbnails are for orientation, not pixel review.</p>'
             + ui.table(['', *envs], rows, trusted_html=True) + '</main>')
-    return ui.render_document(trusted_html=body, title='Published app digest',
+    return render_document(trusted_html=body, title='Published app digest',
                                   css=ui.core_css() + _PAGE_CSS) + '\n'
 
 

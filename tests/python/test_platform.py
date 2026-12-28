@@ -566,7 +566,11 @@ def test_summary_gate_and_cli(tmp_path, capsys):
     assert pp_platform_probe.main(["collect", "--browser", "firefox", "--channel", "chrome", "--out", str(tmp_path)]) == 2
 
 
-def test_render_embeds_data_safely(tmp_path):
+def test_render_embeds_data_safely(tmp_path, monkeypatch):
+    import pysaiyanweboo
+
+    # The provider moved this function; the test must not depend on an old alias.
+    monkeypatch.delattr(pysaiyanweboo, "render_document", raising=False)
     hostile = record()
     hostile["facts"]["platform"] = {"ua": "</script><script>alert(1)</script>"}
     page = pp_platform_probe.render([hostile, record(browser="webkit")])

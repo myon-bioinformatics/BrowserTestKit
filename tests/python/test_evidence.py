@@ -1158,8 +1158,12 @@ def test_guide_builds_the_pages_workflow_guide_and_the_plan_defaults_to_a_tour_o
         (Path(words["site"]) / "g").mkdir()
         (Path(words["site"]) / "g/index.html").write_text(html, encoding="utf-8")
     pswb = pytest.importorskip("pysaiyanweboo")
-    monkeypatch.setattr(pswb, "guide_inputs", lambda root: {"page": "docs/g.json", "dir": "g"}, raising=False)
-    monkeypatch.setattr(pswb, "guide_site", guide_site, raising=False)
+    from pswlib import guide as guidelib
+
+    for name in ("guide_inputs", "guide_site"):
+        monkeypatch.delattr(pswb, name, raising=False)
+    monkeypatch.setattr(guidelib, "guide_inputs", lambda root: {"page": "docs/g.json", "dir": "g"})
+    monkeypatch.setattr(guidelib, "guide_site", guide_site)
     monkeypatch.chdir(tmp_path)
     with eg.guide() as (site, url):
         assert url == "/g/index.html" and (site / "g/index.html").is_file()

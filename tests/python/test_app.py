@@ -123,7 +123,10 @@ def run(tmp_path):
     return results, adapters
 
 
-def test_digest_fits_one_page_and_quarters_thumbnails_until_it_fits(run, tmp_path):
+def test_digest_fits_one_page_and_quarters_thumbnails_until_it_fits(run, tmp_path, monkeypatch):
+    import pysaiyanweboo
+
+    monkeypatch.delattr(pysaiyanweboo, "render_document", raising=False)
     results, adapters = run
     big = digest.generate(results, tmp_path / 'big', runners=['ubuntu-26.04'], adapter_dir=adapters,
                           max_bytes=1_000_000, run_url='https://example.test/run')
