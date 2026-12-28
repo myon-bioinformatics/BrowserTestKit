@@ -847,7 +847,7 @@ def test_pointer_step_validation(tmp_path, monkeypatch):
         with pytest.raises(ValueError, match="callout label"):
             eg.check_step({"pointer": {**callout, "label": label}})
     shots = eg.check_plan([{"url": "/index.html", "steps": [{"pointer": "#save"}]}])
-    monkeypatch.setitem(sys.modules, "pysaiyanweboo", None)
+    monkeypatch.setitem(sys.modules, "pswlib.gif", None)
     with pytest.raises(RuntimeError, match="pointer steps"):
         eg.record(tmp_path / "test.gif", shots, stills=tmp_path / "stills")
 
@@ -963,7 +963,8 @@ def test_native_pointer_action_observes_real_button_reaction(tmp_path, browser_n
 @pytest.mark.browser
 @pytest.mark.parametrize("browser_name", ["chromium", "firefox", "webkit"])
 def test_native_pointer_hover_and_navigation_are_distinguished(tmp_path, browser_name, monkeypatch):
-    pytest.importorskip("pysaiyanweboo")
+    pswb = pytest.importorskip("pysaiyanweboo")
+    monkeypatch.delattr(pswb, "gif_recorder_document", raising=False)
     (tmp_path / "index.html").write_text(
         """<!doctype html><meta charset=utf-8><style>a{display:block;margin:80px;width:100px;height:48px;cursor:default}
         a:hover{background:lime;cursor:help}</style><a id=next href="/next.html">next</a>""", encoding="utf-8")
@@ -1524,6 +1525,7 @@ def test_stills_are_written_and_a_nano_run_needs_no_pysaiyanweboo(tmp_path, monk
         {"frame": [{"selector": "#t", "label": "見出し", "spotlight": True}, {"selector": "#b", "shape": "arrow"}]}, {"click": "#b"}]}])
     out = tmp_path / "frame.gif"
     monkeypatch.setitem(sys.modules, "pysaiyanweboo", None)                                  # 🪶 PySaiyanWeBoo is not installed
+    monkeypatch.setitem(sys.modules, "pswlib.gif", None)
     with pytest.raises(SystemExit, match="2"):                                         # a GIF needs it …
         eg.main([str(out), "--serve", str(tmp_path), "--plan", str(plan)])
     stills = tmp_path / "stills"
@@ -1627,6 +1629,9 @@ class _Page:
 def test_the_runner_feeds_the_overlay_steps_time_detection_and_seed(monkeypatch):
     """🎬 CaptureOverlay without a browser: what goes into PySaiyanWeBoo's document and through its ui-capture event, and when it mounts again."""
     pswb = pytest.importorskip("pysaiyanweboo")
+    from pswlib.overlays import capture_overlay_document
+    for name in ("capture_overlay_document", "capture_elapsed"):
+        monkeypatch.delattr(pswb, name, raising=False)
     now = [100.0]
     monkeypatch.setattr(eg.time, "monotonic", lambda: now[0])
     frame = _Frame()
@@ -1642,7 +1647,7 @@ def test_the_runner_feeds_the_overlay_steps_time_detection_and_seed(monkeypatch)
     grid = eg.check_overlay({"seed": 7, "label": "Demo", "grid": [{"caption": "📱", "viewport": "390x844"}, {"caption": "🖥️"}]}, {})
     assert show.apply(grid) == "🎬 1/3 · 0:01.2 · found"
     assert [v["caption"] for v in shot] == ["📱", "🖥️"] and len(page.mounted) == 1
-    html = pswb.capture_overlay_document("", title="Demo", step=1, steps=3, elapsed_ms=1234, detection="found", live=True, seed=True,
+    html = capture_overlay_document("", title="Demo", step=1, steps=3, elapsed_ms=1234, detection="found", live=True, seed=True,
                                          maximum=99, images=[("data:image/png;base64,1A==", "📱"), ("data:image/png;base64,2A==", "🖥️")], label="Demo")
     assert page.mounted[0] == html.replace("</head>", eg.CaptureOverlay.CLEAR, 1) and "background:transparent" in page.mounted[0]
     assert frame.sent == [{"step": 1, "steps": 3, "elapsed": 1235, "detection": "found", "live": True, "seed": 7}, {"action": "show"}]
@@ -1974,7 +1979,7 @@ def test_overlay_steps_in_a_recording_and_clean_stills(tmp_path, monkeypatch):
     assert files == [f["file"] for f in without["stills"]["files"]] and len(files) == 5
     assert all((tmp_path / "a" / f).read_bytes() == (tmp_path / "b" / f).read_bytes() for f in files)   # 📸 stills never show the overlay
     assert receipt["frames"] > without["frames"]                                       # the GIF does
-    monkeypatch.setitem(sys.modules, "pysaiyanweboo", None)                            # 🪶 the overlay is PySaiyanWeBoo's: a nano run refuses it
+    monkeypatch.setitem(sys.modules, "pswlib.gif", None)                            # 🪶 the overlay is PySaiyanWeBoo's: a nano run refuses it
     with pytest.raises(RuntimeError, match="overlay"):
         eg.record(tmp_path / "n.gif", eg.check_plan([{**shots[0], "steps": steps}]), serve_dir=tmp_path, stills=tmp_path / "n")
 
@@ -3327,6 +3332,7 @@ def test_layout_stills_keep_diagnostics_and_frame_step_order(tmp_path, monkeypat
         pytest.importorskip("pysaiyanweboo")
     else:
         monkeypatch.setitem(sys.modules, "pysaiyanweboo", None)
+        monkeypatch.setitem(sys.modules, "pswlib.gif", None)
     (tmp_path / "index.html").write_text(
         '<meta name="viewport" content="width=device-width,initial-scale=1">'
         '<style>button{position:fixed;top:32px;width:96px;height:48px}#a{left:16px}#b{left:64px}</style>'

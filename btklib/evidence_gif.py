@@ -64,7 +64,7 @@ directory instead; ``"allow": ["text"]`` names page errors a fixture raises on p
 
 📦 Where the bytes go: Playwright takes each screenshot (PNG) in any engine (``--browser chromium|firefox|webkit``); a
 screenshot byte-identical to the previous one is not sent again (the hash decides), and each shot's screenshots go to the
-encoder page in one call per 4 MiB. That page is PySaiyanWeBoo's ``pysaiyanweboo.gif_recorder_document()``: the browser itself decodes,
+encoder page in one call per 4 MiB. That page is PySaiyanWeBoo's ``pswlib.gif.gif_recorder_document()``: the browser itself decodes,
 fits, zooms and captions them on a canvas, and ``gif.js`` keeps only changed rectangles, picks one global palette, writes
 delta frames and LZW — the GIF crosses the socket once, pixels never come back. Captions are drawn by the browser in Meiryo
 (Japanese fallbacks), so no font file is bundled.
@@ -468,13 +468,13 @@ class CaptureOverlay:
         self.send(self.values())
         self.send({"action": "show"})
         self.shown = True
-        import pysaiyanweboo as pswb
-        return f"🎬 {state['step']}/{state['steps']} · {pswb.capture_elapsed(state['elapsed'])} · {state['detection']}"
+        from pswlib.overlays import capture_elapsed
+        return f"🎬 {state['step']}/{state['steps']} · {capture_elapsed(state['elapsed'])} · {state['detection']}"
 
     def mount(self, label: str) -> None:
-        import pysaiyanweboo as pswb
+        from pswlib.overlays import capture_overlay_document
         state, self.maximum = self.state(), max(99, self.seed or 0)          # the dial reaches the seed (99, else the seed itself)
-        html = pswb.capture_overlay_document("", title=label, step=state["step"], steps=state["steps"], elapsed_ms=state["elapsed"],
+        html = capture_overlay_document("", title=label, step=state["step"], steps=state["steps"], elapsed_ms=state["elapsed"],
                                              detection=state["detection"], live=self.live, seed=self.seed is not None, maximum=self.maximum,
                                              images=self.images, label=label)
         self.page.evaluate(self.MOUNT, [CAPTURE_FRAME, html.replace("</head>", self.CLEAR, 1)])
@@ -964,7 +964,8 @@ def record(out: Path, shots: list[dict], *, serve_dir: Path | None = None, width
     check_canvas(width, height)
     needs_pointer = any("pointer" in step for shot in shots for step in shot["steps"])
     try:
-        import pysaiyanweboo as pswb
+        import pswlib.gif as giflib
+        from pswlib.shared import installed_commit
     except ImportError as exc:
         if needs_pointer:
             raise RuntimeError(PSWB_HINT + "; pointer steps need its GIF encoder") from exc
@@ -972,7 +973,7 @@ def record(out: Path, shots: list[dict], *, serve_dir: Path | None = None, width
             raise RuntimeError(PSWB_HINT + "; without it, --stills DIR records PNG stills only") from exc
         if any("overlay" in step for shot in shots for step in shot["steps"]):
             raise RuntimeError(PSWB_HINT + "; the 🎬 overlay steps show its capture overlay") from exc
-        pswb = None
+        giflib = None
     from playwright.sync_api import sync_playwright
     if browser_name not in ENGINES:
         raise ValueError(f"--browser must be one of {', '.join(ENGINES)}")
@@ -1000,9 +1001,9 @@ def record(out: Path, shots: list[dict], *, serve_dir: Path | None = None, width
         browser = engine.launch(**({"executable_path": found["path"]} if found["path"] else {}))
         try:
             kernel = None
-            if pswb is not None:
+            if giflib is not None:
                 kernel = browser.new_context().new_page()                # its own context: no routes, no network
-                kernel.set_content(pswb.gif_recorder_document())
+                kernel.set_content(giflib.gif_recorder_document())
                 if needs_pointer and not kernel.evaluate("() => typeof window.UiGif?.pointerAsset === 'function'"):
                     raise RuntimeError("pointer steps need a PySaiyanWeBoo version with GIF pointer support (#304)")
                 kernel.evaluate("o => { window.rec = new UiGif.Recorder(o); }", {"width": width, "height": height, "caption": CAPTION})
@@ -1189,7 +1190,7 @@ def record(out: Path, shots: list[dict], *, serve_dir: Path | None = None, width
         report["capture_s"] = round(captured - started, 1)
         out.write_bytes(data)
         gif = {"gif": out.name, "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest(), "frames": report["frames"]}
-        encoder = {"module": "PySaiyanWeBoo gif.js", "web_ui": pswb.installed_commit() or "checkout", **report}   # "web_ui": the key fleet records read
+        encoder = {"module": "PySaiyanWeBoo gif.js", "web_ui": installed_commit() or "checkout", **report}   # "web_ui": the key fleet records read
     else:                                                              # 🪶 no PySaiyanWeBoo: the stills are the evidence
         gif = {"gif": None, "bytes": 0, "sha256": None, "frames": 0}
         encoder = {"module": None, "skipped": "PySaiyanWeBoo is not installed: stills only",
