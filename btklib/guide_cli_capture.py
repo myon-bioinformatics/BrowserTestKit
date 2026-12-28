@@ -93,7 +93,7 @@ def execute(root: Path, step: dict, *, timeout: int) -> dict:
 
 def render(records: list[dict], site: Path) -> list[dict]:
     # Use PSWB's actual page renderer, not a parallel HTML/CSS terminal implementation.
-    import pysaiyanweboo as pswb
+    from pswlib.page import PAGE_SCHEMA, page_document
     shots = []
     for index, record in enumerate(records, 1):
         command = " ".join(shlex.quote(arg) for arg in record["argv"])
@@ -101,8 +101,8 @@ def render(records: list[dict], site: Path) -> list[dict]:
         if record["stderr"]:
             output += "\n[stderr]\n" + record["stderr"]
         output += "\n[exit " + str(record["exit_code"]) + "]"
-        document = pswb.page_document({
-            "schema": pswb.PAGE_SCHEMA, "title": record["label"], "theme": "terminal",
+        document = page_document({
+            "schema": PAGE_SCHEMA, "title": record["label"], "theme": "terminal",
             "blocks": [{"type": "text", "text": "実際のCLI実行結果 · " + record["label"]},
                        {"type": "output", "text": output}],
         })

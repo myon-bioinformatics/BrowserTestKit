@@ -550,13 +550,13 @@ def parse_bytes(text: str | int | None) -> int | None:
 def guide(page: str = "", root: Path | str = "."):
     """📘 ``(site, url)``: the guide the Pages workflow publishes, built by PySaiyanWeBoo in a temporary folder that goes afterwards."""
     try:
-        import pysaiyanweboo as pswb
-        words = pswb.guide_inputs(root)
+        from pswlib.guide import guide_inputs, guide_site
+        words = guide_inputs(root)
     except (ImportError, AttributeError) as exc:
         raise RuntimeError(PSWB_HINT + " (one with guide_inputs)") from exc
     words["page"] = page or words.get("page") or "docs/guide.page.toon"
     with tempfile.TemporaryDirectory(prefix="btk-guide-") as site:
-        pswb.guide_site(site=site, root=root, repository=cli_args.remote_repository(root), **words)
+        guide_site(site=site, root=root, repository=cli_args.remote_repository(root), **words)
         yield Path(site), "/" + (f"{words['dir'].strip('/')}/" if words.get("dir") else "") + "index.html"
 
 

@@ -57,7 +57,11 @@ def test_refuses_module_outside_the_direct_btklib_package(tmp_path, module):
         capture.execute(tmp_path, step, timeout=5)
 
 
-def test_render_reuses_pswb_terminal_document(tmp_path):
+def test_render_reuses_pswb_terminal_document(tmp_path, monkeypatch):
+    import pysaiyanweboo
+
+    for name in ("page_document", "PAGE_SCHEMA"):
+        monkeypatch.delattr(pysaiyanweboo, name, raising=False)
     plan, gif = prepare(tmp_path)
     record = capture.execute(tmp_path, capture.load_plan(plan)[0], timeout=5)
     shots = capture.render([record], tmp_path)
