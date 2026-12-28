@@ -998,6 +998,36 @@ def test_rectangle_agreement_contact_containment_missing_and_displacement():
         assert rectangle_agreement(box, other)["iou"] is None
 
 
+@pytest.mark.parametrize("axis", ["x", "y"])
+@pytest.mark.parametrize("magnitude", [1e308, 10**308])
+def test_rectangle_agreement_rejects_unrepresentable_edge_delta(axis, magnitude):
+    from btklib.platform_adapter import rectangle_agreement
+    first = dict(x=0, y=0, width=1, height=1)
+    second = dict(first)
+    first[axis], second[axis] = -magnitude, magnitude
+    for a, b in ((first, second), (second, first)):
+        with pytest.raises(ValueError, match="box edge delta"):
+            rectangle_agreement(a, b)
+    assert first[axis] == -magnitude and second[axis] == magnitude
+
+
+@pytest.mark.parametrize("extent", [1e200, 10**200])
+def test_rectangle_agreement_rejects_unrepresentable_areas(extent):
+    from btklib.platform_adapter import rectangle_agreement
+    box = dict(x=0, y=0, width=extent, height=extent)
+    with pytest.raises(ValueError, match="box areas"):
+        rectangle_agreement(box, box)
+
+
+def test_rectangle_agreement_rejects_mixed_union_overflow():
+    from btklib.platform_adapter import rectangle_agreement
+    first = dict(x=0, y=0, width=10**154, height=10**154)
+    second = dict(first, x=1.0)
+    for a, b in ((first, second), (second, first)):
+        with pytest.raises(ValueError, match="box areas"):
+            rectangle_agreement(a, b)
+
+
 @pytest.mark.browser
 def test_preview_batch_final_html_and_geometry(tmp_path, monkeypatch):
     from unittest.mock import patch
@@ -1019,6 +1049,16 @@ def test_preview_batch_final_html_and_geometry(tmp_path, monkeypatch):
                                site_roots=[tmp_path, tmp_path], output_dir=tmp_path / "evidence", pixels=True)
     assert result["regions"][0]["iou"] == 1
     assert result["regions"][0]["reference"]["width"] == 100
+    # Reuse detached real geometry; corrupt only the copies, not the page.
+    from btklib.platform_adapter import rectangle_agreement
+    region = result["regions"][0]
+    for axis in ("x", "y"):
+        first = dict(region["reference"], **{axis: -1e308})
+        second = dict(region["candidate"], **{axis: 1e308})
+        with pytest.raises(ValueError, match="box edge delta"):
+            rectangle_agreement(first, second)
+    assert rectangle_agreement(region["reference"], region["candidate"])["iou"] == 1
+    json.dumps(region, allow_nan=False)
     assert result["regions"][1]["iou"] is None
     assert result["pixels"]["same_size"] and result["pixels"]["differs"]
     assert Path(result["geometry_overlay"]).is_file()
