@@ -71,7 +71,10 @@ def _box_intersection(a, b):
 
 
 def rectangle_agreement(reference, candidate):
-    """Raw CSS-box agreement; absent or zero-area rectangles remain unknown."""
+    """Raw CSS-box agreement; absent or zero-area rectangles remain unknown.
+
+    Unrepresentable derived areas or edge deltas raise ValueError.
+    """
     if not (_positive_box(reference) and _positive_box(candidate)):
         return {"status": "unobserved", "iou": None, "reference_coverage": None,
                 "candidate_coverage": None, "max_edge_delta": None}
@@ -79,12 +82,21 @@ def rectangle_agreement(reference, candidate):
     area = intersection["width"] * intersection["height"]
     a = reference["width"] * reference["height"]
     b = candidate["width"] * candidate["height"]
-    if not all(math.isfinite(n) and n > 0 for n in (a, b, a + b - area)):
+    if not all(_finite_number(n) and n > 0 for n in (a, b)) or not _finite_number(area):
+        raise ValueError("box areas must be finite and positive")
+    try:
+        union = a + b - area
+    except OverflowError as exc:
+        raise ValueError("box areas must be finite and positive") from exc
+    if not _finite_number(union) or union <= 0:
         raise ValueError("box areas must be finite and positive")
     edges = lambda r: (r["x"], r["y"], r["x"] + r["width"], r["y"] + r["height"])
-    return {"status": "observed", "iou": area / (a + b - area),
+    delta = max(abs(x - y) for x, y in zip(edges(reference), edges(candidate)))
+    if not _finite_number(delta):
+        raise ValueError("box edge delta must be finite")
+    return {"status": "observed", "iou": area / union,
             "reference_coverage": area / a, "candidate_coverage": area / b,
-            "max_edge_delta": max(abs(x - y) for x, y in zip(edges(reference), edges(candidate)))}
+            "max_edge_delta": delta}
 
 
 def contains_box(outer: dict, inner: dict, *, tolerance: float = .5) -> bool:
