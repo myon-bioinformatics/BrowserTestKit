@@ -13,6 +13,47 @@ from btklib import input_hud
 ROOT = Path(__file__).resolve().parents[2]
 
 
+
+def test_cold_parallel_toon_tables():
+    # Exercise the actual HUD, MIDI and sign tables with no previously loaded
+    # TOON codec; a serial parse in the parent cannot warm the child.
+    from btklib.json_structure import parse_toon
+
+    names = ["input_hud.toon", "midi_pad_map.toon", "emoji-signs.toon"]
+    expected = [
+        parse_toon((ROOT / "btklib" / name).read_text(encoding="utf-8"))
+        for name in names
+    ]
+    script = """
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from threading import Barrier
+import json
+import sys
+from btklib.json_structure import parse_toon
+names, expected = json.load(sys.stdin)
+texts = [(Path("btklib") / name).read_text(encoding="utf-8") for name in names]
+barrier = Barrier(16)
+def check(worker):
+    barrier.wait(timeout=10)
+    for turn in range(25):
+        index = (worker + turn) % len(texts)
+        assert parse_toon(texts[index]) == expected[index]
+with ThreadPoolExecutor(max_workers=16) as pool:
+    list(pool.map(check, range(16)))
+"""
+    result = subprocess.run(
+        [sys.executable, "-S", "-c", script],
+        cwd=ROOT,
+        input=json.dumps([names, expected]),
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+
+
 def test_normalize_key_and_parse_shortcut():
     assert input_hud.normalize_key("Primary") == "Ctrl"
     assert input_hud.normalize_key("ControlOrMeta") == "Ctrl"
