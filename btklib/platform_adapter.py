@@ -42,12 +42,26 @@ def temporary_style(locator, properties, *, priority=""):
         target.dispose()
 
 
+def _finite_number(value):
+    if type(value) not in (int, float):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
+
+
+def _finite_box(box):
+    """A screen-space rectangle with representable coordinates and edges."""
+    return (isinstance(box, dict)
+            and all(_finite_number(box.get(k)) for k in ("x", "y", "width", "height"))
+            and all(_finite_number(box[k] + box[extent])
+                    for k, extent in (("x", "width"), ("y", "height"))))
+
+
 def _positive_box(box) -> bool:
     """A usable screen-space rectangle, independent of its selector."""
-    return (isinstance(box, dict)
-            and all(type(box.get(k)) in (int, float) and math.isfinite(box[k])
-                    for k in ("x", "y", "width", "height"))
-            and box["width"] > 0 and box["height"] > 0)
+    return _finite_box(box) and box["width"] > 0 and box["height"] > 0
 
 
 def _box_intersection(a, b):
@@ -75,7 +89,7 @@ def rectangle_agreement(reference, candidate):
 
 def contains_box(outer: dict, inner: dict, *, tolerance: float = .5) -> bool:
     """Test positive finite screen-space rectangles with an explicit edge tolerance."""
-    if not math.isfinite(tolerance) or tolerance < 0:
+    if not _finite_number(tolerance) or tolerance < 0:
         raise ValueError("box tolerance must be finite and nonnegative")
     if not (_positive_box(outer) and _positive_box(inner)):
         return False
