@@ -12,7 +12,7 @@ import math
 import re
 
 from btklib.element_overlay import contrast_ratio, source_over
-from btklib.platform_adapter import contains_box
+from btklib.platform_adapter import _finite_box, _finite_number, contains_box
 
 
 _OBSERVE = r"""(elements, {backgroundSelector, backgroundKind}) => {
@@ -129,14 +129,10 @@ _OBSERVE = r"""(elements, {backgroundSelector, backgroundKind}) => {
 _RGB = re.compile(r"rgba?\((\d+(?:\.\d+)?),\s*(\d+(?:\.\d+)?),\s*(\d+(?:\.\d+)?)(?:,\s*(\d+(?:\.\d+)?))?\)")
 
 
-def _number(value):
-    return type(value) in (int, float) and math.isfinite(value)
-
-
 def _thresholds(minimum_css_px, minimum_contrast):
-    if not _number(minimum_css_px) or minimum_css_px <= 0:
+    if not _finite_number(minimum_css_px) or minimum_css_px <= 0:
         raise ValueError("minimum_css_px must be positive and finite")
-    if not _number(minimum_contrast) or not 1 <= minimum_contrast <= 21:
+    if not _finite_number(minimum_contrast) or not 1 <= minimum_contrast <= 21:
         raise ValueError("minimum_contrast must be between 1 and 21")
 
 
@@ -150,7 +146,7 @@ def _rgba(value):
 
 def _scale(matrix):
     """Minimum singular scale of a 2D affine transform, including shear."""
-    if not isinstance(matrix, list) or len(matrix) != 4 or not all(map(_number, matrix)):
+    if not isinstance(matrix, list) or len(matrix) != 4 or not all(map(_finite_number, matrix)):
         return None
     norm = max(map(abs, matrix))
     if not norm:
@@ -183,19 +179,19 @@ def _evaluate(observation, minimum_css_px, minimum_contrast):
         unsupported.append("invalid_visibility_evidence")
     lines = [_evaluate(line, minimum_css_px, minimum_contrast) for line in raw_lines]
     scale, size = _scale(result.get("matrix")), result.get("font_size")
-    font = size * scale if _number(size) and scale is not None else None
+    font = size * scale if _finite_number(size) and scale is not None else None
     ratio = alpha = None
     box = result.get("box")
-    if not isinstance(box, dict) or not all(_number(box.get(key)) for key in ("x", "y", "width", "height")):
+    if not _finite_box(box):
         unsupported.append("invalid_box_evidence")
     if result.get("background_kind") == "svg_rect" and not contains_box(
             result.get("background_box"), box, tolerance=0):
         unsupported.append("background_rect_not_containing_text")
     advance = result.get("advance")
-    if not _number(advance):
+    if not _finite_number(advance):
         unsupported.append("invalid_advance_evidence")
     dimensions = (box.get("width"), box.get("height")) if isinstance(box, dict) else ()
-    if any(_number(value) and value <= 0 for value in (advance, *dimensions)):
+    if any(_finite_number(value) and value <= 0 for value in (advance, *dimensions)):
         failed.append("empty_geometry")
     if lines:
         # A tspan group or inline mixed run can contain whitespace, but its
@@ -207,8 +203,8 @@ def _evaluate(observation, minimum_css_px, minimum_contrast):
             unsupported.append("inconsistent_line_labels")
         fonts = [line["font_css_px"] for line in lines]
         ratios = [line["contrast_ratio"] for line in lines]
-        font = min(fonts) if all(map(_number, fonts)) else None
-        ratio = min(ratios) if all(map(_number, ratios)) else None
+        font = min(fonts) if all(map(_finite_number, fonts)) else None
+        ratio = min(ratios) if all(map(_finite_number, ratios)) else None
         if any(line["status"] == "fail" for line in lines):
             failed.append("line_failed")
         if any(line["unsupported"] for line in lines):
@@ -219,7 +215,7 @@ def _evaluate(observation, minimum_css_px, minimum_contrast):
         if not isinstance(label, str) or not any(
                 not char.isspace() and char not in "\u200b\u200c\u200d\u2060\ufeff" for char in label):
             failed.append("blank_label")
-        if not _number(font) or font < minimum_css_px:
+        if not _finite_number(font) or font < minimum_css_px:
             failed.append("font_css_px")
         if result.get("visible") is False:
             failed.append("invisible")
@@ -229,7 +225,7 @@ def _evaluate(observation, minimum_css_px, minimum_contrast):
             unsupported.append("opaque_srgb_background_required")
         if fill is None:
             unsupported.append("solid_srgb_fill_required")
-        if any(not _number(value) or not 0 <= value <= 1 for value in (result.get("fill_opacity"), result.get("opacity"))):
+        if any(not _finite_number(value) or not 0 <= value <= 1 for value in (result.get("fill_opacity"), result.get("opacity"))):
             unsupported.append("invalid_opacity")
         if not unsupported:
             alpha = fill[3] * result["fill_opacity"] * result["opacity"]

@@ -129,6 +129,27 @@ def test_malformed_geometry_and_paint_receipts_are_unsupported(changes, reason):
 
 
 
+@pytest.mark.parametrize("coordinate,extent", [("x", "width"), ("y", "height")])
+def test_corrupted_svg_geometry_never_passes_or_raises_incidental_overflow(coordinate, extent):
+    raw = observation(background_kind="svg_rect",
+                      background_box={"x": 0, "y": 0, "width": 120, "height": 20})
+    for changes in (
+        {"box": dict(raw["box"], **{coordinate: 10**400})},
+        {"background_box": dict(raw["background_box"], **{extent: 10**400})},
+        {"box": dict(raw["box"], **{coordinate: 1.7e308, extent: 9e307}),
+         "background_box": dict(raw["background_box"], **{coordinate: 1e308, extent: 9e307})},
+    ):
+        altered = dict(raw, **changes)
+        checked = evaluate(altered)
+        assert checked["status"] == "unsupported", checked
+        assert "background_rect_not_containing_text" in checked["unsupported"]
+        assert "status" not in altered
+    for value in (10**400, -10**400):
+        altered = dict(observation(), box=dict(raw["box"], **{coordinate: value}))
+        assert "invalid_box_evidence" in evaluate(altered)["unsupported"]
+    assert evaluate(raw)["status"] == "pass"
+
+
 def test_format_controls_with_visible_content_keep_raw_label():
     label = "日本語\u200dABC"
     result = evaluate(observation(label=label))
@@ -450,6 +471,19 @@ def test_browser_observes_declared_svg_rect_background(text_browser, width, dark
         assert item["font_css_px"] == pytest.approx(16)
         assert item["contrast_ratio"] >= 4.5
         assert item["background"] != item["fill"]
+        # Corrupt detached geometry only: reuse the observed receipt, not another browser read.
+        for coordinate, extent in (("x", "width"), ("y", "height")):
+            for altered in (
+                dict(item, box=dict(item["box"], **{coordinate: 10**400})),
+                dict(item, background_box=dict(item["background_box"], **{extent: 10**400})),
+                dict(item, box=dict(item["box"], **{coordinate: 1.7e308, extent: 9e307}),
+                     background_box=dict(item["background_box"], **{coordinate: 1e308, extent: 9e307})),
+            ):
+                checked = evaluate(altered)
+                assert checked["status"] == "unsupported"
+                assert "background_rect_not_containing_text" in checked["unsupported"]
+        assert evaluate(item)["status"] == "pass"
+        assert svg.evaluate("e => e.outerHTML") == original
         faults = [
             (paper, "fill", ink, "fail", "contrast_ratio"),
             (paper, "fill-opacity", ".5", "unsupported", "background_rect_nonopaque"),

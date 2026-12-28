@@ -1118,6 +1118,25 @@ def test_contains_box(inner, expected):
     assert pa.contains_box(dict(x=10, y=20, width=100, height=50), inner) is expected
 
 
+@pytest.mark.parametrize("coordinate,extent", [("x", "width"), ("y", "height")])
+def test_box_checks_reject_unrepresentable_coordinates_and_edges(coordinate, extent):
+    baseline = dict(x=0, y=0, width=100, height=50)
+    outer = dict(baseline, **{coordinate: 1e308, extent: 9e307})
+    inner = dict(baseline, **{coordinate: 1.7e308, extent: 9e307})
+    assert not pa.contains_box(outer, inner, tolerance=0)  # inf <= inf is not containment
+    for invalid in (outer, inner, dict(baseline, **{coordinate: 10**400}),
+                    dict(baseline, **{coordinate: -10**400}),
+                    dict(baseline, **{extent: 10**400})):
+        assert not pa.contains_box(baseline, invalid)
+        assert not pa.contains_box(invalid, baseline)
+        assert pa.rectangle_agreement(baseline, invalid)["status"] == "unobserved"
+        assert pa.rectangle_agreement(invalid, baseline)["status"] == "unobserved"
+    for tolerance in (10**400, True):
+        with pytest.raises(ValueError, match="box tolerance"):
+            pa.contains_box(baseline, baseline, tolerance=tolerance)
+    assert pa.contains_box(baseline, baseline, tolerance=0)
+
+
 @pytest.mark.parametrize("box,expected", [
     (None, False),
     (dict(x=0, y=0, width=0, height=10), False),
