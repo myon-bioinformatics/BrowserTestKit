@@ -196,7 +196,8 @@ def test_validation_follows_the_schema_owner_pysaiyanweboo():
     120-char note, 4-digit lengths)."""
     import random
 
-    owner = pytest.importorskip("pysaiyanweboo")
+    pytest.importorskip("pysaiyanweboo")
+    from pswlib import theme as owner
     assert (lp.SCHEMA, lp.CANDIDATES, lp.MAX_PRESETS) == (
         owner.LAYOUT_PRESETS_SCHEMA, owner.LAYOUT_CANDIDATES_SCHEMA, owner.MAX_LAYOUT_PRESETS)
     rng = random.Random(20261226)

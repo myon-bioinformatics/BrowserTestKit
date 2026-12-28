@@ -174,7 +174,7 @@ def encode_gif(
     if not frames:
         raise ValueError("no frames to encode")
     try:
-        import pysaiyanweboo as pswb
+        from pswlib.sources import js_source
     except ImportError as exc:
         raise RuntimeError(
             "GIF encode needs PySaiyanWeBoo (uv run --group pages) so gif.js can be loaded"
@@ -192,7 +192,7 @@ def encode_gif(
         payload_frames.append({"delayMs": int(delay_ms), "rgbaB64": base64.b64encode(rgba).decode("ascii")})
     with tempfile.TemporaryDirectory(prefix="btk-gif-") as tmp:
         gif_js = Path(tmp) / "gif.js"
-        gif_js.write_text(pswb.js_source("gif.js"), encoding="utf-8", newline="\n")
+        gif_js.write_text(js_source("gif.js"), encoding="utf-8", newline="\n")
         payload = {
             "gifJs": str(gif_js),
             "width": width,

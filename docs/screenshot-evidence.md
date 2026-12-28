@@ -226,7 +226,7 @@ page ──📸 PNG──▶ Python ──(identical? ♻️ skip)──▶ enco
 - 📸 Playwright's screenshot is the only image that crosses the socket, once. A byte-identical screenshot
   (a step that changed nothing) is not sent again; ⏺ `record` with `clip` sends only the element's box and the
   encoder lays it on the last full screenshot.
-- 🧱 The encoder page is PySaiyanWeBoo's `pysaiyanweboo.gif_recorder_document()`, built from Python. The browser decodes,
+- 🧱 The encoder page is PySaiyanWeBoo's `pswlib.gif.gif_recorder_document()`, built from Python. The browser decodes,
   fits, zooms and captions on a canvas (Meiryo, Japanese fallbacks; no font file), and `gif.js` adds only what no
   browser offers: a 6-bit bucket histogram while frames arrive, changed rectangles only, one global palette
   (exact when it fits, else median cut + refinement), tight delta frames (transparent where unchanged when that

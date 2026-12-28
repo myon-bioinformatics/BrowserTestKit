@@ -417,12 +417,13 @@ show();
 def render(records: list[dict]) -> str:
     """One self-contained review page from PySaiyanWeBoo (pysaiyanweboo) (core CSS + the matrix script); needs the
     ``pages`` dependency group (``uv run --group pages``), unlike collect/merge/summary which stay stdlib."""
-    import pysaiyanweboo as ui  # PySaiyanWeBoo, pinned in pyproject's pages group
     from pswlib.page import render_document
+    from pswlib.shared import classic_script
+    from pswlib.theme import core_css
 
     data = json.dumps({"schema": DATASET_SCHEMA, "records": records}, ensure_ascii=False).replace("<", "\\u003c")
-    body = _PAGE_BODY.replace("__DATA__", data) + ui.classic_script(_PAGE_JS)
-    return render_document(trusted_html=body, title="Platform matrix", css=ui.core_css() + _PAGE_CSS)
+    body = _PAGE_BODY.replace("__DATA__", data) + classic_script(_PAGE_JS)
+    return render_document(trusted_html=body, title="Platform matrix", css=core_css() + _PAGE_CSS)
 
 
 def _collect_one(args, adapter) -> int:
