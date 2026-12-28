@@ -59,6 +59,27 @@ def test_invalid_adapter_fails_before_browser_launch(tmp_path, change):
         pa.load_adapter(path)
 
 
+
+@pytest.mark.parametrize('as_set', [False, True])
+def test_adapter_selector_contract_reuses_layout_validation(tmp_path, as_set):
+    path = tmp_path / 'adapter.json'
+    for action, title in (('#action', '#title'), ('#実行', '#見出し')):
+        original = config()
+        original['click'] = {**original['click'], 'target': action, 'observe': action}
+        for elements in ([action, title], [title, action], [action]):
+            entry = {**original, 'elements': elements}
+            data = {'schema': 'btk-platform-adapters/1', 'adapters': {'demo': entry}} if as_set else entry
+            path.write_text(json.dumps(data), encoding='utf-8')
+            assert pa.load_adapter(path) == entry
+        for elements in (action, {action: True}, [action, action], [action, '  '],
+                         7, True, [], [action, {}], None):
+            entry = {**original, 'elements': elements}
+            data = {'schema': 'btk-platform-adapters/1', 'adapters': {'demo': entry}} if as_set else entry
+            path.write_text(json.dumps(data), encoding='utf-8')
+            with pytest.raises(ValueError, match='distinct, nonempty CSS selectors'):
+                pa.load_adapter(path)
+
+
 def test_same_environment_different_targets_do_not_overwrite(tmp_path):
     base = {'schema': pp.FACTS_SCHEMA, 'env': {'id': 'Linux-chromium-desktop-headless'}}
     records = [base, {**base, 'target': {'key': 'flutter-home-a'}},
