@@ -608,7 +608,8 @@ def _overlap_matches_event(witness, event):
                     for key, value in intersection.items()))
 
 
-def evaluate_layout_checkpoint(receipt, *, allow_overlap=False, within=None, local_scroll=None) -> dict:
+def evaluate_layout_checkpoint(receipt, *, allow_overlap=False, within=None, local_scroll=None,
+                               expected_layout=None) -> dict:
     """Apply an overlap acceptance policy to an existing layout checkpoint.
 
     False rejects overlap, True allows every witnessed pair (e.g. graph labels),
@@ -616,6 +617,11 @@ def evaluate_layout_checkpoint(receipt, *, allow_overlap=False, within=None, loc
     The receipt is never mutated; accepted overlaps retain their original
     witnesses. Incomplete sampling, missing elements and all other failures
     still fail, including occlusion when hit testing is requested.
+
+    expected_layout optionally binds the receipt's declared selectors, hit
+    targets, duration and hit regions to an independent layout_options plan.
+    It checks declarations, not authenticity or the unrecorded reference and
+    Flutter mode; plans requesting a reference or Flutter mode are unsupported.
 
     within maps names to observed stationary screen-space container boxes:
     require every selected box at both endpoints and each recorded event to fit.
@@ -722,13 +728,23 @@ def evaluate_layout_checkpoint(receipt, *, allow_overlap=False, within=None, loc
             max_span = max(max_span, span)
         if gap > max_span + 1e-6:
             raise ValueError("inconsistent layout checkpoint event window")
-    if (native and receipt["complete"]) or "hit_regions" in receipt:
+    if (native and receipt["complete"]) or "hit_regions" in receipt or expected_layout is not None:
         # Native receipts always declare the actual hit-test targets, even
         # when no custom regions were requested. Reuse the plan validator.
         if not isinstance(receipt.get("targets"), list):
             raise ValueError("layout checkpoint targets must be a list")
         layout_options({"selectors": receipt["selectors"], "targets": receipt["targets"],
                         "hit_regions": receipt.get("hit_regions", {})})
+    if expected_layout is not None:
+        expected = layout_options(expected_layout)
+        if expected["reference"] is not None or expected["flutter_semantics"]:
+            raise ValueError("expected_layout cannot bind an unrecorded reference or Flutter mode")
+        if (receipt["selectors"] != expected["selectors"]
+                or set(receipt["targets"]) != set(expected["targets"])
+                or type(receipt.get("duration_ms")) is not int
+                or receipt["duration_ms"] != expected["duration_ms"]
+                or receipt.get("hit_regions", {}) != expected.get("hit_regions", {})):
+            raise ValueError("layout checkpoint declarations differ from expected_layout")
     pairs = set()
     allow_all = allow_overlap is True
     if type(allow_overlap) is not bool:

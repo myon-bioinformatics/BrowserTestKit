@@ -171,8 +171,14 @@ def test_view_audit_scopes_observations_and_distinguishes_route_readiness(checkp
 def test_descendants_are_valid_hits_and_completed_window_is_recorded(checkpoint_page):
     page = checkpoint_page
     assert page.evaluate("document.elementFromPoint(128,56).id") == "label"
-    result = pa.layout_checkpoint(page, ["#a", "#b"], duration_ms=48)
+    plan = pa.layout_options({"selectors": ["#a", "#b"], "duration_ms": 48})
+    result = pa.layout_checkpoint(page, **plan)
     assert result["ok"] and result["complete"] and not result["events"]
+    assert pa.evaluate_layout_checkpoint(result, expected_layout=plan)["ok"]
+    # A structurally valid geometry-only receipt is not evidence of the
+    # independently requested hit tests. Reuse the same browser observation.
+    with pytest.raises(ValueError, match="differ from expected_layout"):
+        pa.evaluate_layout_checkpoint({**result, "targets": []}, expected_layout=plan)
     assert result["selectors"] == result["targets"] == ["#a", "#b"]
     assert result["frames"] >= 1 and result["duration_ms"] == 48
     assert 0 <= result["sampled_ms"] <= result["elapsed_ms"]
@@ -632,6 +638,42 @@ def test_native_layout_targets_use_the_declared_plan_contract():
             for allow in (False, True):
                 with pytest.raises(ValueError, match="targets"):
                     pa.evaluate_layout_checkpoint(altered, allow_overlap=allow)
+        assert receipt == original
+
+
+def test_expected_layout_rejects_valid_looking_substitutions():
+    from copy import deepcopy
+
+    for selectors in (["#a", "#b"], ["#実行", "#確認"], ['[data-key="a:b"]', "#β"]):
+        a, b = selectors
+        plan = {"selectors": selectors, "targets": [a, b], "duration_ms": 32,
+                "hit_regions": {a: [0, 0, .5, 1]}}
+        boxes = [{**BOX, "selector": a}, {**BOX, "selector": b, "x": BOX["x"] + BOX["width"] + 1}]
+        receipt = {**plan, "frames": 3, "boxes": boxes, "final_boxes": boxes,
+                   "complete": True, "ok": True, "failed": [], "events": [],
+                   "overlaps": [], "occlusions": [], "shifts": [], "unmatched": [],
+                   "elapsed_ms": 42, "sampled_ms": 32, "first_frame_ms": 8,
+                   "max_frame_gap_ms": 16}
+        original = deepcopy(receipt)
+        assert pa.evaluate_layout_checkpoint(receipt, expected_layout=plan)["ok"]
+        assert pa.evaluate_layout_checkpoint({**receipt, "targets": [b, a]},
+                                             expected_layout=plan)["ok"]
+        altered = (
+            {**receipt, "targets": [a]},
+            {**receipt, "targets": [], "hit_regions": {}},
+            {**receipt, "duration_ms": 24},
+            {**receipt, "hit_regions": {a: [0, 0, 1, 1]}},
+            {**receipt, "hit_regions": {}},
+            {**receipt, "selectors": [b, a], "boxes": boxes[::-1], "final_boxes": boxes[::-1]},
+        )
+        for candidate in altered:
+            assert pa.evaluate_layout_checkpoint(candidate)["ok"]
+            for allow in (False, True):
+                with pytest.raises(ValueError, match="differ from expected_layout"):
+                    pa.evaluate_layout_checkpoint(candidate, allow_overlap=allow, expected_layout=plan)
+        for extra in ({"reference": boxes}, {"flutter_semantics": True, "hit_regions": {}}):
+            with pytest.raises(ValueError, match="unrecorded reference or Flutter mode"):
+                pa.evaluate_layout_checkpoint(receipt, expected_layout={**plan, **extra})
         assert receipt == original
 
 
