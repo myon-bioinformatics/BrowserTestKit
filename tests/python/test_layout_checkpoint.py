@@ -975,6 +975,25 @@ def test_horizontal_scroll_observes_each_declared_descendant(checkpoint_page, di
         forged["targets"][0]["wrapper"][key] += 100
         with pytest.raises(ValueError, match="inconsistent successful"):
             pa.evaluate_layout_checkpoint(layout, within=within, local_scroll=forged)
+    # Mutate only existing observations: unrepresentable numbers must raise the
+    # receipt contract's ValueError, not overflow in math.isfinite. A successful
+    # target observation must also contain its measured finite scroll offset.
+    for key in ("left", "right", "width", "extent", "documentWidth", "viewport",
+                "offset", "height", "vertical_extent"):
+        for value in (10**400, -10**400):
+            forged = deepcopy(receipt)
+            (forged["bounds"] if key in ("left", "right") else forged)[key] = value
+            with pytest.raises(ValueError, match="inconsistent successful"):
+                pa.evaluate_layout_checkpoint(layout, within=within, local_scroll=forged)
+    for value in (None, True, float("inf"), float("nan"), 10**400, -10**400, "0"):
+        forged = deepcopy(receipt)
+        forged["targets"][1]["offset"] = value
+        with pytest.raises(ValueError, match="inconsistent successful"):
+            pa.evaluate_layout_checkpoint(layout, within=within, local_scroll=forged)
+    forged = deepcopy(receipt)
+    del forged["targets"][1]["offset"]
+    with pytest.raises(ValueError, match="inconsistent successful"):
+        pa.evaluate_layout_checkpoint(layout, within=within, local_scroll=forged)
     assert (layout, receipt) == original
     with pytest.raises(ValueError, match="same declared selectors"):
         pa.evaluate_layout_checkpoint(layout, within=within,
