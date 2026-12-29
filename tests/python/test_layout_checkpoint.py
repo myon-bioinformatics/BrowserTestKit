@@ -360,6 +360,11 @@ def test_reference_geometry_retains_one_pixel_tolerance(checkpoint_page):
     plan = {"selectors": ["#a"], "duration_ms": 16, "reference": baseline}
     assert pa.evaluate_layout_checkpoint(receipt, expected_layout=plan)["ok"]
     assert pa.evaluate_layout_checkpoint(receipt, expected_layout={**plan, "reference": baseline[::-1]})["ok"]
+    for key in ("boxes", "final_boxes"):
+        altered = {**receipt, key: [{**receipt[key][0], "x": 82}]}
+        for allow in (False, True):
+            with pytest.raises(ValueError, match="unreported reference shift"):
+                pa.evaluate_layout_checkpoint(altered, expected_layout=plan, allow_overlap=allow)
     for reference in (None, [{**baseline[0], "x": 81}, *baseline[1:]]):
         with pytest.raises(ValueError, match="differ from expected_layout"):
             pa.evaluate_layout_checkpoint(receipt, expected_layout={**plan, "reference": reference})
@@ -477,6 +482,14 @@ def test_overlap_policy_reuses_real_receipt_without_waiving_clipping(checkpoint_
                   receipt["events"][0]["boxes"] + receipt["events"][0]["boxes"][:1]):
         altered = {**receipt, "events": [{**receipt["events"][0], "boxes": boxes}]}
         assert not pa.evaluate_layout_checkpoint(altered, allow_overlap=True)["ok"]
+    # A valid overlap intersection cannot hide a shift of both elements.
+    event = receipt["events"][0]
+    moved = [{**box, "y": box["y"] + 2} for box in event["boxes"]]
+    overlap = {**receipt["overlaps"][0], "y": receipt["overlaps"][0]["y"] + 2}
+    altered = {**receipt, "overlaps": [overlap],
+               "events": [{**event, "boxes": moved, "overlaps": [overlap]}]}
+    with pytest.raises(ValueError, match="unreported reference shift"):
+        pa.evaluate_layout_checkpoint(altered, allow_overlap=True)
     assert receipt == original
 
     page.locator("svg").evaluate("e => e.setAttribute('width', '40')")
@@ -695,6 +708,46 @@ def test_expected_layout_rejects_valid_looking_substitutions():
                       {"flutter_semantics": True}):
             with pytest.raises(ValueError):
                 pa.evaluate_layout_checkpoint({**receipt, **extra}, expected_layout=plan)
+        assert receipt == original
+
+
+def test_recorded_reference_and_observed_geometry_must_agree():
+    from copy import deepcopy
+
+    for selector in ("#a", "#実行", '[data-key="a:b"]'):
+        box = {**BOX, "selector": selector}
+        plan = {"selectors": [selector], "targets": [], "duration_ms": 32}
+        receipt = {**plan, "frames": 3, "boxes": [box], "final_boxes": [box],
+                   "reference": None, "flutter_semantics": False,
+                   "complete": True, "ok": True, "failed": [], "events": [],
+                   "overlaps": [], "occlusions": [], "shifts": [], "unmatched": [],
+                   "elapsed_ms": 42, "sampled_ms": 32, "first_frame_ms": 8,
+                   "max_frame_gap_ms": 16}
+        original = deepcopy(receipt)
+        for key in ("x", "y", "width", "height"):
+            for sign in (-1, 1):
+                near = {**box, key: box[key] + sign}
+                far = {**box, key: box[key] + sign * 1.25}
+                # With a reference, endpoints may differ by 2px yet each
+                # component remains within 1px of the actual baseline.
+                opposite = {**box, key: box[key] - sign}
+                for reference, first in ((None, box), ([box], opposite)):
+                    expected = {**plan, "reference": reference}
+                    candidate = {**receipt, "reference": reference, "boxes": [first]}
+                    for allow in (False, True):
+                        assert pa.evaluate_layout_checkpoint(
+                            {**candidate, "final_boxes": [near]}, expected_layout=expected,
+                            allow_overlap=allow)["ok"]
+                        with pytest.raises(ValueError, match="unreported reference shift"):
+                            pa.evaluate_layout_checkpoint(
+                                {**candidate, "final_boxes": [far]}, expected_layout=expected,
+                                allow_overlap=allow)
+        for extra in ({"reference": []}, {"flutter_semantics": 0}):
+            with pytest.raises(ValueError):
+                pa.evaluate_layout_checkpoint({**receipt, **extra})
+        for key in ("reference", "flutter_semantics"):
+            with pytest.raises(ValueError, match="unrecorded reference or Flutter mode"):
+                pa.evaluate_layout_checkpoint({k: v for k, v in receipt.items() if k != key})
         assert receipt == original
 
 
