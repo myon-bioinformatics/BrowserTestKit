@@ -695,6 +695,8 @@ def evaluate_layout_checkpoint(receipt, *, allow_overlap=False, within=None, loc
         if not lower - 1e-6 <= gap <= upper + 1e-6:
             raise ValueError("inconsistent layout checkpoint sampling window")
         # A waivable failure must still belong to the sampled frame window.
+        # Every event shares the same producer clock and frame numbering.
+        frame_times = {1: first, receipt["frames"]: first + sampled}
         for event in receipt["events"]:
             start, end, count = (event.get(key) for key in ("frame", "last_frame", "affected_frames"))
             at, last_at = event.get("elapsed_ms"), event.get("last_elapsed_ms")
@@ -705,6 +707,13 @@ def evaluate_layout_checkpoint(receipt, *, allow_overlap=False, within=None, loc
                     or not first <= at <= last_at <= first + sampled + 1e-6
                     or (start == end and at != last_at)):
                 raise ValueError("inconsistent layout checkpoint event window")
+            for index, timestamp in ((start, at), (end, last_at)):
+                if not math.isclose(frame_times.setdefault(index, timestamp), timestamp,
+                                    rel_tol=0, abs_tol=1e-6):
+                    raise ValueError("inconsistent layout checkpoint event window")
+        times = [frame_times[index] for index in sorted(frame_times)]
+        if any(a > b + 1e-6 for a, b in zip(times, times[1:])):
+            raise ValueError("inconsistent layout checkpoint event window")
     if "hit_regions" in receipt:
         layout_options({"selectors": receipt["selectors"], "targets": receipt.get("targets"),
                         "hit_regions": receipt["hit_regions"]})
