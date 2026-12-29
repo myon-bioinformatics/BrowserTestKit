@@ -954,17 +954,20 @@ def evaluate_layout_checkpoint(receipt, *, allow_overlap=False, within=None, loc
                     raise ValueError("inconsistent layout checkpoint overlap witness order")
                 reported[frozenset((a, b))] = event
             positive = {pair: set() for pair in reported}
-            outside = {event['reason']: event for event in receipt['events']
-                       if event['reason'].startswith('outside:')}
+            outside = {event["reason"]: event for event in receipt["events"]
+                       if scroll_valid and event["reason"].startswith("outside:")}
+            outside_positive = {reason: set() for reason in outside}
             for index, boxes in dict(observations).items():
                 for i, a in enumerate(boxes):
                     # The stationary scroll policy already binds both observations
                     # to the same unchanged page. Missing outside events cannot
                     # silently turn horizontal or vertical escape into a pass.
                     if scroll_valid and not contains_box(scroll_rows[a['selector']]['viewport'], a):
-                        event = outside.get('outside:' + a['selector'])
-                        if event is None or not event['frame'] <= index <= event['last_frame']:
-                            raise ValueError('passing layout has unreported outside geometry')
+                        reason = "outside:" + a["selector"]
+                        event = outside.get(reason)
+                        if event is None or not event["frame"] <= index <= event["last_frame"]:
+                            raise ValueError("passing layout has unreported outside geometry")
+                        outside_positive[reason].add(index)
                     for b in boxes[i + 1:]:
                         intersection = _box_intersection(a, b)
                         if intersection["width"] > .5 and intersection["height"] > .5:
@@ -972,17 +975,19 @@ def evaluate_layout_checkpoint(receipt, *, allow_overlap=False, within=None, loc
                             if pair not in reported:
                                 raise ValueError("passing layout has unreported overlap")
                             positive[pair].add(index)
-            for pair, event in reported.items():
-                start, end, count = (event[key] for key in ("frame", "last_frame", "affected_frames"))
-                witnessed = positive[pair]
-                absent = frames.keys() - witnessed
-                # First is witnessed; last must also overlap if observed.
-                # Reserve one occurrence for an unobserved last frame.
-                lower = len(witnessed) + (end not in frames)
-                upper = end - start + 1 - sum(start <= i <= end for i in absent)
-                if (any(not start <= i <= end for i in witnessed)
-                        or end in absent or not lower <= count <= upper):
-                    raise ValueError("inconsistent layout checkpoint overlap frame coverage")
+            for kind, events, observed in (("overlap", reported, positive),
+                                           ("outside", outside, outside_positive)):
+                for key, event in events.items():
+                    start, end, count = (event[field] for field in ("frame", "last_frame", "affected_frames"))
+                    witnessed = observed[key]
+                    absent = frames.keys() - witnessed
+                    # First is witnessed; last must also violate if observed.
+                    # Reserve one occurrence for an unobserved last frame.
+                    lower = len(witnessed) + (end not in frames)
+                    upper = end - start + 1 - sum(start <= i <= end for i in absent)
+                    if (any(not start <= i <= end for i in witnessed)
+                            or end in absent or not lower <= count <= upper):
+                        raise ValueError(f"inconsistent layout checkpoint {kind} frame coverage")
     return {"ok": receipt["complete"] and not remaining,
             "complete": receipt["complete"], "allow_overlap": allow_overlap,
             "failed": remaining, "accepted": accepted}
