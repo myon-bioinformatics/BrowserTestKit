@@ -1049,6 +1049,21 @@ def test_horizontal_scroll_observes_each_declared_descendant(checkpoint_page, di
     wide_within = {"canvas": page.locator("#wide").bounding_box()}
     wide_verdict = pa.evaluate_layout_checkpoint(wide_layout, within=wide_within, local_scroll=wide)
     assert wide_verdict["ok"] and wide_verdict["accepted"] == [], wide_verdict
+    # A finite offset alone is not evidence of a reachable position. Reuse
+    # both measured widths and every target, without another browser run.
+    for observed_layout, observed_scroll, observed_within in (
+            (layout, receipt, within), (wide_layout, wide, wide_within)):
+        original_scroll = deepcopy(observed_scroll)
+        limit = observed_scroll["extent"] - observed_scroll["width"] + 1
+        for value in (limit + 1, -limit - 1, 1e300, -1e300):
+            for index in range(-1, len(observed_scroll["targets"])):
+                forged = deepcopy(observed_scroll)
+                target = forged if index == -1 else forged["targets"][index]
+                target["offset"] = value
+                with pytest.raises(ValueError, match="inconsistent successful"):
+                    pa.evaluate_layout_checkpoint(observed_layout, within=observed_within,
+                                                  local_scroll=forged)
+        assert observed_scroll == original_scroll
     with pytest.raises(ValueError, match="inconsistent successful"):
         pa.evaluate_layout_checkpoint(wide_layout, within=wide_within,
                                       local_scroll={**wide, "moved": True})
