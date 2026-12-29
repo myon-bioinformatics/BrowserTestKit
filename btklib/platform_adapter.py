@@ -449,6 +449,17 @@ def layout_options(value) -> dict:
     if (not isinstance(selectors, (list, tuple)) or not selectors
             or not all(isinstance(s, str) and s.strip() for s in selectors) or len(set(selectors)) != len(selectors)):
         raise ValueError("layout needs distinct, nonempty CSS selectors")
+    # Failure events are keyed by the existing colon-joined pair label.
+    # Distinct pairs must never share a label, even with valid CSS pseudos.
+    # Reject an ambiguous plan before any sampling, without changing labels.
+    if any(":" in selector for selector in selectors):
+        reasons = set()
+        for i, left in enumerate(selectors):
+            for right in selectors[i + 1:]:
+                reason = left + ":" + right
+                if reason in reasons:
+                    raise ValueError("layout selectors produce ambiguous overlap reason: " + reason)
+                reasons.add(reason)
     targets = value.get("targets", selectors)
     if (not isinstance(targets, (list, tuple)) or not all(isinstance(s, str) and s in selectors for s in targets)
             or len(set(targets)) != len(targets)):

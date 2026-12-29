@@ -26,6 +26,22 @@ def test_checkpoint_rejects_invalid_selectors_before_using_browser(selectors):
         pa.layout_checkpoint(object(), selectors)
 
 
+@pytest.mark.parametrize("base", ["div", "#abc", "#日本語", "#α"])
+def test_checkpoint_rejects_ambiguous_overlap_labels_before_sampling(base):
+    # Both pairs concatenate to base + ":hover:focus"; all four are
+    # syntactically valid CSS selectors, not duplicate selector strings.
+    selectors = [base, "hover:focus", base + ":hover", "focus"]
+    with pytest.raises(ValueError, match="ambiguous overlap reason"):
+        pa.layout_checkpoint(object(), selectors, targets=[])
+    with pytest.raises(ValueError, match="ambiguous overlap reason"):
+        pa.layout_options({"selectors": selectors, "targets": []})
+    # Preserve colon-bearing identifiers and pseudo-classes when the
+    # ordered pair labels are distinct. No browser call is necessary.
+    for names in (selectors[:-1], list(reversed(selectors)),
+                  [base + ":hover", "#other:focus", "#third"]):
+        assert pa.layout_options(names)["selectors"] == names
+
+
 @pytest.mark.parametrize("duration", [0, -1, 60001, True, 1.5, "250"])
 def test_checkpoint_rejects_invalid_duration_before_using_browser(duration):
     with pytest.raises(ValueError):
