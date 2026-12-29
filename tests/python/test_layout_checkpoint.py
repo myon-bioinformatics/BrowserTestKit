@@ -705,6 +705,23 @@ def test_selected_overlap_pairs_do_not_waive_other_pairs_or_blocked_input(checkp
                   "last_elapsed_ms": 40}]):
             with pytest.raises(ValueError, match="inconsistent layout checkpoint event window"):
                 pa.evaluate_layout_checkpoint({**timed, "events": events}, allow_overlap=allow)
+    # The same observed geometry also constrains the reported maximum gap.
+    # Sparse known frames permit variable interior gaps, but not impossible ones.
+    sparse = {**left, "frame": 3, "affected_frames": 1, "elapsed_ms": 40}
+    for allow in (True, policy):
+        for events in (
+                [{**left, "elapsed_ms": 25}, right],
+                [{**left, "elapsed_ms": 23}, right],
+                [{**sparse, "elapsed_ms": 41, "last_elapsed_ms": 41},
+                 {**right, "elapsed_ms": 41}]):
+            with pytest.raises(ValueError, match="inconsistent layout checkpoint event window"):
+                pa.evaluate_layout_checkpoint({**timed, "events": events}, allow_overlap=allow)
+        with pytest.raises(ValueError, match="inconsistent layout checkpoint event window"):
+            pa.evaluate_layout_checkpoint({**timed, "max_frame_gap_ms": 20,
+                                           "events": [left, right]}, allow_overlap=allow)
+        for events in ([{**left, "elapsed_ms": 28}, right], [sparse, right]):
+            assert pa.evaluate_layout_checkpoint({**timed, "max_frame_gap_ms": 20,
+                                                  "events": events}, allow_overlap=allow)["ok"]
     assert receipt == original
     # The first pair remains geometrically correct, but the third declared
     # selector's same-frame evidence must not disappear behind that waiver.

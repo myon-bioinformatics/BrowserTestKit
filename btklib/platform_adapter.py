@@ -711,8 +711,16 @@ def evaluate_layout_checkpoint(receipt, *, allow_overlap=False, within=None, loc
                 if not math.isclose(frame_times.setdefault(index, timestamp), timestamp,
                                     rel_tol=0, abs_tol=1e-6):
                     raise ValueError("inconsistent layout checkpoint event window")
-        times = [frame_times[index] for index in sorted(frame_times)]
-        if any(a > b + 1e-6 for a, b in zip(times, times[1:])):
+        ordered = sorted(frame_times.items())
+        # Between two known frames, the elapsed span is split among exactly
+        # their index difference in gaps. No fixed frame rate is assumed.
+        max_span = max(first, trailing)
+        for (i, at), (j, later) in zip(ordered, ordered[1:]):
+            span = later - at
+            if span < -1e-6 or span / (j - i) > gap + 1e-6:
+                raise ValueError("inconsistent layout checkpoint event window")
+            max_span = max(max_span, span)
+        if gap > max_span + 1e-6:
             raise ValueError("inconsistent layout checkpoint event window")
     if "hit_regions" in receipt:
         layout_options({"selectors": receipt["selectors"], "targets": receipt.get("targets"),
