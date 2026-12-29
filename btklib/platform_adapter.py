@@ -639,7 +639,9 @@ def evaluate_layout_checkpoint(receipt, *, allow_overlap=False, within=None, loc
     require every selected box at both endpoints and each recorded event to fit.
     local_scroll can accept only horizontal viewport displacement with a successful
     horizontal_scroll_checkpoint of the same selectors and original geometry.
-    Both observations must be from the same unchanged page and scroll position;
+    Reached targets must retain their original vertical position and dimensions
+    within .5 CSS pixels. Both observations must be from the same unchanged
+    page and scroll position;
     this composes geometric evidence, not continuous ancestor clipping or input.
     """
     if type(allow_overlap) is not bool and not isinstance(allow_overlap, (list, tuple)):
@@ -848,7 +850,16 @@ def evaluate_layout_checkpoint(receipt, *, allow_overlap=False, within=None, loc
             viewport = rows[0]["viewport"]
             # The stationary proof must bind every retained frame, not only
             # endpoints or the first witness of a waivable outside event.
+            # A successful reach observation can describe a reflowed target.
+            # It proves stationary horizontal reach only if its vertical
+            # position and dimensions still match the original rectangle.
+            # Do not constrain x translation: RTL, sticky and transformed
+            # elements need not translate by exactly the scroll offset.
             scroll_valid = all(
+                all(abs(row["box"][k] - row["initial_box"][k]) <= .5
+                    for k in ("y", "width", "height"))
+                for row in rows
+            ) and all(
                 isinstance(boxes, list) and all(_positive_box(box) for box in boxes)
                 and [box.get("selector") for box in boxes] == receipt["selectors"]
                 and all(all(abs(box[k] - scroll_rows[box["selector"]]["initial_box"][k]) <= .5

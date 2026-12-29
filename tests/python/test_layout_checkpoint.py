@@ -1421,6 +1421,31 @@ def test_horizontal_scroll_observes_each_declared_descendant(checkpoint_page, di
     forged["targets"][0]["box"]["width"] = 0
     with pytest.raises(ValueError, match="inconsistent successful"):
         pa.evaluate_layout_checkpoint(layout, within=within, local_scroll=forged)
+    # Reaching a smaller or vertically displaced rectangle is not proof
+    # that the original stationary target can be reached. Reuse this receipt,
+    # preserving both containment tests and the original layout geometry.
+    for index in range(len(selectors)):
+        for key, delta in (("width", -1), ("height", -1), ("y", -1), ("y", 1)):
+            forged = deepcopy(receipt)
+            row = forged["targets"][index]
+            row["box"][key] += delta
+            assert pa.contains_box(row["wrapper"], row["box"])
+            assert pa.contains_box(row["viewport"], row["box"])
+            for policy in (False, True):
+                result = pa.evaluate_layout_checkpoint(layout, within=within,
+                                                       local_scroll=forged, allow_overlap=policy)
+                assert not result["ok"] and "local_scroll_unverified" in result["failed"]
+                assert not result["accepted"]
+        # Subpixel size/position drift within the stationary tolerance is legal.
+        for key, delta in (("width", -.25), ("height", -.25), ("y", .25)):
+            adjusted = deepcopy(receipt)
+            row = adjusted["targets"][index]
+            row["box"][key] += delta
+            assert pa.contains_box(row["wrapper"], row["box"])
+            assert pa.contains_box(row["viewport"], row["box"])
+            assert pa.evaluate_layout_checkpoint(layout, within=within,
+                                                 local_scroll=adjusted)["ok"]
+    assert (layout, receipt) == original
     # A successful flag cannot waive missing or contradictory scrollport geometry.
     for bounds in (None, {}, {"left": 10, "right": 11}, {"left": -10, "right": 310},
                    {"left": 0, "right": 330}, {"left": 10, "right": 10},
