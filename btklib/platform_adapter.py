@@ -390,6 +390,7 @@ FRAME_LAYOUT_JS = """cfg => new Promise((resolve, reject) => {
     const events = [...witnesses.values()];
     resolve({ok: complete && !events.length, complete, failed: [...witnesses.keys()],
       selectors: cfg.elements, targets: cfg.targets, duration_ms: cfg.duration_ms,
+      reference: cfg.reference, flutter_semantics: cfg.flutter_semantics,
       ...(cfg.hit_regions ? {hit_regions: cfg.hit_regions} : {}),
       frames: frame, elapsed_ms, sampled_ms: frame ? lastAt - firstAt : 0,
       first_frame_ms: frame ? firstAt - start : null, max_frame_gap_ms: maxGap,
@@ -619,9 +620,9 @@ def evaluate_layout_checkpoint(receipt, *, allow_overlap=False, within=None, loc
     still fail, including occlusion when hit testing is requested.
 
     expected_layout optionally binds the receipt's declared selectors, hit
-    targets, duration and hit regions to an independent layout_options plan.
-    It checks declarations, not authenticity or the unrecorded reference and
-    Flutter mode; plans requesting a reference or Flutter mode are unsupported.
+    targets, duration, hit regions, reference and Flutter mode to an independent
+    layout_options plan. Reference order is immaterial. It checks declarations,
+    not authenticity. Older receipts without reference and mode cannot be bound.
 
     within maps names to observed stationary screen-space container boxes:
     require every selected box at both endpoints and each recorded event to fit.
@@ -733,17 +734,25 @@ def evaluate_layout_checkpoint(receipt, *, allow_overlap=False, within=None, loc
         # when no custom regions were requested. Reuse the plan validator.
         if not isinstance(receipt.get("targets"), list):
             raise ValueError("layout checkpoint targets must be a list")
-        layout_options({"selectors": receipt["selectors"], "targets": receipt["targets"],
-                        "hit_regions": receipt.get("hit_regions", {})})
+        if expected_layout is None:
+            layout_options({"selectors": receipt["selectors"], "targets": receipt["targets"],
+                            "hit_regions": receipt.get("hit_regions", {})})
     if expected_layout is not None:
         expected = layout_options(expected_layout)
-        if expected["reference"] is not None or expected["flutter_semantics"]:
+        if not {"reference", "flutter_semantics"} <= receipt.keys():
             raise ValueError("expected_layout cannot bind an unrecorded reference or Flutter mode")
-        if (receipt["selectors"] != expected["selectors"]
-                or set(receipt["targets"]) != set(expected["targets"])
+        actual = layout_options({key: receipt[key] for key in
+                                 ("selectors", "targets", "duration_ms", "reference",
+                                  "flutter_semantics", "hit_regions") if key in receipt})
+        # Reference order is not used by the observer: each selector is unique.
+        if (actual["selectors"] != expected["selectors"]
+                or set(actual["targets"]) != set(expected["targets"])
                 or type(receipt.get("duration_ms")) is not int
-                or receipt["duration_ms"] != expected["duration_ms"]
-                or receipt.get("hit_regions", {}) != expected.get("hit_regions", {})):
+                or actual["duration_ms"] != expected["duration_ms"]
+                or actual.get("hit_regions", {}) != expected.get("hit_regions", {})
+                or actual["flutter_semantics"] != expected["flutter_semantics"]
+                or {box["selector"]: box for box in actual["reference"] or []}
+                   != {box["selector"]: box for box in expected["reference"] or []}):
             raise ValueError("layout checkpoint declarations differ from expected_layout")
     pairs = set()
     allow_all = allow_overlap is True
