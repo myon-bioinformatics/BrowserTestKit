@@ -954,8 +954,17 @@ def evaluate_layout_checkpoint(receipt, *, allow_overlap=False, within=None, loc
                     raise ValueError("inconsistent layout checkpoint overlap witness order")
                 reported[frozenset((a, b))] = event
             positive = {pair: set() for pair in reported}
+            outside = {event['reason']: event for event in receipt['events']
+                       if event['reason'].startswith('outside:')}
             for index, boxes in dict(observations).items():
                 for i, a in enumerate(boxes):
+                    # The stationary scroll policy already binds both observations
+                    # to the same unchanged page. Missing outside events cannot
+                    # silently turn horizontal or vertical escape into a pass.
+                    if scroll_valid and not contains_box(scroll_rows[a['selector']]['viewport'], a):
+                        event = outside.get('outside:' + a['selector'])
+                        if event is None or not event['frame'] <= index <= event['last_frame']:
+                            raise ValueError('passing layout has unreported outside geometry')
                     for b in boxes[i + 1:]:
                         intersection = _box_intersection(a, b)
                         if intersection["width"] > .5 and intersection["height"] > .5:
