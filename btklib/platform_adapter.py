@@ -994,7 +994,7 @@ def layout(page, config: dict) -> dict:
 def click_check(page, config: dict, touch: bool) -> dict:
     click = config['click']
     target, observed = page.locator(click['target']), page.locator(click['observe'])
-    before = observed.inner_text() if click['attribute'] == 'textContent' else observed.get_attribute(click['attribute'])
+    before = observed.text_content() if click['attribute'] == 'textContent' else observed.get_attribute(click['attribute'])
     box = target.bounding_box()
     viewport = page.viewport_size or page.evaluate("() => ({width: innerWidth, height: innerHeight})")
     try:
@@ -1010,7 +1010,7 @@ def click_check(page, config: dict, touch: bool) -> dict:
                                arg=click, timeout=3000)
     except TimeoutError:
         pass
-    after = observed.inner_text() if click['attribute'] == 'textContent' else observed.get_attribute(click['attribute'])
+    after = observed.text_content() if click['attribute'] == 'textContent' else observed.get_attribute(click['attribute'])
     return {'ok': before == click['before'] and after == click['after'], 'count': int(after == click['after']),
             'before': before, 'after': after, 'input': 'touch' if touch else 'mouse', 'point': [x, y]}
 
