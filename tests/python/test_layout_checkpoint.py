@@ -181,6 +181,12 @@ def test_descendants_are_valid_hits_and_completed_window_is_recorded(checkpoint_
         assert result["sampled_ms"] > 0 and result["max_frame_gap_ms"] > 0
     assert result["boxes"][0] == BOX
     assert pa.evaluate_layout_checkpoint(result)["ok"]
+    # A real native receipt must retain the target declaration even without
+    # a custom hit region; evaluate the same observation without recapture.
+    for altered in ({key: value for key, value in result.items() if key != "targets"},
+                    {**result, "targets": ["#undeclared"]}):
+        with pytest.raises(ValueError, match="targets"):
+            pa.evaluate_layout_checkpoint(altered)
     for field in ("duration_ms", "elapsed_ms", "sampled_ms", "first_frame_ms", "max_frame_gap_ms"):
         altered = {key: value for key, value in result.items() if key != field}
         with pytest.raises(ValueError, match="inconsistent layout checkpoint sampling window"):
@@ -601,6 +607,32 @@ def test_native_sampling_window_requires_complete_consistent_timing():
         assert pa.evaluate_layout_checkpoint({**receipt, **timing})["ok"]
     with pytest.raises(ValueError, match="inconsistent layout checkpoint sampling window"):
         pa.evaluate_layout_checkpoint({**receipt, "frames": 2, "max_frame_gap_ms": 31})
+
+
+def test_native_layout_targets_use_the_declared_plan_contract():
+    from copy import deepcopy
+
+    for selectors in (["#a", "#b"], ["#実行", "#確認"], ['[data-key="a:b"]', "#β"]):
+        a, b = selectors
+        boxes = [{**BOX, "selector": selector} for selector in selectors]
+        receipt = {"selectors": selectors, "targets": [a, b], "frames": 3,
+                   "boxes": boxes, "final_boxes": boxes, "complete": True,
+                   "ok": True, "failed": [], "events": [], "overlaps": [],
+                   "occlusions": [], "shifts": [], "unmatched": [],
+                   "duration_ms": 32, "elapsed_ms": 42, "sampled_ms": 32,
+                   "first_frame_ms": 8, "max_frame_gap_ms": 16}
+        original = deepcopy(receipt)
+        for targets in ([], [a], [b], [a, b], [b, a]):
+            assert pa.evaluate_layout_checkpoint({**receipt, "targets": targets})["ok"]
+        missing = {key: value for key, value in receipt.items() if key != "targets"}
+        malformed = [missing, *({**receipt, "targets": value} for value in
+                     (None, a, {}, True, [1], [""], ["#undeclared"], [a, a],
+                      (a,), [a, "#undeclared"]))]
+        for altered in malformed:
+            for allow in (False, True):
+                with pytest.raises(ValueError, match="targets"):
+                    pa.evaluate_layout_checkpoint(altered, allow_overlap=allow)
+        assert receipt == original
 
 
 def test_overlap_policy_never_passes_incomplete_or_inconsistent_receipts():
