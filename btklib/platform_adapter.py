@@ -906,6 +906,16 @@ def evaluate_layout_checkpoint(receipt, *, allow_overlap=False, within=None, loc
                        for box in boxes for key in ("x", "y", "width", "height")):
                     raise ValueError("passing layout has unreported reference shift")
         if native:
+            # One producer frame has one geometry, even when multiple failure
+            # events retain that frame. Compare only the observed coordinates.
+            frames = {}
+            for index, boxes in ((1, receipt["boxes"]),
+                                 (receipt["frames"], receipt["final_boxes"]),
+                                 *((event["frame"], event["boxes"]) for event in receipt["events"])):
+                geometry = tuple(tuple(box[key] for key in ("x", "y", "width", "height"))
+                                 for box in boxes)
+                if frames.setdefault(index, geometry) != geometry:
+                    raise ValueError("inconsistent layout checkpoint frame geometry")
             # A permitted pair needs an actual witness; removing its event
             # and aggregate must not conceal overlap in retained geometry.
             reported = {frozenset(w["selectors"]) for event in receipt["events"]

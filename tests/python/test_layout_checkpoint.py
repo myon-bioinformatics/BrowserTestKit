@@ -910,6 +910,23 @@ def test_selected_overlap_pairs_do_not_waive_other_pairs_or_blocked_input(checkp
             assert pa.evaluate_layout_checkpoint({**timed, "max_frame_gap_ms": 20,
                                                   "events": events}, allow_overlap=allow)["ok"]
     assert receipt == original
+    # Different recorded frames may have distinct subpixel geometry, but
+    # an event and either endpoint (or another event) at the same frame cannot.
+    changed_boxes = [{**box, "x": box["x"] + .25} if box["selector"] == "#c" else box
+                     for box in left["boxes"]]
+    changed_left = {**left, "boxes": changed_boxes}
+    for allow in (True, policy):
+        assert pa.evaluate_layout_checkpoint({**timed, "events": [changed_left, right]},
+                                             allow_overlap=allow)["ok"]
+        for event in (
+                {**changed_left, "frame": 1, "elapsed_ms": 8},
+                {**changed_left, "frame": 3, "elapsed_ms": 40, "affected_frames": 1},
+                {**changed_left, "frame": 5, "last_frame": 5, "elapsed_ms": 72,
+                 "last_elapsed_ms": 72, "affected_frames": 1}):
+            with pytest.raises(ValueError, match="inconsistent layout checkpoint frame geometry"):
+                pa.evaluate_layout_checkpoint({**timed, "events": [event, right]},
+                                              allow_overlap=allow)
+    assert receipt == original
     # The first pair remains geometrically correct, but the third declared
     # selector's same-frame evidence must not disappear behind that waiver.
     event = next(e for e in receipt["events"] if e["reason"] == "overlap:#a:#b")
