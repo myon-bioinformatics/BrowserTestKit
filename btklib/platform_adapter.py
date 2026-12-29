@@ -905,6 +905,20 @@ def evaluate_layout_checkpoint(receipt, *, allow_overlap=False, within=None, loc
                 if any(abs(box[key] - baseline[box["selector"]][key]) > 1
                        for box in boxes for key in ("x", "y", "width", "height")):
                     raise ValueError("passing layout has unreported reference shift")
+        if native:
+            # A permitted pair needs an actual witness; removing its event
+            # and aggregate must not conceal overlap in retained geometry.
+            reported = {frozenset(w["selectors"]) for event in receipt["events"]
+                        if event["reason"].startswith("overlap:") for w in event["overlaps"]}
+            for boxes in (receipt["boxes"], receipt["final_boxes"],
+                          *(event["boxes"] for event in receipt["events"])):
+                for i, a in enumerate(boxes):
+                    for b in boxes[i + 1:]:
+                        if frozenset((a["selector"], b["selector"])) in reported:
+                            continue
+                        intersection = _box_intersection(a, b)
+                        if intersection["width"] > .5 and intersection["height"] > .5:
+                            raise ValueError("passing layout has unreported overlap")
     return {"ok": receipt["complete"] and not remaining,
             "complete": receipt["complete"], "allow_overlap": allow_overlap,
             "failed": remaining, "accepted": accepted}
