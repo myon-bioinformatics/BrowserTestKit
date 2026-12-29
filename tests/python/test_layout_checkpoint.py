@@ -264,7 +264,12 @@ def test_explicit_targets_allow_noninteractive_geometry_and_flutter_forwarding(c
     chosen = pa.layout_checkpoint(page, ["#a", "#b"], targets=["#b"], duration_ms=16)
     assert chosen["ok"] and chosen["targets"] == ["#b"] and len(chosen["boxes"]) == 2
     assert pa.layout_checkpoint(page, ["#a"], targets=[], duration_ms=16)["ok"]
-    assert pa.layout_checkpoint(page, ["#a"], flutter_semantics=True, duration_ms=16)["ok"]
+    flutter = pa.layout_checkpoint(page, ["#a"], flutter_semantics=True, duration_ms=16)
+    assert flutter["ok"]
+    plan = {"selectors": ["#a"], "duration_ms": 16}
+    assert pa.evaluate_layout_checkpoint(flutter, expected_layout={**plan, "flutter_semantics": True})["ok"]
+    with pytest.raises(ValueError, match="differ from expected_layout"):
+        pa.evaluate_layout_checkpoint(flutter, expected_layout=plan)
 
 
 @pytest.mark.browser
@@ -350,7 +355,14 @@ def test_reference_geometry_retains_one_pixel_tolerance(checkpoint_page):
     # A full checkpoint can be reused when inspecting only a subset of its selectors.
     baseline = pa.layout_checkpoint(page, ["#a", "#b"], duration_ms=16)["boxes"]
     page.locator("#a").evaluate("e => e.style.left = '81px'")
-    assert pa.layout_checkpoint(page, ["#a"], reference=baseline, duration_ms=16)["ok"]
+    receipt = pa.layout_checkpoint(page, ["#a"], reference=baseline, duration_ms=16)
+    assert receipt["ok"]
+    plan = {"selectors": ["#a"], "duration_ms": 16, "reference": baseline}
+    assert pa.evaluate_layout_checkpoint(receipt, expected_layout=plan)["ok"]
+    assert pa.evaluate_layout_checkpoint(receipt, expected_layout={**plan, "reference": baseline[::-1]})["ok"]
+    for reference in (None, [{**baseline[0], "x": 81}, *baseline[1:]]):
+        with pytest.raises(ValueError, match="differ from expected_layout"):
+            pa.evaluate_layout_checkpoint(receipt, expected_layout={**plan, "reference": reference})
     page.locator("#a").evaluate("e => e.style.left = '82px'")
     shifted = pa.layout_checkpoint(page, ["#a"], reference=baseline, duration_ms=16)
     assert shifted["failed"] == ["shift:#a"]
@@ -650,6 +662,7 @@ def test_expected_layout_rejects_valid_looking_substitutions():
                 "hit_regions": {a: [0, 0, .5, 1]}}
         boxes = [{**BOX, "selector": a}, {**BOX, "selector": b, "x": BOX["x"] + BOX["width"] + 1}]
         receipt = {**plan, "frames": 3, "boxes": boxes, "final_boxes": boxes,
+                   "reference": None, "flutter_semantics": False,
                    "complete": True, "ok": True, "failed": [], "events": [],
                    "overlaps": [], "occlusions": [], "shifts": [], "unmatched": [],
                    "elapsed_ms": 42, "sampled_ms": 32, "first_frame_ms": 8,
@@ -672,8 +685,16 @@ def test_expected_layout_rejects_valid_looking_substitutions():
                 with pytest.raises(ValueError, match="differ from expected_layout"):
                     pa.evaluate_layout_checkpoint(candidate, allow_overlap=allow, expected_layout=plan)
         for extra in ({"reference": boxes}, {"flutter_semantics": True, "hit_regions": {}}):
-            with pytest.raises(ValueError, match="unrecorded reference or Flutter mode"):
+            with pytest.raises(ValueError, match="differ from expected_layout"):
                 pa.evaluate_layout_checkpoint(receipt, expected_layout={**plan, **extra})
+        for key in ("reference", "flutter_semantics"):
+            missing = {k: v for k, v in receipt.items() if k != key}
+            with pytest.raises(ValueError, match="unrecorded reference or Flutter mode"):
+                pa.evaluate_layout_checkpoint(missing, expected_layout=plan)
+        for extra in ({"reference": []}, {"flutter_semantics": 0},
+                      {"flutter_semantics": True}):
+            with pytest.raises(ValueError):
+                pa.evaluate_layout_checkpoint({**receipt, **extra}, expected_layout=plan)
         assert receipt == original
 
 
