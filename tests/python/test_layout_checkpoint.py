@@ -1343,6 +1343,25 @@ def test_horizontal_scroll_observes_each_declared_descendant(checkpoint_page, di
         forged["targets"][0]["wrapper"][key] += 100
         with pytest.raises(ValueError, match="inconsistent successful"):
             pa.evaluate_layout_checkpoint(layout, within=within, local_scroll=forged)
+    # The stationary observer has a single screen-space viewport. Moving its
+    # origin or changing one target's viewport can preserve containment while
+    # contradicting the observation contract.
+    for axis, extent in (("x", "width"), ("y", "height")):
+        forged = deepcopy(receipt)
+        for row in forged["targets"]:
+            row["viewport"][axis] -= 1
+            row["viewport"][extent] += 1
+            assert pa.contains_box(row["viewport"], row["box"])
+        with pytest.raises(ValueError, match="inconsistent successful"):
+            pa.evaluate_layout_checkpoint(layout, within=within, local_scroll=forged)
+    for index in range(len(selectors)):
+        for extent in ("width", "height"):
+            forged = deepcopy(receipt)
+            row = forged["targets"][index]
+            row["viewport"][extent] += 1
+            assert pa.contains_box(row["viewport"], row["box"])
+            with pytest.raises(ValueError, match="inconsistent successful"):
+                pa.evaluate_layout_checkpoint(layout, within=within, local_scroll=forged)
     # Mutate only existing observations: unrepresentable numbers must raise the
     # receipt contract's ValueError, not overflow in math.isfinite. A successful
     # target observation must also contain its measured finite scroll offset.

@@ -823,7 +823,11 @@ def evaluate_layout_checkpoint(receipt, *, allow_overlap=False, within=None, loc
                            or row["wrapper"]["x"] < bounds["left"] - .5
                            or row["wrapper"]["x"] + row["wrapper"]["width"] > bounds["right"] + .5
                            or row["wrapper"]["width"] != local_scroll["width"]
-                           or row["wrapper"]["height"] != local_scroll["height"] for row in rows)):
+                           or row["wrapper"]["height"] != local_scroll["height"]
+                           # The stationary observer records one viewport at (0, 0).
+                           # Per-target substitutions must not widen or shift that viewport.
+                           or row["viewport"]["x"] != 0 or row["viewport"]["y"] != 0
+                           or row["viewport"] != rows[0]["viewport"] for row in rows)):
                 raise ValueError("inconsistent successful local scroll receipt")
             # scrollWidth/clientWidth are rounded CSS pixels. Allow one pixel
             # for rounding, and either sign for LTR/RTL scroll coordinates.
