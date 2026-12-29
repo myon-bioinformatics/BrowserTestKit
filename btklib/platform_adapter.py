@@ -265,6 +265,8 @@ def _scroll_target_failures(row):
     failed = []
     if row.get("visible") is not True:
         failed.append("invisible")
+    if not _finite_number(row.get("offset")):
+        failed.append("invalid_offset")
     if not _positive_box(row.get("initial_box")):
         failed.append("invalid_initial_box")
     if not contains_box(row.get("wrapper"), row.get("box")):
@@ -731,16 +733,14 @@ def evaluate_layout_checkpoint(receipt, *, allow_overlap=False, within=None, loc
             # Recheck the actual witness rather than trusting an ok flag.
             bounds = local_scroll.get("bounds")
             if (not isinstance(bounds, dict)
-                    or not all(type(bounds.get(key)) in (int, float) and math.isfinite(bounds[key])
-                               for key in ("left", "right"))
+                    or not all(_finite_number(bounds.get(key)) for key in ("left", "right"))
                     or bounds["right"] <= bounds["left"]
                     or local_scroll.get("failed") != [] or local_scroll.get("restored") is not True
                     or local_scroll.get("visible") is not True
                     or local_scroll.get("overflow") not in ("auto", "scroll")
                     or local_scroll.get("overflow_y") not in ("auto", "scroll", "visible", "hidden", "clip")
                     or type(local_scroll.get("moved")) is not bool
-                    or not all(type(local_scroll.get(key)) in (int, float)
-                               and math.isfinite(local_scroll[key])
+                    or not all(_finite_number(local_scroll.get(key))
                                for key in ("width", "extent", "documentWidth", "viewport", "offset",
                                            "height", "vertical_extent"))
                     or local_scroll["height"] <= 0
