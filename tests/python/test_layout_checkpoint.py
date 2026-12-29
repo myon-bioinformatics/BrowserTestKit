@@ -1167,6 +1167,62 @@ def test_html_vertical_clipping_is_not_waived_by_overlap_policy(checkpoint_page,
         assert result["ok"] == (not expected) and result["failed"] == expected, result
 
 
+def test_native_outside_event_frame_coverage_reuses_known_geometry():
+    from copy import deepcopy
+
+    for a, b in (("#a", "#b"), ("#実行", "#確認"), ('[data-key="a:b"]', "#β")):
+        first = {"selector": a, "x": 250, "y": 20, "width": 90, "height": 30}
+        second = {"selector": b, "x": 230.25, "y": 120, "width": 90, "height": 30}
+        initial = [first, second]
+        outside = [first, {**second, "x": 230.75}]
+        viewport = {"x": 0, "y": 0, "width": 320, "height": 400}
+        wrapper = {**viewport, "height": 300}
+        scroll = {"ok": True, "failed": [], "restored": True, "visible": True,
+                  "width": 320, "extent": 900, "height": 300, "vertical_extent": 300,
+                  "documentWidth": 320, "viewport": 320, "offset": 0, "moved": True,
+                  "overflow": "auto", "overflow_y": "auto", "bounds": {"left": 0, "right": 320},
+                  "targets": [{"selector": box["selector"], "count": 1, "visible": True,
+                               "initial_box": box, "box": {**box, "x": 100},
+                               "wrapper": wrapper, "viewport": viewport,
+                               "offset": box["x"] - 100, "failed": []}
+                              for box in initial]}
+        within = {"canvas": {"x": 0, "y": 0, "width": 900, "height": 400}}
+        reasons = ["outside:" + selector for selector in (a, b)]
+        left = {"reason": reasons[0], "frame": 1, "last_frame": 5,
+                "elapsed_ms": 8, "last_elapsed_ms": 72, "affected_frames": 3,
+                "boxes": initial, "overlaps": [], "occlusions": [], "shifts": [], "unmatched": []}
+        right = {**left, "reason": reasons[1], "frame": 3, "elapsed_ms": 40,
+                 "affected_frames": 2, "boxes": outside}
+        receipt = {"selectors": [a, b], "targets": [], "duration_ms": 64,
+                   "frames": 5, "boxes": initial, "final_boxes": outside,
+                   "reference": None, "flutter_semantics": False,
+                   "complete": True, "ok": False, "failed": reasons,
+                   "events": [left, right], "overlaps": [], "occlusions": [],
+                   "shifts": [], "unmatched": [],
+                   "elapsed_ms": 74, "sampled_ms": 64, "first_frame_ms": 8,
+                   "max_frame_gap_ms": 16}
+        original = deepcopy((receipt, scroll))
+        # Frames 1, 3 and 5 are known; frames 2 and 4 remain unknown.
+        for count_a in (3, 4, 5):
+            for count_b in (2, 3):
+                valid = {**receipt, "events": [{**left, "affected_frames": count_a},
+                                               {**right, "affected_frames": count_b}]}
+                assert pa.evaluate_layout_checkpoint(valid, within=within, local_scroll=scroll)["ok"]
+        # A count of two cannot explain the three retained outside observations.
+        altered = {**receipt, "events": [{**left, "affected_frames": 2}, right]}
+        with pytest.raises(ValueError, match="outside frame coverage"):
+            pa.evaluate_layout_checkpoint(altered, within=within, local_scroll=scroll)
+        # A half-pixel return inside the viewport at the last frame is legitimate.
+        recovered = {**receipt, "final_boxes": initial,
+                     "events": [left, {**right, "last_frame": 4, "last_elapsed_ms": 56}]}
+        assert pa.evaluate_layout_checkpoint(recovered, within=within, local_scroll=scroll)["ok"]
+        # Claiming an outside occurrence at that observed inside frame is not.
+        with pytest.raises(ValueError, match="outside frame coverage"):
+            pa.evaluate_layout_checkpoint({**receipt, "final_boxes": initial},
+                                          within=within, local_scroll=scroll)
+        assert (receipt, scroll) == original
+
+
 def test_horizontal_scroll_requires_boolean():
     with pytest.raises(ValueError, match="require_scroll"):
         pa.horizontal_scroll_checkpoint(object(), require_scroll=1)
