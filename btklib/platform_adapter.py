@@ -722,9 +722,13 @@ def evaluate_layout_checkpoint(receipt, *, allow_overlap=False, within=None, loc
             max_span = max(max_span, span)
         if gap > max_span + 1e-6:
             raise ValueError("inconsistent layout checkpoint event window")
-    if "hit_regions" in receipt:
-        layout_options({"selectors": receipt["selectors"], "targets": receipt.get("targets"),
-                        "hit_regions": receipt["hit_regions"]})
+    if (native and receipt["complete"]) or "hit_regions" in receipt:
+        # Native receipts always declare the actual hit-test targets, even
+        # when no custom regions were requested. Reuse the plan validator.
+        if not isinstance(receipt.get("targets"), list):
+            raise ValueError("layout checkpoint targets must be a list")
+        layout_options({"selectors": receipt["selectors"], "targets": receipt["targets"],
+                        "hit_regions": receipt.get("hit_regions", {})})
     pairs = set()
     allow_all = allow_overlap is True
     if type(allow_overlap) is not bool:
