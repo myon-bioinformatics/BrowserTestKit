@@ -1315,6 +1315,18 @@ def test_horizontal_scroll_observes_each_declared_descendant(checkpoint_page, di
     assert verdict["ok"] and verdict["accepted"], verdict
     assert all(reason.startswith("outside:") for reason in verdict["accepted"])
     assert (layout, receipt) == original
+    # Keep every measured box and the successful scroll observation, but
+    # remove one outside event and its summary. The viewport still witnesses
+    # the escape, so the missing event cannot turn into an ordinary pass.
+    for reason in verdict['accepted']:
+        forged_layout = deepcopy(layout)
+        forged_layout['events'] = [event for event in forged_layout['events']
+                                   if event['reason'] != reason]
+        forged_layout['failed'].remove(reason)
+        forged_layout['ok'] = not forged_layout['failed']
+        with pytest.raises(ValueError, match='unreported outside geometry'):
+            pa.evaluate_layout_checkpoint(forged_layout, within=within, local_scroll=receipt)
+    assert (layout, receipt) == original
     too_small = {"canvas": local.bounding_box()}
     assert not pa.evaluate_layout_checkpoint(layout, within=too_small, local_scroll=receipt)["ok"]
     stale = deepcopy(receipt)
