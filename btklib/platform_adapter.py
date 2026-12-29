@@ -759,6 +759,12 @@ def evaluate_layout_checkpoint(receipt, *, allow_overlap=False, within=None, loc
                            or row["wrapper"]["width"] != local_scroll["width"]
                            or row["wrapper"]["height"] != local_scroll["height"] for row in rows)):
                 raise ValueError("inconsistent successful local scroll receipt")
+            # scrollWidth/clientWidth are rounded CSS pixels. Allow one pixel
+            # for rounding, and either sign for LTR/RTL scroll coordinates.
+            max_offset = local_scroll["extent"] - local_scroll["width"] + 1
+            if (abs(local_scroll["offset"]) > max_offset
+                    or any(abs(row["offset"]) > max_offset for row in rows)):
+                raise ValueError("inconsistent successful local scroll receipt")
             scroll_moved = local_scroll["moved"]
             scroll_rows = {row["selector"]: row for row in rows}
             scroll_valid = all(
