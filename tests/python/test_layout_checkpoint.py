@@ -1362,6 +1362,24 @@ def test_horizontal_scroll_observes_each_declared_descendant(checkpoint_page, di
             assert pa.contains_box(row["viewport"], row["box"])
             with pytest.raises(ValueError, match="inconsistent successful"):
                 pa.evaluate_layout_checkpoint(layout, within=within, local_scroll=forged)
+    # CSSOM client/scroll sizes and innerWidth/innerHeight are integral,
+    # unlike DOMRects and scrollLeft. These mutations preserve containment.
+    for key, value in (("documentWidth", -1),
+                       ("documentWidth", receipt["documentWidth"] - .25),
+                       ("extent", receipt["extent"] + .25),
+                       ("vertical_extent", receipt["vertical_extent"] + .25),
+                       ("viewport", receipt["viewport"] + .25)):
+        forged = deepcopy(receipt)
+        forged[key] = value
+        with pytest.raises(ValueError, match="inconsistent successful"):
+            pa.evaluate_layout_checkpoint(layout, within=within, local_scroll=forged)
+    for dim in ("width", "height"):
+        forged = deepcopy(receipt)
+        for row in forged["targets"]:
+            row["viewport"][dim] += .25
+            assert pa.contains_box(row["viewport"], row["box"])
+        with pytest.raises(ValueError, match="inconsistent successful"):
+            pa.evaluate_layout_checkpoint(layout, within=within, local_scroll=forged)
     # Mutate only existing observations: unrepresentable numbers must raise the
     # receipt contract's ValueError, not overflow in math.isfinite. A successful
     # target observation must also contain its measured finite scroll offset.
