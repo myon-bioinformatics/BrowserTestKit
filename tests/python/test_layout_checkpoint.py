@@ -712,6 +712,51 @@ def test_native_layout_requires_reported_overlap_in_observed_boxes():
                 assert receipt == original
 
 
+def test_native_overlap_event_frame_coverage_reuses_known_geometry():
+    from copy import deepcopy
+
+    for a, b in (("#a", "#b"), ("#実行", "#確認"), ('[data-key="a:b"]', "#β")):
+        first = {**BOX, "selector": a}
+        second = {**BOX, "selector": b, "x": BOX["x"] + BOX["width"] - .75}
+        boxes = [first, second]
+        separate = [first, {**second, "x": second["x"] + .5}]
+        witness = {"selectors": [a, b], **pa._box_intersection(first, second)}
+        reason = "overlap:" + ":".join((a, b))
+        event = {"reason": reason, "frame": 1, "last_frame": 5,
+                 "elapsed_ms": 8, "last_elapsed_ms": 72, "affected_frames": 5,
+                 "boxes": boxes, "overlaps": [witness], "occlusions": [],
+                 "shifts": [], "unmatched": []}
+        receipt = {"selectors": [a, b], "targets": [], "duration_ms": 64,
+                   "frames": 5, "boxes": boxes, "final_boxes": boxes,
+                   "reference": None, "flutter_semantics": False,
+                   "complete": True, "ok": False, "failed": [reason],
+                   "events": [event], "overlaps": [witness],
+                   "occlusions": [], "shifts": [], "unmatched": [],
+                   "elapsed_ms": 74, "sampled_ms": 64, "first_frame_ms": 8,
+                   "max_frame_gap_ms": 16}
+        original = deepcopy(receipt)
+        for allow in (True, [(b, a)]):
+            # The unobserved middle frames need not have overlapped.
+            for count in (2, 3, 4, 5):
+                accepted = {**receipt, "events": [{**event, "affected_frames": count}]}
+                assert pa.evaluate_layout_checkpoint(accepted, allow_overlap=allow)["ok"]
+            # A shortened span cannot hide overlap in the retained final frame.
+            for end, count in ((1, 1), (2, 2), (4, 2)):
+                altered = {**receipt, "events": [{**event, "last_frame": end,
+                            "last_elapsed_ms": 8 + (end - 1) * 16, "affected_frames": count}]}
+                with pytest.raises(ValueError, match="overlap frame coverage"):
+                    pa.evaluate_layout_checkpoint(altered, allow_overlap=allow)
+            # The final frame can legitimately recover before sampling ends.
+            recovered = {**receipt, "final_boxes": separate,
+                         "events": [{**event, "last_frame": 4,
+                                     "last_elapsed_ms": 56, "affected_frames": 2}]}
+            assert pa.evaluate_layout_checkpoint(recovered, allow_overlap=allow)["ok"]
+            # But a last-frame witness cannot claim overlap in known separated geometry.
+            with pytest.raises(ValueError, match="overlap frame coverage"):
+                pa.evaluate_layout_checkpoint({**receipt, "final_boxes": separate}, allow_overlap=allow)
+        assert receipt == original
+
+
 def test_expected_layout_rejects_valid_looking_substitutions():
     from copy import deepcopy
 
