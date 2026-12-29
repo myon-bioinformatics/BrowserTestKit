@@ -754,6 +754,34 @@ def test_native_overlap_event_frame_coverage_reuses_known_geometry():
             # But a last-frame witness cannot claim overlap in known separated geometry.
             with pytest.raises(ValueError, match="overlap frame coverage"):
                 pa.evaluate_layout_checkpoint({**receipt, "final_boxes": separate}, allow_overlap=allow)
+        # The observer emits one witness per pair in declaration order.
+        # Reverse acceptance-policy order is valid, reverse evidence order is not.
+        reverse = {**witness, "selectors": [b, a]}
+        reversed_event = {**event, "reason": "overlap:" + ":".join((b, a)),
+                          "overlaps": [reverse]}
+        shortened = {**event, "last_frame": 2, "last_elapsed_ms": 24,
+                     "affected_frames": 2}
+        for allow in (True, [(b, a)]):
+            for events, message in (
+                ([reversed_event], "witness order"),
+                ([shortened, reversed_event], "witness order"),
+                ([{**event, "overlaps": [witness, witness]}], "witness cardinality"),
+            ):
+                altered = {**receipt, "events": events,
+                           "failed": [e["reason"] for e in events],
+                           "overlaps": [w for e in events for w in e["overlaps"]]}
+                with pytest.raises(ValueError, match=message):
+                    pa.evaluate_layout_checkpoint(altered, allow_overlap=allow)
+            # A genuinely reversed declaration changes both the producer's
+            # box order and pair label, so remains a valid independent plan.
+            reversed_boxes = boxes[::-1]
+            renamed = {**receipt, "selectors": [b, a], "boxes": reversed_boxes,
+                       "final_boxes": reversed_boxes,
+                       "events": [{**reversed_event, "boxes": reversed_boxes}],
+                       "failed": [reversed_event["reason"]], "overlaps": [reverse]}
+            plan = {"selectors": [b, a], "targets": [], "duration_ms": 64}
+            assert pa.evaluate_layout_checkpoint(renamed, expected_layout=plan,
+                                                 allow_overlap=allow)["ok"]
         assert receipt == original
 
 

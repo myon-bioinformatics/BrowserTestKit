@@ -930,8 +930,19 @@ def evaluate_layout_checkpoint(receipt, *, allow_overlap=False, within=None, loc
                     raise ValueError("inconsistent layout checkpoint frame geometry")
             # Count each retained frame once, even if several events share it.
             # Unknown interior frames can still contain unobserved overlaps.
-            reported = {frozenset(w["selectors"]): event for event in receipt["events"]
-                        if event["reason"].startswith("overlap:") for w in event["overlaps"]}
+            positions = {selector: i for i, selector in enumerate(receipt["selectors"])}
+            reported = {}
+            for event in receipt["events"]:
+                if not event["reason"].startswith("overlap:"):
+                    continue
+                # The producer emits exactly one witness per ordered pair.
+                # Reversing a pair must not overwrite its original frame window.
+                if len(event["overlaps"]) != 1:
+                    raise ValueError("inconsistent layout checkpoint overlap witness cardinality")
+                a, b = event["overlaps"][0]["selectors"]
+                if positions[a] >= positions[b]:
+                    raise ValueError("inconsistent layout checkpoint overlap witness order")
+                reported[frozenset((a, b))] = event
             positive = {pair: set() for pair in reported}
             for index, boxes in dict(observations).items():
                 for i, a in enumerate(boxes):
