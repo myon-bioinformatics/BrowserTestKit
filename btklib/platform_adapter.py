@@ -920,26 +920,39 @@ def evaluate_layout_checkpoint(receipt, *, allow_overlap=False, within=None, loc
             # One producer frame has one geometry, even when multiple failure
             # events retain that frame. Compare only the observed coordinates.
             frames = {}
-            for index, boxes in ((1, receipt["boxes"]),
-                                 (receipt["frames"], receipt["final_boxes"]),
-                                 *((event["frame"], event["boxes"]) for event in receipt["events"])):
+            observations = ((1, receipt["boxes"]),
+                            (receipt["frames"], receipt["final_boxes"]),
+                            *((event["frame"], event["boxes"]) for event in receipt["events"]))
+            for index, boxes in observations:
                 geometry = tuple(tuple(box[key] for key in ("x", "y", "width", "height"))
                                  for box in boxes)
                 if frames.setdefault(index, geometry) != geometry:
                     raise ValueError("inconsistent layout checkpoint frame geometry")
-            # A permitted pair needs an actual witness; removing its event
-            # and aggregate must not conceal overlap in retained geometry.
-            reported = {frozenset(w["selectors"]) for event in receipt["events"]
+            # Count each retained frame once, even if several events share it.
+            # Unknown interior frames can still contain unobserved overlaps.
+            reported = {frozenset(w["selectors"]): event for event in receipt["events"]
                         if event["reason"].startswith("overlap:") for w in event["overlaps"]}
-            for boxes in (receipt["boxes"], receipt["final_boxes"],
-                          *(event["boxes"] for event in receipt["events"])):
+            positive = {pair: set() for pair in reported}
+            for index, boxes in dict(observations).items():
                 for i, a in enumerate(boxes):
                     for b in boxes[i + 1:]:
-                        if frozenset((a["selector"], b["selector"])) in reported:
-                            continue
                         intersection = _box_intersection(a, b)
                         if intersection["width"] > .5 and intersection["height"] > .5:
-                            raise ValueError("passing layout has unreported overlap")
+                            pair = frozenset((a["selector"], b["selector"]))
+                            if pair not in reported:
+                                raise ValueError("passing layout has unreported overlap")
+                            positive[pair].add(index)
+            for pair, event in reported.items():
+                start, end, count = (event[key] for key in ("frame", "last_frame", "affected_frames"))
+                witnessed = positive[pair]
+                absent = frames.keys() - witnessed
+                # First is witnessed; last must also overlap if observed.
+                # Reserve one occurrence for an unobserved last frame.
+                lower = len(witnessed) + (end not in frames)
+                upper = end - start + 1 - sum(start <= i <= end for i in absent)
+                if (any(not start <= i <= end for i in witnessed)
+                        or end in absent or not lower <= count <= upper):
+                    raise ValueError("inconsistent layout checkpoint overlap frame coverage")
     return {"ok": receipt["complete"] and not remaining,
             "complete": receipt["complete"], "allow_overlap": allow_overlap,
             "failed": remaining, "accepted": accepted}
