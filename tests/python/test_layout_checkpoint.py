@@ -660,6 +660,30 @@ def test_selected_overlap_pairs_do_not_waive_other_pairs_or_blocked_input(checkp
     assert not selected["ok"] and selected["failed"] == ["overlap:#b:#c"]
     policy = [("#a", "#b"), ("#b", "#c")]
     assert pa.evaluate_layout_checkpoint(receipt, allow_overlap=policy)["ok"]
+    # Preserve the same measured geometry; corrupt only the event timing.
+    # An overlap allowance cannot validate a witness outside the sampled window.
+    event = receipt["events"][0]
+    changes = (
+        {"frame": 0}, {"frame": True}, {"last_frame": receipt["frames"] + 1},
+        {"last_frame": 0}, {"affected_frames": 0},
+        {"affected_frames": receipt["frames"] + 1}, {"affected_frames": True},
+        {"elapsed_ms": -1}, {"elapsed_ms": event["last_elapsed_ms"] + 1},
+        {"last_elapsed_ms": receipt["elapsed_ms"] + 1},
+        {"last_elapsed_ms": float("nan")}, {"elapsed_ms": 10**400},
+        {"last_elapsed_ms": "0"},
+        {"frame": event["last_frame"], "affected_frames": 1,
+         "elapsed_ms": event["last_elapsed_ms"] - 1},
+    )
+    altered_events = [{**event, **change} for change in changes]
+    altered_events += [{key: value for key, value in event.items() if key != field}
+                       for field in ("frame", "last_frame", "affected_frames",
+                                     "elapsed_ms", "last_elapsed_ms")]
+    for forged in altered_events:
+        altered = {**receipt, "events": [forged, *receipt["events"][1:]]}
+        for allow in (True, policy):
+            with pytest.raises(ValueError, match="inconsistent layout checkpoint event window"):
+                pa.evaluate_layout_checkpoint(altered, allow_overlap=allow)
+    assert receipt == original
     # The first pair remains geometrically correct, but the third declared
     # selector's same-frame evidence must not disappear behind that waiver.
     event = next(e for e in receipt["events"] if e["reason"] == "overlap:#a:#b")
