@@ -665,7 +665,7 @@ def evaluate_layout_checkpoint(receipt, *, allow_overlap=False, within=None, loc
     # A removed failure cannot be hidden by editing only failed/events/ok.
     native = any(key in receipt for key in (
         "targets", "hit_regions", "duration_ms", "elapsed_ms", "sampled_ms",
-        "first_frame_ms", "max_frame_gap_ms",
+        "first_frame_ms", "max_frame_gap_ms", "reference", "flutter_semantics",
     ))
     for field in ("occlusions", "shifts", "unmatched"):
         if (native or field in receipt
@@ -734,16 +734,14 @@ def evaluate_layout_checkpoint(receipt, *, allow_overlap=False, within=None, loc
         # when no custom regions were requested. Reuse the plan validator.
         if not isinstance(receipt.get("targets"), list):
             raise ValueError("layout checkpoint targets must be a list")
-        if expected_layout is None:
-            layout_options({"selectors": receipt["selectors"], "targets": receipt["targets"],
-                            "hit_regions": receipt.get("hit_regions", {})})
-    if expected_layout is not None:
-        expected = layout_options(expected_layout)
-        if not {"reference", "flutter_semantics"} <= receipt.keys():
-            raise ValueError("expected_layout cannot bind an unrecorded reference or Flutter mode")
+        if (expected_layout is not None or "reference" in receipt or "flutter_semantics" in receipt
+                ) and not {"reference", "flutter_semantics"} <= receipt.keys():
+            raise ValueError("layout checkpoint has an unrecorded reference or Flutter mode")
         actual = layout_options({key: receipt[key] for key in
                                  ("selectors", "targets", "duration_ms", "reference",
                                   "flutter_semantics", "hit_regions") if key in receipt})
+    if expected_layout is not None:
+        expected = layout_options(expected_layout)
         # Reference order is not used by the observer: each selector is unique.
         if (actual["selectors"] != expected["selectors"]
                 or set(actual["targets"]) != set(expected["targets"])
@@ -896,6 +894,17 @@ def evaluate_layout_checkpoint(receipt, *, allow_overlap=False, within=None, loc
                     or not all(_positive_box(box) for box in boxes)
                     or [box.get("selector") for box in boxes] != receipt["selectors"]):
                 raise ValueError("passing layout needs complete finite positive boxes in every event")
+        if "reference" in receipt:
+            # Mirror the observer's component-wise 1px shift threshold, not
+            # the edge-delta or containment policy. A supplied baseline may
+            # permit endpoints on opposite sides of the reference.
+            baseline = {box["selector"]: box for box in
+                        (actual["reference"] or receipt["boxes"])}
+            for boxes in (receipt["boxes"], receipt["final_boxes"],
+                          *(event["boxes"] for event in receipt["events"])):
+                if any(abs(box[key] - baseline[box["selector"]][key]) > 1
+                       for box in boxes for key in ("x", "y", "width", "height")):
+                    raise ValueError("passing layout has unreported reference shift")
     return {"ok": receipt["complete"] and not remaining,
             "complete": receipt["complete"], "allow_overlap": allow_overlap,
             "failed": remaining, "accepted": accepted}
