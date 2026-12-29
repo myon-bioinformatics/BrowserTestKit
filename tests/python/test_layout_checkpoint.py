@@ -645,7 +645,8 @@ def test_native_layout_targets_use_the_declared_plan_contract():
 
     for selectors in (["#a", "#b"], ["#実行", "#確認"], ['[data-key="a:b"]', "#β"]):
         a, b = selectors
-        boxes = [{**BOX, "selector": selector} for selector in selectors]
+        boxes = [{**BOX, "selector": a},
+                 {**BOX, "selector": b, "x": BOX["x"] + BOX["width"] + 1}]
         receipt = {"selectors": selectors, "targets": [a, b], "frames": 3,
                    "boxes": boxes, "final_boxes": boxes, "complete": True,
                    "ok": True, "failed": [], "events": [], "overlaps": [],
@@ -664,6 +665,35 @@ def test_native_layout_targets_use_the_declared_plan_contract():
                 with pytest.raises(ValueError, match="targets"):
                     pa.evaluate_layout_checkpoint(altered, allow_overlap=allow)
         assert receipt == original
+
+
+def test_native_layout_requires_reported_overlap_in_observed_boxes():
+    from copy import deepcopy
+
+    for selectors in (["#a", "#b"], ["#実行", "#確認"], ['[data-key="a:b"]', "#β"]):
+        a, b = selectors
+        first = {**BOX, "selector": a}
+        plan = {"selectors": selectors, "targets": [], "duration_ms": 32}
+        for axis, extent in (("x", "width"), ("y", "height")):
+            for overlap in (0, .5, .75, 10):
+                second = {**BOX, "selector": b, axis: BOX[axis] + BOX[extent] - overlap}
+                boxes = [first, second]
+                receipt = {**plan, "frames": 3, "boxes": boxes, "final_boxes": boxes,
+                           "reference": None, "flutter_semantics": False,
+                           "complete": True, "ok": True, "failed": [], "events": [],
+                           "overlaps": [], "occlusions": [], "shifts": [], "unmatched": [],
+                           "elapsed_ms": 42, "sampled_ms": 32, "first_frame_ms": 8,
+                           "max_frame_gap_ms": 16}
+                original = deepcopy(receipt)
+                for allow in (False, True, [(b, a)]):
+                    if overlap <= .5:
+                        assert pa.evaluate_layout_checkpoint(receipt, expected_layout=plan,
+                                                             allow_overlap=allow)["ok"]
+                    else:
+                        with pytest.raises(ValueError, match="unreported overlap"):
+                            pa.evaluate_layout_checkpoint(receipt, expected_layout=plan,
+                                                          allow_overlap=allow)
+                assert receipt == original
 
 
 def test_expected_layout_rejects_valid_looking_substitutions():
@@ -808,6 +838,15 @@ def test_selected_overlap_pairs_do_not_waive_other_pairs_or_blocked_input(checkp
     assert not selected["ok"] and selected["failed"] == ["overlap:#b:#c"]
     policy = [("#a", "#b"), ("#b", "#c")]
     assert pa.evaluate_layout_checkpoint(receipt, allow_overlap=policy)["ok"]
+    # Remove a genuine overlap coherently from every failure projection.
+    # The remaining pair is permitted, but retained boxes still expose both.
+    for events in ([], receipt["events"][:1], receipt["events"][1:]):
+        altered = {**receipt, "events": events, "failed": [e["reason"] for e in events],
+                   "overlaps": [w for e in events for w in e["overlaps"]], "ok": not events}
+        for allow in (True, policy):
+            with pytest.raises(ValueError, match="unreported overlap"):
+                pa.evaluate_layout_checkpoint(altered, allow_overlap=allow)
+    assert receipt == original
     # Preserve the same measured geometry; corrupt only the event timing.
     # An overlap allowance cannot validate a witness outside the sampled window.
     event = receipt["events"][0]
