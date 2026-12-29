@@ -684,6 +684,28 @@ def test_selected_overlap_pairs_do_not_waive_other_pairs_or_blocked_input(checkp
             with pytest.raises(ValueError, match="inconsistent layout checkpoint event window"):
                 pa.evaluate_layout_checkpoint(altered, allow_overlap=allow)
     assert receipt == original
+    # Keep the actual observed geometry, with a deterministic synthetic timing
+    # window to exercise cross-event frame consistency without another capture.
+    timed = {**receipt, "frames": 5, "duration_ms": 64, "elapsed_ms": 80,
+             "sampled_ms": 64, "first_frame_ms": 8, "max_frame_gap_ms": 16}
+    left = {**receipt["events"][0], "frame": 2, "last_frame": 3,
+            "affected_frames": 2, "elapsed_ms": 24, "last_elapsed_ms": 40}
+    right = {**receipt["events"][1], "frame": 3, "last_frame": 4,
+             "affected_frames": 2, "elapsed_ms": 40, "last_elapsed_ms": 56}
+    for allow in (True, policy):
+        assert pa.evaluate_layout_checkpoint({**timed, "events": [left, right]},
+                                             allow_overlap=allow)["ok"]
+        for events in (
+                [{**left, "frame": 1}, right],
+                [left, {**right, "last_frame": 5}],
+                [left, {**right, "elapsed_ms": 41}],
+                [{**left, "last_frame": 2, "affected_frames": 1,
+                  "elapsed_ms": 56, "last_elapsed_ms": 56},
+                 {**right, "last_frame": 3, "affected_frames": 1,
+                  "last_elapsed_ms": 40}]):
+            with pytest.raises(ValueError, match="inconsistent layout checkpoint event window"):
+                pa.evaluate_layout_checkpoint({**timed, "events": events}, allow_overlap=allow)
+    assert receipt == original
     # The first pair remains geometrically correct, but the third declared
     # selector's same-frame evidence must not disappear behind that waiver.
     event = next(e for e in receipt["events"] if e["reason"] == "overlap:#a:#b")
