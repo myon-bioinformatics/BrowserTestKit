@@ -1222,6 +1222,34 @@ def test_native_outside_event_frame_coverage_reuses_known_geometry():
                                           within=within, local_scroll=scroll)
         assert (receipt, scroll) == original
 
+        # Keep the endpoints and first outside witness valid. A later retained
+        # frame can cross the vertical tolerance even with <= .5px movement;
+        # a larger horizontal movement also invalidates stationary scroll proof.
+        for edge_y, direction in ((-.25, -1), (370.25, 1)):
+            edge_initial = [{**first, "y": edge_y}, second]
+            edge_final = [edge_initial[0], outside[1]]
+            edge_scroll = {**scroll, "height": 400, "vertical_extent": 400,
+                           "targets": [{**row, "initial_box": box,
+                                        "box": {**box, "x": 100},
+                                        "wrapper": {**wrapper, "height": 400}}
+                                       for row, box in zip(scroll["targets"], edge_initial)]}
+            edge_within = {"canvas": {"x": 0, "y": -1, "width": 900, "height": 402}}
+            for dx, dy, allowed in ((0, 0, True), (0, .25, True), (.5, 0, True),
+                                    (0, .5, False), (.75, 0, False), (0, .75, False)):
+                middle = [{**edge_initial[0], "x": first["x"] + dx,
+                           "y": edge_y + direction * dy}, outside[1]]
+                edge_receipt = {**receipt, "boxes": edge_initial, "final_boxes": edge_final,
+                                "events": [{**left, "boxes": edge_initial},
+                                           {**right, "boxes": middle}]}
+                saved = deepcopy((edge_receipt, edge_scroll))
+                result = pa.evaluate_layout_checkpoint(edge_receipt, within=edge_within,
+                                                       local_scroll=edge_scroll)
+                assert result["ok"] is allowed, (edge_y, dx, dy, result)
+                if not allowed:
+                    assert "local_scroll_unverified" in result["failed"]
+                    assert not result["accepted"]
+                assert (edge_receipt, edge_scroll) == saved
+
 
 def test_horizontal_scroll_requires_boolean():
     with pytest.raises(ValueError, match="require_scroll"):

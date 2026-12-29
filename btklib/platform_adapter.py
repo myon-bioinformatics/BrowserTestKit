@@ -783,6 +783,8 @@ def evaluate_layout_checkpoint(receipt, *, allow_overlap=False, within=None, loc
         raise ValueError("within needs named finite positive container boxes")
     if local_scroll is not None and within is None:
         raise ValueError("local_scroll needs explicit containing geometry via within")
+    observations = [receipt["boxes"], receipt["final_boxes"],
+                    *(event.get("boxes", []) for event in receipt["events"])]
     scroll_rows = {}
     scroll_valid = False
     scroll_moved = False
@@ -843,12 +845,18 @@ def evaluate_layout_checkpoint(receipt, *, allow_overlap=False, within=None, loc
                 raise ValueError("inconsistent successful local scroll receipt")
             scroll_moved = local_scroll["moved"]
             scroll_rows = {row["selector"]: row for row in rows}
+            viewport = rows[0]["viewport"]
+            # The stationary proof must bind every retained frame, not only
+            # endpoints or the first witness of a waivable outside event.
             scroll_valid = all(
-                [box["selector"] for box in receipt[key]] == receipt["selectors"]
-                and all(_positive_box(box) and all(
-                    abs(box[k] - scroll_rows[box["selector"]]["initial_box"][k]) <= .5
-                    for k in ("x", "y", "width", "height")) for box in receipt[key])
-                for key in ("boxes", "final_boxes"))
+                isinstance(boxes, list) and all(_positive_box(box) for box in boxes)
+                and [box.get("selector") for box in boxes] == receipt["selectors"]
+                and all(all(abs(box[k] - scroll_rows[box["selector"]]["initial_box"][k]) <= .5
+                            for k in ("x", "y", "width", "height"))
+                        and box["y"] >= viewport["y"] - .5
+                        and box["y"] + box["height"] <= viewport["y"] + viewport["height"] + .5
+                        for box in boxes)
+                for boxes in observations)
     accepted = []
     remaining = []
     for event in receipt["events"]:
@@ -875,13 +883,10 @@ def evaluate_layout_checkpoint(receipt, *, allow_overlap=False, within=None, loc
             matches = [box for box in boxes if box.get("selector") == selector]
             if row and len(matches) == 1 and _positive_box(matches[0]):
                 box, viewport = matches[0], row["viewport"]
-                initial = row["initial_box"]
-                # Reject vertical escape and moving/mismatched witnesses.
-                if (all(abs(box[k] - initial[k]) <= .5 for k in ("x", "y", "width", "height"))
-                        and box["y"] >= viewport["y"] - .5
-                        and box["y"] + box["height"] <= viewport["y"] + viewport["height"] + .5
-                        and (box["x"] < viewport["x"] - .5 or
-                             box["x"] + box["width"] > viewport["x"] + viewport["width"] + .5)
+                # Vertical containment and stationarity were checked for
+                # all retained frames above; the first witness must be horizontal.
+                if ((box["x"] < viewport["x"] - .5 or
+                     box["x"] + box["width"] > viewport["x"] + viewport["width"] + .5)
                         and all(contains_box(container, box) for container in within.values())):
                     accepted.append(reason)
                     continue
@@ -893,8 +898,6 @@ def evaluate_layout_checkpoint(receipt, *, allow_overlap=False, within=None, loc
     if within is not None:
         # Include the first witness of transient failures as well as both
         # endpoints. Do not repeat browser observation to apply containment.
-        observations = [receipt["boxes"], receipt["final_boxes"],
-                        *(event.get("boxes", []) for event in receipt["events"])]
         for boxes in observations:
             for box in boxes:
                 for name, container in within.items():
