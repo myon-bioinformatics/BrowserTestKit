@@ -932,14 +932,26 @@ def test_selected_overlap_pairs_do_not_waive_other_pairs_or_blocked_input(checkp
             with pytest.raises(ValueError, match="inconsistent layout checkpoint event window"):
                 pa.evaluate_layout_checkpoint(altered, allow_overlap=allow)
     assert receipt == original
-    # Keep the actual observed geometry, with a deterministic synthetic timing
-    # window to exercise cross-event frame consistency without another capture.
+    # Synthetic times require coherent observed geometry within the observer's
+    # 1px shift tolerance. Start/end separated, left only at frame 2, both
+    # at frame 3; frame 4 is unobserved. Keep the real measured dimensions.
+    first, middle, third = receipt["boxes"]
+    middle = {**middle, "x": first["x"] + first["width"] + .2}
+    third = {**third, "x": middle["x"] + middle["width"] + .2}
+    spaced = [first, middle, third]
+    left_boxes = [{**first, "x": first["x"] + .8}, middle, third]
+    both_boxes = [*left_boxes[:2], {**third, "x": third["x"] - .8}]
+    left_witness = {"selectors": ["#a", "#b"], **pa._box_intersection(*left_boxes[:2])}
+    right_witness = {"selectors": ["#b", "#c"], **pa._box_intersection(*both_boxes[1:])}
     timed = {**receipt, "frames": 5, "duration_ms": 64, "elapsed_ms": 80,
-             "sampled_ms": 64, "first_frame_ms": 8, "max_frame_gap_ms": 16}
+             "sampled_ms": 64, "first_frame_ms": 8, "max_frame_gap_ms": 16,
+             "boxes": spaced, "final_boxes": spaced, "overlaps": [left_witness, right_witness]}
     left = {**receipt["events"][0], "frame": 2, "last_frame": 3,
-            "affected_frames": 2, "elapsed_ms": 24, "last_elapsed_ms": 40}
+            "affected_frames": 2, "elapsed_ms": 24, "last_elapsed_ms": 40,
+            "boxes": left_boxes, "overlaps": [left_witness]}
     right = {**receipt["events"][1], "frame": 3, "last_frame": 4,
-             "affected_frames": 2, "elapsed_ms": 40, "last_elapsed_ms": 56}
+             "affected_frames": 2, "elapsed_ms": 40, "last_elapsed_ms": 56,
+             "boxes": both_boxes, "overlaps": [right_witness]}
     for allow in (True, policy):
         assert pa.evaluate_layout_checkpoint({**timed, "events": [left, right]},
                                              allow_overlap=allow)["ok"]
@@ -955,7 +967,7 @@ def test_selected_overlap_pairs_do_not_waive_other_pairs_or_blocked_input(checkp
                 pa.evaluate_layout_checkpoint({**timed, "events": events}, allow_overlap=allow)
     # The same observed geometry also constrains the reported maximum gap.
     # Sparse known frames permit variable interior gaps, but not impossible ones.
-    sparse = {**left, "frame": 3, "affected_frames": 1, "elapsed_ms": 40}
+    sparse = {**left, "frame": 3, "affected_frames": 1, "elapsed_ms": 40, "boxes": right["boxes"]}
     for allow in (True, policy):
         for events in (
                 [{**left, "elapsed_ms": 25}, right],
