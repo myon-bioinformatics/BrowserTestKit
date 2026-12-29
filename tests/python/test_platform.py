@@ -436,6 +436,46 @@ def test_adapter_does_not_press_offscreen_fractional_centre(application, width, 
 
 
 @pytest.mark.browser
+@pytest.mark.parametrize('width', [320, 1280])
+@pytest.mark.parametrize('theme', ['light', 'dark'])
+@pytest.mark.parametrize('touch', [False, True])
+def test_adapter_text_content_uses_exact_dom_text(width, theme, touch):
+    from playwright.sync_api import sync_playwright
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        try:
+            page = browser.new_page(viewport={'width': width, 'height': 844},
+                                    color_scheme=theme, has_touch=touch)
+            for action, state in (('run', 'state'), ('実行', '状態')):
+                page.set_content(f'<button id="{action}">実行</button>'
+                                 f'<span id="{state}">Ready <span hidden>0</span></span>')
+                page.evaluate("""([a,s]) => document.getElementById(a).onclick = () => {
+                    document.getElementById(s).lastElementChild.textContent = "1";
+                }""", [action, state])
+                cfg = {'click': {'target': '#' + action, 'observe': '#' + state,
+                                 'attribute': 'textContent', 'before': 'Ready 0', 'after': 'Ready 1'}}
+                result = pa.click_check(page, cfg, touch)
+                assert result['ok'] and result['count'] == 1
+                assert (result['before'], result['after']) == ('Ready 0', 'Ready 1')
+                assert page.locator('#' + state).text_content() == 'Ready 1'
+                assert page.locator('#' + state).inner_text() == 'Ready'
+                # The same raw after-state cannot waive an incorrect before-state.
+                page.locator('#' + state + ' span').evaluate('(e) => e.textContent="0"')
+                cfg['click']['before'] = 'wrong'
+                assert not pa.click_check(page, cfg, touch)['ok']
+                # Ordinary DOM-attribute transitions retain their existing contract.
+                page.evaluate("""([a,s]) => {
+                    const e = document.getElementById(s);
+                    e.setAttribute("data-state", "0");
+                    document.getElementById(a).onclick = () => e.setAttribute("data-state", "1");
+                }""", [action, state])
+                cfg['click'].update(attribute='data-state', before='0', after='1')
+                assert pa.click_check(page, cfg, touch)['ok']
+        finally:
+            browser.close()
+
+
+@pytest.mark.browser
 def test_overlap_occlusion_missing_nodes_and_real_click_failure(application):
     from playwright.sync_api import sync_playwright
     url, config, _ = application
