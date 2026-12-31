@@ -10,3 +10,20 @@ vendor/js/** -text
 js.lock.json -text
 formal/lean-toolchain -text
 AGENTS.md -text
+# vendor.lock.json destinations: exact bytes are digest-checked; never convert line endings (Windows core.autocrlf).
+vendor/py_launch.cjs -text
+btklib/xml_structure.py -text
+vendor/yourself.py -text
+vendor/yourself-LICENSE -text
+btklib/json_structure.py -text
+vendor/toon_format/__init__.py -text
+vendor/toon_format/_api.py -text
+vendor/toon_format/_decoder.py -text
+vendor/toon_format/_encoder.py -text
+vendor/toon_format/_errors.py -text
+vendor/toon_format/_text.py -text
+vendor/toon_format/LICENSE -text
+btklib/emoji_signs.py -text
+btklib/emoji-signs.toon -text
+vendor/taxontoy-LICENSE -text
+btklib/fluentui-system-icons-LICENSE -text
