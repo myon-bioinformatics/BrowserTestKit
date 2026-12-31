@@ -1,27 +1,57 @@
 """Synthetic MediaStream lifecycle observation for AR common-input tests (#519).
 
-One trace covers one explicit start and one permission request. The caller
+The single canonical checker for this contract. One trace covers one
+explicit start and one permission request, plus the tracking-operation
+events observed during it; a trace of only ``alternative-operation``
+events is a valid camera-off completion and needs no track. The caller
 records the actual start/stop interactions independently of getUserMedia;
-this fixture records request, resolution and track state. It does not observe
-real camera behaviour, network, recording, saving or video visibility.
+this fixture records request, resolution and track state. It does not
+observe real camera behaviour, network, recording, saving or video
+visibility, and a passing synthetic trace is not real-device evidence.
+
+Tracking events (``type`` field, same trace):
+``tracking-sample`` (``confidence`` in [0, 1], ``age_ms`` freshness,
+finite ``x``/``y``; only while a track is live, never after a terminal
+signal or a late resolution), ``tracking-lost`` then
+``operation-cancelled`` before any ``operation-committed``, and
+``alternative-operation`` (keyboard / two-tap / touch, camera off).
 """
 from __future__ import annotations
 
+import math
+
 TERMINAL = frozenset({"stop", "pagehide", "hidden", "route-leave", "revoke"})
 FORBIDDEN = frozenset({"network", "record", "save", "visible-video"})
-KNOWN = TERMINAL | FORBIDDEN | {"start", "request", "resolved", "track-live",
-                               "track-ended", "denied", "late-resolve"}
+TRACKING = frozenset({"tracking-sample", "tracking-lost",
+                      "operation-cancelled", "operation-committed",
+                      "alternative-operation"})
+KNOWN = TERMINAL | FORBIDDEN | TRACKING | {
+    "start", "request", "resolved", "track-live",
+    "track-ended", "denied", "late-resolve"}
 
 
-def check_media_lifecycle(events):
+def _finite_number(value):
+    return (isinstance(value, (int, float)) and not isinstance(value, bool)
+            and math.isfinite(float(value)))
+
+
+def check_media_lifecycle(events, *, min_confidence=0.5, max_age_ms=250.0):
     """Return violations for one complete request trace, not a privacy verdict.
 
     A successful resolution declares nonempty, unique track IDs; all must be
     observed live and ended. A late resolution must follow a terminal signal.
     A denied request needs no tracks. Missing evidence is a violation.
+    Tracking samples must be confident, fresh and finite, and only while a
+    track is live; a commit after tracking loss needs a cancel first.
     """
+    if not _finite_number(min_confidence) or not 0.0 <= float(min_confidence) <= 1.0:
+        raise ValueError("min_confidence must be in [0, 1]")
+    if not _finite_number(max_age_ms) or float(max_age_ms) < 0:
+        raise ValueError("max_age_ms must be a non-negative number")
     problems, expected, seen, live = [], set(), set(), set()
     started = requested = settled = terminated = late = False
+    lost_uncancelled = False
+    alternatives = 0
     for i, ev in enumerate(events):
         kind = ev.get("type") if isinstance(ev, dict) else None
         if not isinstance(kind, str) or kind not in KNOWN:
@@ -73,7 +103,35 @@ def check_media_lifecycle(events):
             live.remove(track)
         elif kind in TERMINAL:
             terminated = True
-    if not (started and requested and settled):
+        elif kind == "tracking-sample":
+            if terminated or late:
+                problems.append(f"event {i}: sample after terminal/late resolution")
+            if not live:
+                problems.append(f"event {i}: sample without a live track")
+            confidence, age = ev.get("confidence"), ev.get("age_ms")
+            if not _finite_number(confidence) or not 0.0 <= float(confidence) <= 1.0:
+                problems.append(f"event {i}: confidence must be in [0, 1]")
+            elif float(confidence) < float(min_confidence):
+                problems.append(f"event {i}: confidence below threshold")
+            if not _finite_number(age) or float(age) < 0:
+                problems.append(f"event {i}: age_ms must be non-negative")
+            elif float(age) > float(max_age_ms):
+                problems.append(f"event {i}: stale sample")
+            if not (_finite_number(ev.get("x")) and _finite_number(ev.get("y"))):
+                problems.append(f"event {i}: coordinates must be finite numbers")
+        elif kind == "tracking-lost":
+            lost_uncancelled = True
+        elif kind == "operation-cancelled":
+            lost_uncancelled = False
+        elif kind == "operation-committed":
+            if lost_uncancelled:
+                problems.append(f"event {i}: commit after tracking loss without cancel")
+            if terminated:
+                problems.append(f"event {i}: commit after a terminal signal")
+        elif kind == "alternative-operation":
+            alternatives += 1  # camera-off completion; never needs a track
+    camera_off_only = alternatives and not (started or requested or expected)
+    if not (started and requested and settled) and not camera_off_only:
         problems.append("incomplete start/request/resolution evidence")
     if seen != expected:
         problems.append("resolved tracks missing live observations")
@@ -81,6 +139,8 @@ def check_media_lifecycle(events):
         problems.append("missing terminal signal")
     if live:
         problems.append(f"tracks never ended: {sorted(live)}")
+    if lost_uncancelled:
+        problems.append("trace ends after tracking loss without cancel")
     return problems
 
 
@@ -133,16 +193,41 @@ def synthetic_media_script():
 
 
 def main(argv=None):
-    """Print the lifecycle contract vocabulary (module entry point)."""
-    import argparse
+    """No args: print the contract vocabulary.
 
-    argparse.ArgumentParser(
+    ``check TRACE.json``: judge a saved trace (list, or {"events": [...]});
+    exit 0 = pass, 1 = violations, 2 = bad input.
+    """
+    import argparse
+    import json
+    import pathlib
+    import sys
+
+    parser = argparse.ArgumentParser(
         prog="btklib.media_lifecycle",
-        description="Synthetic MediaStream lifecycle observation contract.",
-    ).parse_args(argv)
-    print("terminal:", " ".join(sorted(TERMINAL)))
-    print("forbidden:", " ".join(sorted(FORBIDDEN)))
-    return 0
+        description="Synthetic MediaStream lifecycle observation contract.")
+    sub = parser.add_subparsers(dest="command")
+    check = sub.add_parser("check", help="validate a JSON event trace")
+    check.add_argument("trace", help="JSON file: a list of events or {\"events\": [...]}")
+    check.add_argument("--min-confidence", type=float, default=0.5)
+    check.add_argument("--max-age-ms", type=float, default=250.0)
+    args = parser.parse_args(argv)
+    if args.command != "check":
+        print("terminal:", " ".join(sorted(TERMINAL)))
+        print("forbidden:", " ".join(sorted(FORBIDDEN)))
+        print("tracking:", " ".join(sorted(TRACKING)))
+        return 0
+    try:
+        payload = json.loads(pathlib.Path(args.trace).read_text(encoding="utf-8"))
+        events = payload["events"] if isinstance(payload, dict) else payload
+        problems = check_media_lifecycle(
+            events, min_confidence=args.min_confidence, max_age_ms=args.max_age_ms)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+        print(f"media_lifecycle: {error}", file=sys.stderr)
+        return 2
+    for problem in problems:
+        print(problem)
+    return 1 if problems else 0
 
 
 if __name__ == "__main__":

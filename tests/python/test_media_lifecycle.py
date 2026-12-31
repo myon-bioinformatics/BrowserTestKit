@@ -1,5 +1,6 @@
 import unittest
 
+from btklib import media_lifecycle
 from btklib.media_lifecycle import check_media_lifecycle, synthetic_media_script
 
 
@@ -53,6 +54,63 @@ class MediaLifecycleTest(unittest.TestCase):
         for i in range(len(valid)):
             with self.subTest(removed=i):
                 self.assertTrue(check_media_lifecycle(valid[:i] + valid[i+1:]))
+
+    # Tracking/alternative judgment absorbed from the former
+    # camera_lifecycle_contract module (#523/#524 duplication, #519).
+    def test_tracking_sample_and_commit_pass(self):
+        sample = ev("tracking-sample", confidence=0.9, age_ms=40, x=0.5, y=0.25)
+        trace = [*self.request, self.resolved, *self.live, sample,
+                 ev("operation-committed"), ev("stop"), *self.ended]
+        self.assertEqual(check_media_lifecycle(trace), [])
+        for bad in ({"confidence": 0.1}, {"age_ms": 10_000}, {"x": float("nan")}):
+            with self.subTest(bad=bad):
+                trace = [*self.request, self.resolved, *self.live,
+                         {**sample, **bad}, ev("stop"), *self.ended]
+                self.assertTrue(check_media_lifecycle(trace))
+
+    def test_camera_off_alternative_needs_no_track(self):
+        self.assertEqual(check_media_lifecycle([ev("alternative-operation")]), [])
+        # An alternative event does not excuse an incomplete camera trace.
+        self.assertTrue(check_media_lifecycle(
+            [ev("alternative-operation"), ev("start")]))
+
+    def test_sample_after_terminal_or_late_and_loss_without_cancel(self):
+        sample = ev("tracking-sample", confidence=0.9, age_ms=40, x=0.5, y=0.25)
+        after_stop = [*self.request, self.resolved, *self.live,
+                      ev("stop"), sample, *self.ended]
+        self.assertTrue(any("after terminal" in p
+                            for p in check_media_lifecycle(after_stop)))
+        late = [*self.request, ev("stop"), ev("late-resolve", tracks=["a", "b"]),
+                *self.live, sample, *self.ended]
+        self.assertTrue(check_media_lifecycle(late))
+        lost = [*self.request, self.resolved, *self.live, ev("tracking-lost"),
+                ev("operation-committed"), ev("stop"), *self.ended]
+        self.assertTrue(any("without cancel" in p
+                            for p in check_media_lifecycle(lost)))
+        cancelled = [*self.request, self.resolved, *self.live,
+                     ev("tracking-lost"), ev("operation-cancelled"),
+                     ev("stop"), *self.ended]
+        self.assertEqual(check_media_lifecycle(cancelled), [])
+        for kwargs in ({"min_confidence": 2}, {"max_age_ms": -1}):
+            with self.assertRaises(ValueError):
+                check_media_lifecycle([], **kwargs)
+
+    def test_cli_check_exit_codes(self):
+        import json
+        import pathlib
+        import tempfile
+        good_trace = [*self.request, self.resolved, *self.live,
+                      ev("stop"), *self.ended]
+        with tempfile.TemporaryDirectory() as tmp:
+            good = pathlib.Path(tmp) / "good.json"
+            good.write_text(json.dumps(good_trace))
+            bad = pathlib.Path(tmp) / "bad.json"
+            bad.write_text(json.dumps([ev("visible-video")]))
+            self.assertEqual(media_lifecycle.main(["check", str(good)]), 0)
+            self.assertEqual(media_lifecycle.main(["check", str(bad)]), 1)
+            self.assertEqual(
+                media_lifecycle.main(["check", str(pathlib.Path(tmp) / "missing.json")]), 2)
+            self.assertEqual(media_lifecycle.main([]), 0)
 
     def test_script_is_synthetic_and_quiet(self):
         script = synthetic_media_script()
