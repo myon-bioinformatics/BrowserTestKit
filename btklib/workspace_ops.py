@@ -14,6 +14,7 @@ synthetic trace is not real-device evidence (Phase 2 stays explicit).
 """
 from __future__ import annotations
 
+from collections.abc import Mapping
 from sys import float_info
 
 VIA = frozenset({"hand", "text", "voice", "tap"})
@@ -31,8 +32,17 @@ def check_workspace_ops(events, *, require=DEFAULT_REQUIRE):
     ``require`` names evidence kinds that must appear (``stash`` /
     ``recall`` mean those op actions); pass ``require=()`` to judge a
     nonempty partial trace. Unknown or malformed events are violations,
-    never silently skipped.
+    never silently skipped. A malformed requirement declaration cannot
+    silently disable required observations.
     """
+    if isinstance(require, (str, bytes, bytearray, Mapping)):
+        return ["require must be an iterable of evidence names"]
+    try:
+        require = tuple(require)
+    except TypeError:
+        return ["require must be an iterable of evidence names"]
+    if any(not isinstance(name, str) or not name for name in require):
+        return ["require must contain nonempty evidence names"]
     if isinstance(events, (str, bytes, dict)):
         return ["trace must be a sequence of events"]
     try:
