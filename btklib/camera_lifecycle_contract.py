@@ -144,3 +144,39 @@ def validate_trace(
     if lost_uncancelled:
         violations.append("trace ends after tracking loss without cancel")
     return tuple(violations)
+
+
+def main(argv: list[str] | None = None) -> int:
+    """``check TRACE.json``: judge a saved trace (list, or {"events": [...]}).
+
+    Exit 0 = pass, 1 = violations, 2 = bad input.
+    """
+    import argparse
+    import json
+    import pathlib
+    import sys
+
+    parser = argparse.ArgumentParser(
+        prog="camera_lifecycle_contract",
+        description="Judge a synthetic camera/tracking lifecycle trace.")
+    sub = parser.add_subparsers(dest="command", required=True)
+    check = sub.add_parser("check", help="validate a JSON event trace")
+    check.add_argument("trace", help="JSON file: a list of events or {\"events\": [...]}")
+    check.add_argument("--min-confidence", type=float, default=0.5)
+    check.add_argument("--max-age-ms", type=float, default=250.0)
+    args = parser.parse_args(argv)
+    try:
+        payload = json.loads(pathlib.Path(args.trace).read_text(encoding="utf-8"))
+        events = payload["events"] if isinstance(payload, dict) else payload
+        violations = validate_trace(
+            events, min_confidence=args.min_confidence, max_age_ms=args.max_age_ms)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+        print(f"camera_lifecycle_contract: {error}", file=sys.stderr)
+        return 2
+    for violation in violations:
+        print(violation)
+    return 1 if violations else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

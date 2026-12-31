@@ -104,3 +104,15 @@ def test_unknown_events_and_bad_thresholds_are_rejected():
             pass
         else:
             raise AssertionError(kwargs)
+
+
+def test_cli_check_exit_codes(tmp_path):
+    import json
+    good = tmp_path / "good.json"
+    good.write_text(json.dumps(START + [{"kind": "explicit_stop"},
+                                        {"kind": "track_stopped", "track": "v1"}]))
+    bad = tmp_path / "bad.json"
+    bad.write_text(json.dumps([{"kind": "video_displayed"}]))
+    assert contract.main(["check", str(good)]) == 0
+    assert contract.main(["check", str(bad)]) == 1
+    assert contract.main(["check", str(tmp_path / "missing.json")]) == 2
