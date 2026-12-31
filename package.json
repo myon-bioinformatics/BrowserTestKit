@@ -14,7 +14,7 @@
     "@playwright/test": ">=1.66.0",
     "exceljs": "^4.4.0",
     "linkedom": "^0.18.15",
-    "markdown-it": "^15.0.3",
+    "markdown-it": "^15.2.2",
     "marked": "^18.3.0"
   },
   "engines": {
