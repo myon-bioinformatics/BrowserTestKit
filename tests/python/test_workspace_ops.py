@@ -88,5 +88,46 @@ class WorkspaceOpsTest(unittest.TestCase):
                 self.assertTrue(check_workspace_ops(trace, require=()))
 
 
+    def test_invalid_field_mutations_return_violations(self):
+        for index, field in ((3, "via"), (3, "action"), (3, "id"),
+                             (10, "via"), (11, "via")):
+            for value in ([], {}, None, True, 42):
+                with self.subTest(index=index, field=field, value=value):
+                    trace = clean_trace()
+                    trace[index][field] = value
+                    self.assertTrue(check_workspace_ops(trace))
+        for width in (float("nan"), float("inf"), -float("inf"), 10**400,
+                      0, -1, True, [], {}, "390"):
+            with self.subTest(width=width):
+                self.assertTrue(check_workspace_ops(clean_trace(width)))
+        for index in (7, 8):
+            for value in (None, True, 42, "cube", {"cube": True},
+                          [[]], [{}], ["cube", "cube"]):
+                with self.subTest(index=index, value=value):
+                    trace = clean_trace()
+                    trace[index]["stashed"] = value
+                    self.assertTrue(check_workspace_ops(trace))
+            trace = clean_trace()
+            del trace[index]["stashed"]
+            self.assertTrue(check_workspace_ops(trace))
+
+    def test_required_observations_and_nonempty_partial_trace(self):
+        for kind in ("capability", "undo", "redo"):
+            with self.subTest(kind=kind):
+                trace = [event for event in clean_trace() if event["type"] != kind]
+                self.assertIn(f"missing required evidence: {kind}", check_workspace_ops(trace))
+        for trace in ([], (), {}, "", None, 42):
+            with self.subTest(trace=trace):
+                self.assertTrue(check_workspace_ops(trace, require=()))
+        self.assertEqual(check_workspace_ops(iter(clean_trace())), [])
+        self.assertEqual(check_workspace_ops([ev("viewport", width=390.5)], require=()), [])
+        # Explicit empty stash is valid; missing stash is not an observation.
+        trace = [ev("object", id="cube", shape="cube-v1"),
+                 ev("save", objects={"cube": "cube-v1"}, stashed=[])]
+        self.assertEqual(check_workspace_ops(trace, require=()), [])
+        del trace[-1]["stashed"]
+        self.assertTrue(check_workspace_ops(trace, require=()))
+
+
 if __name__ == "__main__":
     unittest.main()
