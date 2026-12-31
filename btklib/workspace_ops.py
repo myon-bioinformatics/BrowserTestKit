@@ -6,21 +6,23 @@ voice / tap, stash and recall, save and reload, undo and redo, and
 rotary-dial releases. The checker verifies the Phase 1 invariants
 from the trace alone: the shape digest never changes under transform
 operations, a stashed object survives save/reload and returns as the
-same id via text or direct tap, hand and text share one history, a
-dial digit commits only after reaching the stopper, and operation
-completes with no WebXR and no speech recognition. It does not
-observe rendering, real devices, camera or voice; a passing
+same id via text or direct tap, and a dial digit commits only after
+reaching the stopper. Capability flags and undo/redo counts are
+observations, not proof of fallback operation or restored state. It does
+not observe rendering, real devices, camera or voice; a passing
 synthetic trace is not real-device evidence (Phase 2 stays explicit).
 """
 from __future__ import annotations
+
+from sys import float_info
 
 VIA = frozenset({"hand", "text", "voice", "tap"})
 ACTIONS = frozenset({"move", "rotate", "scale", "reset", "place",
                      "align", "stash", "recall"})
 KNOWN = frozenset({"viewport", "capability", "object", "op", "save",
                    "reload", "undo", "redo", "dial", "error"})
-DEFAULT_REQUIRE = ("viewport", "object", "stash", "recall",
-                   "save", "reload", "dial")
+DEFAULT_REQUIRE = ("viewport", "capability", "object", "stash", "recall",
+                   "save", "reload", "undo", "redo", "dial")
 
 
 def check_workspace_ops(events, *, require=DEFAULT_REQUIRE):
@@ -28,9 +30,15 @@ def check_workspace_ops(events, *, require=DEFAULT_REQUIRE):
 
     ``require`` names evidence kinds that must appear (``stash`` /
     ``recall`` mean those op actions); pass ``require=()`` to judge a
-    partial trace. Unknown or malformed events are violations, never
-    silently skipped.
+    nonempty partial trace. Unknown or malformed events are violations,
+    never silently skipped.
     """
+    if isinstance(events, (str, bytes, dict)):
+        return ["trace must be a sequence of events"]
+    try:
+        events = iter(events)
+    except TypeError:
+        return ["trace must be a sequence of events"]
     problems = []
     shapes = {}          # id -> registered shape digest
     stashed = set()
@@ -46,9 +54,8 @@ def check_workspace_ops(events, *, require=DEFAULT_REQUIRE):
             problems.append(f"event {i}: page error {ev.get('message')!r}")
         elif kind == "viewport":
             width = ev.get("width")
-            if not isinstance(width, (int, float)) or isinstance(width, bool) \
-                    or width <= 0:
-                problems.append(f"event {i}: viewport width must be positive")
+            if type(width) not in (int, float) or not 0 < width <= float_info.max:
+                problems.append(f"event {i}: viewport width must be finite and positive")
             seen.add("viewport")
         elif kind == "capability":
             for name in ("webxr", "speech"):
@@ -67,12 +74,12 @@ def check_workspace_ops(events, *, require=DEFAULT_REQUIRE):
                 seen.add("object")
         elif kind == "op":
             oid, via, action = ev.get("id"), ev.get("via"), ev.get("action")
-            if via not in VIA:
+            if not isinstance(via, str) or via not in VIA:
                 problems.append(f"event {i}: unknown via {via!r}")
-            if action not in ACTIONS:
+            if not isinstance(action, str) or action not in ACTIONS:
                 problems.append(f"event {i}: unknown action {action!r}")
                 continue
-            if oid not in shapes:
+            if not isinstance(oid, str) or oid not in shapes:
                 problems.append(f"event {i}: op on unregistered object {oid!r}")
                 continue
             if ev.get("shape") != shapes[oid]:
@@ -96,12 +103,16 @@ def check_workspace_ops(events, *, require=DEFAULT_REQUIRE):
             if not isinstance(objects, dict) or objects != shapes:
                 problems.append(
                     f"event {i}: {kind} objects differ from registered shapes")
-            if set(ev.get("stashed") or ()) != stashed:
+            saved_stash = ev.get("stashed")
+            if (not isinstance(saved_stash, (list, tuple))
+                    or any(not isinstance(oid, str) or not oid for oid in saved_stash)):
+                problems.append(f"event {i}: {kind} needs a stash id sequence")
+            elif len(set(saved_stash)) != len(saved_stash) or set(saved_stash) != stashed:
                 problems.append(
-                    f"event {i}: {kind} stash set differs from observed stash")
+                    f"event {i}: {kind} stash set differs from observed stash or contains duplicates")
             seen.add(kind)
         elif kind == "undo":
-            if ev.get("via") not in VIA:
+            if not isinstance(ev.get("via"), str) or ev["via"] not in VIA:
                 problems.append(f"event {i}: unknown via {ev.get('via')!r}")
             if history <= 0:
                 problems.append(f"event {i}: undo with empty history")
@@ -110,7 +121,7 @@ def check_workspace_ops(events, *, require=DEFAULT_REQUIRE):
                 redoable += 1
             seen.add("undo")
         elif kind == "redo":
-            if ev.get("via") not in VIA:
+            if not isinstance(ev.get("via"), str) or ev["via"] not in VIA:
                 problems.append(f"event {i}: unknown via {ev.get('via')!r}")
             if redoable <= 0:
                 problems.append(f"event {i}: redo without a preceding undo")
@@ -129,6 +140,8 @@ def check_workspace_ops(events, *, require=DEFAULT_REQUIRE):
                 problems.append(
                     f"event {i}: dial committed before the stopper")
             seen.add("dial")
+    if not seen and not problems:
+        problems.append("empty trace")
     for name in require:
         if name not in seen:
             problems.append(f"missing required evidence: {name}")
