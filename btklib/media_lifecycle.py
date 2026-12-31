@@ -101,3 +101,14 @@ def synthetic_media_script():
   });
 })();
 """.strip()
+
+
+def main(argv=None):
+    """Print the lifecycle contract vocabulary (module entry point)."""
+    print("terminal:", " ".join(sorted(TERMINAL)))
+    print("forbidden:", " ".join(sorted(FORBIDDEN)))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
