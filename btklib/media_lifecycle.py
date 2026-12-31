@@ -105,6 +105,12 @@ def synthetic_media_script():
 
 def main(argv=None):
     """Print the lifecycle contract vocabulary (module entry point)."""
+    import argparse
+
+    argparse.ArgumentParser(
+        prog="btklib.media_lifecycle",
+        description="Synthetic MediaStream lifecycle observation contract.",
+    ).parse_args(argv)
     print("terminal:", " ".join(sorted(TERMINAL)))
     print("forbidden:", " ".join(sorted(FORBIDDEN)))
     return 0
