@@ -128,6 +128,21 @@ class WorkspaceOpsTest(unittest.TestCase):
         del trace[-1]["stashed"]
         self.assertTrue(check_workspace_ops(trace, require=()))
 
+    def test_requirement_declaration_mutations(self):
+        partial = [ev("viewport", width=390)]
+        for require in ("", b"", bytearray(), {}, {"viewport": False},
+                        None, 42, [[]], [{}], [True], [""]):
+            with self.subTest(require=require):
+                problems = check_workspace_ops(partial, require=require)
+                self.assertTrue(problems)
+                self.assertTrue(problems[0].startswith("require must"), problems)
+        for require in ((), [], ("viewport",), ["viewport"], {"viewport"},
+                        iter(["viewport"])):
+            with self.subTest(require=require):
+                self.assertEqual(check_workspace_ops(partial, require=require), [])
+        self.assertEqual(check_workspace_ops(partial, require=("dial",)),
+                         ["missing required evidence: dial"])
+
 
 if __name__ == "__main__":
     unittest.main()
