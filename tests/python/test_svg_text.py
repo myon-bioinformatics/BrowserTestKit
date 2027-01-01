@@ -167,6 +167,30 @@ def test_pure_tspan_groups_keep_the_worst_line_and_all_raw_evidence():
     assert value["lines"][1]["font_size"] == .05 and "status" not in value
 
 
+def test_group_opacity_receipt_cannot_be_missing_invalid_or_contradict_its_lines():
+    first = observation(label="日本語ABC")
+    second = observation(label="混合XYZ")
+    raw = observation(label="日本語ABC混合XYZ", lines=[first, second])
+    assert evaluate(raw)["status"] == "pass"
+    missing = dict(raw)
+    del missing["opacity"]
+    for altered in (missing, *(dict(raw, opacity=value) for value in
+                              (None, True, -.1, 1.1, math.nan, math.inf))):
+        result = evaluate(altered)
+        assert result["status"] == "unsupported", result
+        assert "invalid_opacity" in result["unsupported"]
+    result = evaluate(dict(raw, opacity=0))
+    assert result["status"] == "unsupported", result
+    assert "inconsistent_group_opacity" in result["unsupported"]
+    # Unlike group compositing opacity, visibility and fill can be overridden.
+    assert evaluate(dict(raw, visible=False))["status"] == "pass"
+    assert evaluate(dict(raw, fill="none", fill_opacity=0))["status"] == "pass"
+    assert evaluate(dict(raw, opacity=.9, lines=[dict(first, opacity=.9),
+                                                 dict(second, opacity=.9)]))["status"] == "pass"
+    assert raw["opacity"] == 1 and raw["lines"] == [first, second]
+    assert "status" not in raw and "status" not in first and "status" not in second
+
+
 def test_truncated_group_receipt_cannot_hide_a_failed_line():
     raw = observation(label="日本語ABC細い行123", lines=[observation(label="日本語ABC"),
                              observation(label="細い行123", font_size=.05)])
@@ -284,6 +308,13 @@ def test_browser_observes_lines_and_rejects_size_paint_and_compositing_faults(te
             detached = evaluate(altered)
             assert detached["status"] == "unsupported", detached
             assert "inconsistent_line_labels" in detached["unsupported"]
+        assert evaluate(group)["status"] == "pass"
+        for opacity in (None, True, -.1, 1.1, math.nan, math.inf, 0):
+            altered = evaluate(dict(group, opacity=opacity))
+            assert altered["status"] == "unsupported", altered
+        missing = dict(group)
+        del missing["opacity"]
+        assert evaluate(missing)["status"] == "unsupported"
         assert evaluate(group)["status"] == "pass"
         # Re-evaluate only the existing browser receipt; no new locator read.
         for original in (single, group["lines"][0]):
