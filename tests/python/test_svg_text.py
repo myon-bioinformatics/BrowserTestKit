@@ -202,6 +202,25 @@ def test_group_opacity_receipt_cannot_be_missing_invalid_or_contradict_its_lines
     assert "status" not in raw and "status" not in first and "status" not in second
 
 
+def test_group_fill_opacity_receipt_is_valid_even_when_children_override_it():
+    child = observation(label="日本語ABC")
+    raw = observation(label=child["label"], lines=[child])
+    missing = dict(raw)
+    del missing["fill_opacity"]
+    for altered in (missing, *(dict(raw, fill_opacity=value) for value in
+                              (None, True, -.1, 1.1, math.nan, math.inf, 10**400, "1"))):
+        checked = evaluate(altered)
+        assert checked["status"] == "unsupported", checked
+        assert "invalid_opacity" in checked["unsupported"]
+        assert "status" not in altered
+        nested = observation(label=raw["label"], lines=[altered])
+        assert "line_unsupported" in evaluate(nested)["unsupported"]
+    for opacity in (0, .3, 1):
+        assert evaluate(dict(raw, fill_opacity=opacity))["status"] == "pass"
+    assert evaluate(dict(raw, lines=[dict(child, fill_opacity=0)]))["status"] == "fail"
+    assert raw["fill_opacity"] == 1 and "status" not in raw and "status" not in child
+
+
 def test_group_background_receipt_must_use_one_mode_and_one_svg_rect():
     rect = {"background_kind": "svg_rect",
             "background_box": {"x": 0, "y": 0, "width": 120, "height": 20}}
@@ -590,6 +609,9 @@ def test_browser_observes_declared_svg_rect_background(text_browser, width, dark
             checked = evaluate(altered)
             assert checked["status"] == "unsupported", checked
             assert "invalid_group_transform_evidence" in checked["unsupported"]
+        checked = evaluate(dict(group, fill_opacity=None))
+        assert checked["status"] == "unsupported", checked
+        assert "invalid_opacity" in checked["unsupported"]
         # Corrupt detached geometry only: reuse the observed receipt, not another browser read.
         for coordinate, extent in (("x", "width"), ("y", "height")):
             for altered in (

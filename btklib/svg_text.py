@@ -193,6 +193,10 @@ def _evaluate(observation, minimum_css_px, minimum_contrast):
     dimensions = (box.get("width"), box.get("height")) if isinstance(box, dict) else ()
     if any(_finite_number(value) and value <= 0 for value in (advance, *dimensions)):
         failed.append("empty_geometry")
+    opacity, fill_opacity = result.get("opacity"), result.get("fill_opacity")
+    opacity_valid = _finite_number(opacity) and 0 <= opacity <= 1
+    if not opacity_valid or not _finite_number(fill_opacity) or not 0 <= fill_opacity <= 1:
+        unsupported.append("invalid_opacity")
     if lines:
         # A child may override the parent em size, but the parent must still
         # carry a valid measured transform and computed font size.
@@ -200,11 +204,8 @@ def _evaluate(observation, minimum_css_px, minimum_contrast):
             unsupported.append("invalid_group_transform_evidence")
         # Children may override visibility/fill, but their accumulated
         # compositing opacity cannot exceed that of the containing text group.
-        group_opacity = result.get("opacity")
-        if not _finite_number(group_opacity) or not 0 <= group_opacity <= 1:
-            unsupported.append("invalid_opacity")
-        elif any(line["status"] == "pass" and line["opacity"] > group_opacity
-                 for line in lines):
+        if opacity_valid and any(line["status"] == "pass" and line["opacity"] > opacity
+                                 for line in lines):
             unsupported.append("inconsistent_group_opacity")
         # A run cannot switch the requested background mode. A declared SVG
         # rect is the same direct child of the nearest SVG for every run.
@@ -250,8 +251,6 @@ def _evaluate(observation, minimum_css_px, minimum_contrast):
             unsupported.append("opaque_srgb_background_required")
         if fill is None:
             unsupported.append("solid_srgb_fill_required")
-        if any(not _finite_number(value) or not 0 <= value <= 1 for value in (result.get("fill_opacity"), result.get("opacity"))):
-            unsupported.append("invalid_opacity")
         if not unsupported:
             alpha = fill[3] * result["fill_opacity"] * result["opacity"]
             ratio = contrast_ratio(source_over(fill[:3], alpha, background[:3]), background[:3])
