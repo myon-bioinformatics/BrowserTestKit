@@ -267,7 +267,40 @@ def test_legacy_adapter_keeps_its_center_point_check(checkpoint_page):
 @pytest.mark.browser
 def test_missing_and_ambiguous_selectors_report_counts(checkpoint_page):
     result = pa.layout_checkpoint(checkpoint_page, ["#missing", "button"], duration_ms=32)
-    assert not result["ok"] and result["complete"]
+    assert not result["ok"] and result["complete"], result
+    assert set(result["failed"]) == {"missing_or_ambiguous:#missing", "missing_or_ambiguous:button"}
+    assert result["unmatched"] == [{"selector": "#missing", "count": 0}, {"selector": "button", "count": 2}]
+
+
+@pytest.mark.browser
+def test_late_active_frames_get_the_full_observation_window(checkpoint_page):
+    # Drive the actual sampler with a deterministic clock/queue while retaining
+    # the browser DOM. No delays or global timer changes are needed. The old
+    # invocation deadline (1032ms) interrupts the last legitimate frame at 1036.
+    result = checkpoint_page.evaluate("""source => {
+      let now=0, next=0, cursor=0;
+      const times=[990,1006,1020,1036], queue=new Map();
+      const performance={now:()=>now};
+      const setTimeout=(fn,ms)=>{const id=++next;queue.set(id,{fn,at:now+ms});return id;};
+      const clearTimeout=id=>queue.delete(id);
+      const requestAnimationFrame=fn=>{
+        const id=++next;
+        if (cursor<times.length) queue.set(id,{fn,at:times[cursor++]});
+        return id;
+      };
+      const cancelAnimationFrame=id=>queue.delete(id);
+      const sampler=eval(source);
+      const pending=sampler({elements:['#missing','button'],targets:['#missing','button'],
+        duration_ms:32,reference:null,flutter_semantics:false,six_points:true});
+      while(queue.size){
+        const [id,task]=[...queue].sort((a,b)=>a[1].at-b[1].at||a[0]-b[0])[0];
+        queue.delete(id);now=task.at;task.fn(now);
+      }
+      return pending;
+    }""", pa.FRAME_LAYOUT_JS)
+    assert not result["ok"] and result["complete"], result
+    assert result["frames"] == 4 and result["sampled_ms"] == 46, result
+    assert result["first_frame_ms"] == 990 and result["max_frame_gap_ms"] == 990, result
     assert set(result["failed"]) == {"missing_or_ambiguous:#missing", "missing_or_ambiguous:button"}
     assert result["unmatched"] == [{"selector": "#missing", "count": 0}, {"selector": "button", "count": 2}]
 
