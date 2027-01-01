@@ -252,6 +252,30 @@ def test_group_background_receipt_must_use_one_mode_and_one_svg_rect():
     assert "status" not in first and "status" not in second
 
 
+@pytest.mark.parametrize("background", [
+    None, [], "transparent", "rgba(255, 255, 255, 0.5)",
+    "color(display-p3 1 1 1)", "rgb(256, 255, 255)",
+])
+def test_css_group_requires_opaque_parent_background_evidence(background):
+    child = observation(label="日本語ABC")
+    raw = observation(label=child["label"], lines=[child])
+    assert evaluate(raw)["status"] == "pass"
+    altered = dict(raw, background=background)
+    missing = dict(raw)
+    del missing["background"]
+    for value in (altered, missing):
+        checked = evaluate(value)
+        assert checked["status"] == "unsupported", checked
+        assert "opaque_srgb_background_required" in checked["unsupported"]
+        assert checked["lines"][0]["status"] == "pass"
+        assert "status" not in value and "status" not in child
+        nested = observation(label=child["label"], lines=[value])
+        assert evaluate(nested)["status"] == "unsupported"
+    # A different, opaque nearest ancestor remains valid.
+    assert evaluate(dict(raw, background="rgb(240, 240, 240)"))["status"] == "pass"
+    assert evaluate(dict(altered, lines=[dict(child, font_size=.05)]))["status"] == "fail"
+
+
 def test_group_transform_receipt_cannot_hide_missing_or_invalid_parent_measurement():
     child = observation(label="日本語ABC")
     raw = observation(label=child["label"], lines=[child])
