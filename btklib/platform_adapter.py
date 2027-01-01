@@ -398,13 +398,20 @@ FRAME_LAYOUT_JS = """cfg => new Promise((resolve, reject) => {
       overlaps: events.flatMap(e => e.overlaps), unmatched: events.flatMap(e => e.unmatched),
       occlusions: events.flatMap(e => e.occlusions), shifts: events.flatMap(e => e.shifts)});
   };
-  const timer = setTimeout(() => finish(false), cfg.duration_ms + 1000);
+  // The observation window starts at its first sampled frame, not invocation.
+  // Bound startup separately, then allow the requested sample window and the
+  // same one-second watchdog slack. Neither a missing nor stalled stream passes.
+  let timer = setTimeout(() => finish(false), 1000);
   const sampleFrame = () => {
     if (finished) return;
     try {
       const now = performance.now(), elapsed_ms = now - start;
       maxGap = Math.max(maxGap, now - (lastAt ?? start));
-      firstAt ??= now;
+      if (firstAt === undefined) {
+        firstAt = now;
+        clearTimeout(timer);
+        timer = setTimeout(() => finish(false), cfg.duration_ms + 1000);
+      }
       lastAt = now;
       frame++;
       const sample = inspect(cfg);

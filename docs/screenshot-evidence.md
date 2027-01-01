@@ -427,8 +427,10 @@ if the page recovers. Each event retains its first geometry, `frame`, `elapsed_m
 `last_frame`, `last_elapsed_ms`, and `affected_frames`; occlusions identify blocked
 points, blockers and their `blocker_box` rectangles (`null` when no element was hit).
 Checkpoint `complete`, `sampled_ms`, `elapsed_ms`, and
-`max_frame_gap_ms` describe observation coverage. A watchdog ends stalled frame
-collection with an incomplete failure instead of reporting a pass. A failed
+`max_frame_gap_ms` describe observation coverage. A one-second watchdog bounds
+startup; the observation watchdog starts at the first sampled frame and allows
+the requested duration plus one second. Stalled frame collection still ends
+with an incomplete failure instead of reporting a pass. A failed
 checkpoint fails the shot and command; later recovery does not erase it.
 If drawing the annotation fails after measurement, the measured events remain
 in JSON alongside `annotation_error`; a checkpoint never reached is `not_run`.
