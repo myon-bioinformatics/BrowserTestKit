@@ -202,6 +202,19 @@ def _evaluate(observation, minimum_css_px, minimum_contrast):
         elif any(line["status"] == "pass" and line["opacity"] > group_opacity
                  for line in lines):
             unsupported.append("inconsistent_group_opacity")
+        # A run cannot switch the requested background mode. A declared SVG
+        # rect is the same direct child of the nearest SVG for every run.
+        kind = result.get("background_kind")
+        if any(line.get("background_kind") != kind for line in lines):
+            unsupported.append("inconsistent_group_background")
+        if kind == "svg_rect":
+            paper = result.get("background_box")
+            color = _rgba(result.get("background"))
+            if any(_rgba(line.get("background")) != color
+                   or not contains_box(paper, line.get("background_box"), tolerance=0)
+                   or not contains_box(line.get("background_box"), paper, tolerance=0)
+                   for line in lines):
+                unsupported.append("inconsistent_group_background")
         # A tspan group or inline mixed run can contain whitespace, but its
         # ordered non-whitespace text must agree with the retained line labels.
         labels = [line.get("label") for line in lines]
