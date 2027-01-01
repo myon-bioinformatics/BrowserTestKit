@@ -202,6 +202,37 @@ def test_group_opacity_receipt_cannot_be_missing_invalid_or_contradict_its_lines
     assert "status" not in raw and "status" not in first and "status" not in second
 
 
+def test_group_background_receipt_must_use_one_mode_and_one_svg_rect():
+    rect = {"background_kind": "svg_rect",
+            "background_box": {"x": 0, "y": 0, "width": 120, "height": 20}}
+    first = observation(label="日本語ABC", **rect)
+    second = observation(label="混合XYZ", **rect)
+    raw = observation(label=first["label"] + second["label"], lines=[first, second], **rect)
+    css = observation(label=first["label"], lines=[observation(label=first["label"])])
+    missing = dict(raw)
+    del missing["background"]
+    for altered in (
+        dict(raw, lines=[first, dict(second, background_kind="css_ancestor")]),
+        missing, dict(raw, background="rgb(0, 0, 0)"),
+        dict(raw, lines=[first, dict(second, background="rgb(240, 240, 240)")]),
+        dict(raw, lines=[first, dict(second, background_box=dict(rect["background_box"], width=140))]),
+        observation(label=raw["label"], lines=[dict(raw, background="rgb(0, 0, 0)")], **rect),
+        dict(css, lines=[first]),
+    ):
+        result = evaluate(altered)
+        assert result["status"] == "unsupported", result
+        assert "inconsistent_group_background" in result["unsupported"]
+        assert "status" not in altered
+    assert evaluate(raw)["status"] == "pass"
+    assert evaluate(css)["status"] == "pass"
+    assert evaluate(dict(raw, background="rgba(255, 255, 255, 1)"))["status"] == "pass"
+    # Closest matching CSS ancestor can differ for nested runs.
+    assert evaluate(dict(css, background="rgb(240, 240, 240)"))["status"] == "pass"
+    assert evaluate(dict(raw, lines=[first, dict(second, fill="rgb(255, 255, 255)")]))["status"] == "fail"
+    assert raw["lines"] == [first, second] and "status" not in raw
+    assert "status" not in first and "status" not in second
+
+
 def test_truncated_group_receipt_cannot_hide_a_failed_line():
     raw = observation(label="日本語ABC細い行123", lines=[observation(label="日本語ABC"),
                              observation(label="細い行123", font_size=.05)])
@@ -494,6 +525,7 @@ def test_browser_observes_declared_svg_rect_background(text_browser, width, dark
         <svg width="288" height="144" viewBox="0 0 288 144">
           <rect id="paper" width="288" height="144" fill="{ground}"/>
           <text id="label" x="12" y="42" font-size="16" fill="{ink}">申請状態ABC123長い日本語</text>
+          <text id="paper-group" x="12" y="100" font-size="16" fill="{ink}"><tspan>日本語ABC</tspan><tspan>混合XYZ</tspan></text>
         </svg>
       </div>""")
     svg = page.locator("svg")
@@ -513,6 +545,22 @@ def test_browser_observes_declared_svg_rect_background(text_browser, width, dark
         assert item["font_css_px"] == pytest.approx(16)
         assert item["contrast_ratio"] >= 4.5
         assert item["background"] != item["fill"]
+        # Observe the real group once; all corruptions below reuse that receipt.
+        group_receipt = observe_svg_text(page.locator("#paper-group"), background_selector="#paper",
+                                        background_kind="svg_rect", minimum_css_px=12, minimum_contrast=4.5)
+        assert group_receipt["status"] == "pass", group_receipt
+        group = group_receipt["items"][0]
+        assert group["line_count"] == 2
+        first, second = group["lines"]
+        for altered in (
+            dict(group, background=group["fill"]),
+            dict(group, background_box=dict(group["background_box"], width=group["background_box"]["width"] + 1)),
+            dict(group, lines=[dict(first, background_kind="css_ancestor"), second]),
+        ):
+            checked = evaluate(altered)
+            assert checked["status"] == "unsupported", checked
+            assert "inconsistent_group_background" in checked["unsupported"]
+        assert evaluate(group)["status"] == "pass"
         # Corrupt detached geometry only: reuse the observed receipt, not another browser read.
         for coordinate, extent in (("x", "width"), ("y", "height")):
             for altered in (
