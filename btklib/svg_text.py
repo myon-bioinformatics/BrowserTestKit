@@ -194,6 +194,10 @@ def _evaluate(observation, minimum_css_px, minimum_contrast):
     if any(_finite_number(value) and value <= 0 for value in (advance, *dimensions)):
         failed.append("empty_geometry")
     if lines:
+        # A child may override the parent em size, but the parent must still
+        # carry a valid measured transform and computed font size.
+        if not _finite_number(scale) or not _finite_number(size) or size < 0:
+            unsupported.append("invalid_group_transform_evidence")
         # Children may override visibility/fill, but their accumulated
         # compositing opacity cannot exceed that of the containing text group.
         group_opacity = result.get("opacity")

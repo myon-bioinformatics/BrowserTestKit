@@ -233,6 +233,31 @@ def test_group_background_receipt_must_use_one_mode_and_one_svg_rect():
     assert "status" not in first and "status" not in second
 
 
+def test_group_transform_receipt_cannot_hide_missing_or_invalid_parent_measurement():
+    child = observation(label="日本語ABC")
+    raw = observation(label=child["label"], lines=[child])
+    for field, values in (
+        ("matrix", (None, [], [1, 0, 0], [math.nan, 0, 0, 1], [True, 0, 0, 1])),
+        ("font_size", (None, True, -1, math.nan, math.inf)),
+    ):
+        missing = dict(raw)
+        del missing[field]
+        for altered in (missing, *(dict(raw, **{field: value}) for value in values)):
+            checked = evaluate(altered)
+            assert checked["status"] == "unsupported", checked
+            assert "invalid_group_transform_evidence" in checked["unsupported"]
+            assert "status" not in altered
+    # A smaller (including zero) inherited em may be overridden by a tspan.
+    for size in (0, .05, 1):
+        checked = evaluate(dict(raw, font_size=size))
+        assert checked["status"] == "pass"
+        assert checked["font_css_px"] == pytest.approx(14.4)
+    assert evaluate(dict(raw, lines=[dict(child, font_size=.05)]))["status"] == "fail"
+    nested = observation(label=raw["label"], lines=[dict(raw, matrix=None)])
+    assert "line_unsupported" in evaluate(nested)["unsupported"]
+    assert "status" not in raw and "status" not in child
+
+
 def test_truncated_group_receipt_cannot_hide_a_failed_line():
     raw = observation(label="日本語ABC細い行123", lines=[observation(label="日本語ABC"),
                              observation(label="細い行123", font_size=.05)])
@@ -561,6 +586,10 @@ def test_browser_observes_declared_svg_rect_background(text_browser, width, dark
             assert checked["status"] == "unsupported", checked
             assert "inconsistent_group_background" in checked["unsupported"]
         assert evaluate(group)["status"] == "pass"
+        for altered in (dict(group, matrix=None), dict(group, font_size=True)):
+            checked = evaluate(altered)
+            assert checked["status"] == "unsupported", checked
+            assert "invalid_group_transform_evidence" in checked["unsupported"]
         # Corrupt detached geometry only: reuse the observed receipt, not another browser read.
         for coordinate, extent in (("x", "width"), ("y", "height")):
             for altered in (
