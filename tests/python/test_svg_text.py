@@ -557,6 +557,44 @@ def test_svg_rect_evidence_can_be_reused_without_another_browser_call():
     assert evaluate(outside)["status"] == "unsupported"
 
 
+@pytest.mark.parametrize("requested, substituted", [
+    ("svg_rect", "css_ancestor"),
+    ("css_ancestor", "svg_rect"),
+])
+def test_observed_background_kind_must_match_request(requested, substituted):
+    paper = {"x": 0, "y": 0, "width": 120, "height": 20}
+    correct = observation(background_kind=requested, background_box=paper)
+    wrong = observation(background_kind=substituted, background_box=paper)
+    group = observation(background_kind=substituted, background_box=paper,
+                        lines=[wrong])
+    # Both receipts are valid in isolation, but not for this request.
+    assert evaluate(correct)["status"] == evaluate(wrong)["status"] == "pass"
+    assert evaluate(group)["status"] == "pass"
+
+    class Locator:
+        calls = 0
+
+        def evaluate_all(self, script, argument):
+            self.calls += 1
+            assert argument["backgroundKind"] == requested
+            return [correct, wrong, group]
+
+    locator = Locator()
+    receipt = observe_svg_text(locator, background_selector="#paper",
+                               background_kind=requested,
+                               minimum_css_px=12, minimum_contrast=4.5)
+    assert locator.calls == 1
+    assert receipt["status"] == "unsupported"
+    assert receipt["count"] == 3
+    assert receipt["items"][0]["status"] == "pass"
+    for item in receipt["items"][1:]:
+        assert item["status"] == "unsupported"
+        assert "unexpected_background_kind" in item["unsupported"]
+        assert evaluate(item)["status"] == "unsupported"
+    assert all("status" not in item and item["unsupported"] == []
+               for item in (correct, wrong, group))
+
+
 @pytest.mark.browser
 @pytest.mark.parametrize("width", (320, 1280))
 @pytest.mark.parametrize("dark", (False, True))

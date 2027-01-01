@@ -156,7 +156,7 @@ def _scale(matrix):
     return norm * abs(a * d - b * c) / largest
 
 
-def _evaluate(observation, minimum_css_px, minimum_contrast):
+def _evaluate(observation, minimum_css_px, minimum_contrast, *, expected_background_kind=None):
     result = dict(observation)
     raw_unsupported, raw_lines = result.get("unsupported"), result.get("lines")
     unsupported = (list(raw_unsupported) if isinstance(raw_unsupported, list)
@@ -171,6 +171,8 @@ def _evaluate(observation, minimum_css_px, minimum_contrast):
         unsupported.append("invalid_line_count_evidence")
     if result.get("background_kind") not in ("css_ancestor", "svg_rect"):
         unsupported.append("invalid_background_kind")
+    elif expected_background_kind is not None and result["background_kind"] != expected_background_kind:
+        unsupported.append("unexpected_background_kind")
     if result.get("background_visible") is False:
         unsupported.append("background_not_painted")
     elif result.get("background_visible") is not True:
@@ -285,14 +287,16 @@ def observe_svg_text(locator, *, background_selector, minimum_css_px, minimum_co
     preceding, axis-aligned, unrounded, opaque direct rect child of the nearest
     SVG containing the text box. This checks the declared surface only; other
     paint layers, overlap, clipping and occlusion need separate layout evidence.
-    CSS ancestor background containment remains with layout checks.
+    CSS ancestor background containment remains with layout checks. Returned
+    observations must use the requested background kind.
     """
     _thresholds(minimum_css_px, minimum_contrast)
     if not isinstance(background_selector, str) or not background_selector.strip():
         raise ValueError("background_selector must identify an opaque background")
     if background_kind not in ("css_ancestor", "svg_rect"):
         raise ValueError("background_kind must be css_ancestor or svg_rect")
-    items = [_evaluate(item, minimum_css_px, minimum_contrast)
+    items = [_evaluate(item, minimum_css_px, minimum_contrast,
+                       expected_background_kind=background_kind)
              for item in locator.evaluate_all(_OBSERVE, {
                  "backgroundSelector": background_selector, "backgroundKind": background_kind})]
     status = "fail" if not items or any(item["status"] == "fail" for item in items) else (
