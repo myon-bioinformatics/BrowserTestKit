@@ -179,9 +179,20 @@ def test_group_opacity_receipt_cannot_be_missing_invalid_or_contradict_its_lines
         result = evaluate(altered)
         assert result["status"] == "unsupported", result
         assert "invalid_opacity" in result["unsupported"]
-    result = evaluate(dict(raw, opacity=0))
-    assert result["status"] == "unsupported", result
-    assert "inconsistent_group_opacity" in result["unsupported"]
+    for opacity in (0, .01, .5, .8, .999):
+        result = evaluate(dict(raw, opacity=opacity))
+        assert result["status"] == "unsupported", result
+        assert "inconsistent_group_opacity" in result["unsupported"]
+    coherent = dict(raw, opacity=.9, lines=[dict(first, opacity=.8), dict(second, opacity=.9)])
+    assert evaluate(coherent)["status"] == "pass"
+    inconsistent = dict(coherent, lines=[dict(first, opacity=.8), second])
+    assert evaluate(inconsistent)["status"] == "unsupported"
+    nested = observation(label=raw["label"], lines=[dict(raw, opacity=.8)])
+    result = evaluate(nested)
+    assert result["status"] == "unsupported"
+    assert "inconsistent_group_opacity" in result["lines"][0]["unsupported"]
+    assert evaluate(dict(raw, opacity=.01, lines=[dict(first, opacity=.01),
+                                                  dict(second, opacity=.01)]))["status"] == "fail"
     # Unlike group compositing opacity, visibility and fill can be overridden.
     assert evaluate(dict(raw, visible=False))["status"] == "pass"
     assert evaluate(dict(raw, fill="none", fill_opacity=0))["status"] == "pass"
@@ -309,7 +320,7 @@ def test_browser_observes_lines_and_rejects_size_paint_and_compositing_faults(te
             assert detached["status"] == "unsupported", detached
             assert "inconsistent_line_labels" in detached["unsupported"]
         assert evaluate(group)["status"] == "pass"
-        for opacity in (None, True, -.1, 1.1, math.nan, math.inf, 0):
+        for opacity in (None, True, -.1, 1.1, math.nan, math.inf, 0, .01, .5, .999):
             altered = evaluate(dict(group, opacity=opacity))
             assert altered["status"] == "unsupported", altered
         missing = dict(group)

@@ -194,12 +194,13 @@ def _evaluate(observation, minimum_css_px, minimum_contrast):
     if any(_finite_number(value) and value <= 0 for value in (advance, *dimensions)):
         failed.append("empty_geometry")
     if lines:
-        # Children may override visibility/fill, but cannot undo a zero
-        # compositing opacity on the containing text group.
+        # Children may override visibility/fill, but their accumulated
+        # compositing opacity cannot exceed that of the containing text group.
         group_opacity = result.get("opacity")
         if not _finite_number(group_opacity) or not 0 <= group_opacity <= 1:
             unsupported.append("invalid_opacity")
-        elif group_opacity == 0 and any(line["status"] == "pass" for line in lines):
+        elif any(line["status"] == "pass" and line["opacity"] > group_opacity
+                 for line in lines):
             unsupported.append("inconsistent_group_opacity")
         # A tspan group or inline mixed run can contain whitespace, but its
         # ordered non-whitespace text must agree with the retained line labels.
