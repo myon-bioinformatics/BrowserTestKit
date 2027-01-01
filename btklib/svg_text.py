@@ -199,6 +199,9 @@ def _evaluate(observation, minimum_css_px, minimum_contrast, *, expected_backgro
     opacity_valid = _finite_number(opacity) and 0 <= opacity <= 1
     if not opacity_valid or not _finite_number(fill_opacity) or not 0 <= fill_opacity <= 1:
         unsupported.append("invalid_opacity")
+    background = _rgba(result.get("background"))
+    if background is None or background[3] != 1:
+        unsupported.append("opaque_srgb_background_required")
     if lines:
         # A child may override the parent em size, but the parent must still
         # carry a valid measured transform and computed font size.
@@ -247,10 +250,7 @@ def _evaluate(observation, minimum_css_px, minimum_contrast, *, expected_backgro
             failed.append("font_css_px")
         if result.get("visible") is False:
             failed.append("invisible")
-        background = _rgba(result.get("background"))
         fill = (0.0, 0.0, 0.0, 0.0) if result.get("fill") == "none" else _rgba(result.get("fill"))
-        if background is None or background[3] != 1:
-            unsupported.append("opaque_srgb_background_required")
         if fill is None:
             unsupported.append("solid_srgb_fill_required")
         if not unsupported:
