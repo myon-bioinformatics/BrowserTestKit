@@ -60,7 +60,16 @@ _OBSERVE = r"""(elements, {backgroundSelector, backgroundKind}) => {
     if (!background) unsupported.push('missing_background');
     const backgroundStyle = background ? getComputedStyle(background) : null;
     const backgroundBox = background ? background.getBoundingClientRect() : null;
-    let backgroundVisible = !!background && backgroundStyle.visibility === 'visible' &&
+    // SVG graphics nodes can expose a computed CSS background-color and a
+    // positive screen box without painting a CSS background (e.g. g or an
+    // inner SVG viewport). Only CSS-layout SVG boxes paint this surface.
+    const parent = background?.parentElement;
+    const cssBackgroundBox = !background || backgroundKind !== 'css_ancestor' ||
+      background.namespaceURI !== svg || background.localName === 'foreignObject' ||
+      (background.localName === 'svg' &&
+        (!parent || parent.namespaceURI !== svg || parent.localName === 'foreignObject'));
+    if (!cssBackgroundBox) unsupported.push('css_background_not_svg_paint');
+    let backgroundVisible = !!background && cssBackgroundBox && backgroundStyle.visibility === 'visible' &&
       !['none', 'contents'].includes(backgroundStyle.display) &&
       backgroundBox.width > 0 && backgroundBox.height > 0;
     if (background && typeof background.checkVisibility === 'function')
@@ -287,7 +296,10 @@ def observe_svg_text(locator, *, background_selector, minimum_css_px, minimum_co
     preceding, axis-aligned, unrounded, opaque direct rect child of the nearest
     SVG containing the text box. This checks the declared surface only; other
     paint layers, overlap, clipping and occlusion need separate layout evidence.
-    CSS ancestor background containment remains with layout checks. Returned
+    CSS ancestor backgrounds require a CSS-layout surface, not an internal
+    SVG graphics node with a computed but unpainted background-color. Use
+    svg_rect for a declared SVG paint surface. CSS ancestor containment remains
+    with layout checks. Returned
     observations must use the requested background kind.
     """
     _thresholds(minimum_css_px, minimum_contrast)
