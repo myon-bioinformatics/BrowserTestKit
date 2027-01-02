@@ -20,8 +20,9 @@ event because they are provisional until real-device tuning.
 """
 from __future__ import annotations
 
-import math
 from collections.abc import Mapping
+from itertools import groupby
+from sys import float_info
 
 VIA = frozenset({"mouse", "touch", "keyboard", "hand", "text"})
 ACTIVITIES = frozenset({"boxing", "cooking"})
@@ -34,10 +35,9 @@ DEFAULT_REQUIRE = ("session", "hit", "cook")
 
 def _number(value):
     """Return a finite float for an int/float (not bool), else None."""
-    if type(value) not in (int, float):
+    if type(value) not in (int, float) or not -float_info.max <= value <= float_info.max:
         return None
-    result = float(value)
-    return result if math.isfinite(result) else None
+    return float(value)
 
 
 def check_play_ops(events, *, require=DEFAULT_REQUIRE):
@@ -150,7 +150,9 @@ def check_play_ops(events, *, require=DEFAULT_REQUIRE):
             if max_impulse is not None and impulse > max_impulse:
                 problems.append(f"event {i}: impulse exceeds the cap")
             cooldown = _number(session.get("cooldown_ms"))
-            if (cooldown is not None and t is not None
+            if cooldown is not None and cooldown > 0 and t is None:
+                problems.append(f"event {i}: counted hit needs a cooldown timestamp")
+            elif (cooldown is not None and t is not None
                     and last_counted_t is not None
                     and t - last_counted_t < cooldown):
                 problems.append(f"event {i}: counted hit inside cooldown")
@@ -213,14 +215,18 @@ def check_play_ops(events, *, require=DEFAULT_REQUIRE):
             problems.append(f"event {i}: missed toss changed the state")
         ingredients[oid] = state
 
-    # Monotonicity: sorting counted hits by impulse must not decrease
-    # swing or score (equal impulses may vary only upward together).
-    ordered = sorted(counted)
-    for (i1, s1, d1), (i2, s2, d2) in zip(ordered, ordered[1:]):
-        if i2 > i1 and (s2 < s1 or d2 < d1):
+    # Compare every hit against both maxima of the previous impulse group.
+    # Equal impulses are not ordered; sorting by swing can hide a score drop.
+    previous = None
+    for _, hits in groupby(sorted(counted), key=lambda hit: hit[0]):
+        group = list(hits)
+        if previous is not None and any(
+                swing < previous[0] or score < previous[1]
+                for _, swing, score in group):
             problems.append(
                 "counted hits are not monotonic in impulse")
             break
+        previous = (max(hit[1] for hit in group), max(hit[2] for hit in group))
 
     for kind in require:
         if kind not in seen:
