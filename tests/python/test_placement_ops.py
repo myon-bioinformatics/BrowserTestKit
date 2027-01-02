@@ -3,7 +3,7 @@ import pathlib
 import tempfile
 import unittest
 
-from btklib import placement_ops
+from btklib import placement_ops, workspace_ops
 from btklib.placement_ops import check_placement_ops
 
 
@@ -207,6 +207,41 @@ class PlacementOpsTest(unittest.TestCase):
         self.assertTrue(check_placement_ops(clean_trace(), require=(1,)))
         missing = check_placement_ops(prefix())
         self.assertTrue(any("missing required evidence" in p for p in missing))
+
+    def test_numeric_evidence_outside_finite_float_range_is_rejected(self):
+        for value in (10**400, -10**400, float("inf"), -float("inf"),
+                      float("nan"), True, -1):
+            with self.subTest(value=value):
+                self.assertTrue(check_placement_ops(
+                    [ev("viewport", width=value)], require=("viewport",)))
+                self.assertTrue(check_placement_ops(
+                    [ev("turn", side="white", clock={"white": value})],
+                    require=("turn",)))
+        self.assertEqual(check_placement_ops(
+            [ev("viewport", width=390.5),
+             ev("turn", side="white", clock={"white": 0})],
+            require=("viewport", "turn")), [])
+
+    def test_operation_trace_cli_rejects_ambiguous_json(self):
+        # Both receipt readers use Ironmate's pinned strict JSON parser.
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "trace.json"
+            for module in (placement_ops, workspace_ops):
+                for payload, expected in (
+                    ('[{"type":"viewport","width":390}]', 0),
+                    ('{"events":[{"type":"viewport","width":390}]}', 0),
+                    ('{"events":[],"events":[{"type":"viewport","width":390}]}', 2),
+                    ('[{"type":"viewport","width":0,"width":390}]', 2),
+                    ('[{"type":"viewport","width":390,"unused":NaN}]', 2),
+                    (r'[{"type":"viewport","width":390,"unused":"\ud800"}]', 2),
+                    ('[{"type":"viewport","width":390,"unused":1e400}]', 2),
+                    ('[{"type":"viewport","width":0}]', 1),
+                ):
+                    with self.subTest(module=module.__name__, payload=payload):
+                        path.write_text(payload, encoding="utf-8")
+                        self.assertEqual(module.main(
+                            ["check", str(path), "--require", "viewport"]),
+                            expected)
 
     def test_cli_check_exit_codes(self):
         with tempfile.TemporaryDirectory() as tmp:
