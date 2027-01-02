@@ -125,8 +125,8 @@ jobs:
           node-version: '26.15.1'
       - name: Prepare and install the fixed 30-package Node browser environment
         env:
-          NANO_PARENT_REV: 2e9ac9cdb9406d907f0dc855f99b474a07834edb
-          NANO_HELPER_SHA256: 9317896564f199c4d189a8249757df817ea42ff3c8b42191c52e53423dde2251
+          NANO_PARENT_REV: 74f758e34363ea0a4ddb7bf0b76cf0c9c1ed16d3
+          NANO_HELPER_SHA256: 3e361ebd6598d76d4824038ebba3078d93e19d22a02bae4eac8e47ee56c960c9
         run: python3 -I -B -S scripts/ci_checks.py prepare-nano-node
       - name: Limit apt to the hosted Ubuntu image's Ubuntu sources
         run: sudo install -m 0644 ci/ubuntu-only.conf /etc/apt/apt.conf.d/99-btk-ubuntu
