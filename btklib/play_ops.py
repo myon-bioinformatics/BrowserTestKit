@@ -93,7 +93,8 @@ def check_play_ops(events, *, require=DEFAULT_REQUIRE):
                 problems.append(
                     f"event {i}: safety notice must precede play")
             for device in ("camera", "microphone"):
-                if ev.get(device) is True and ev.get("explicit_opt_in") is not True:
+                if (ev.get(device) is True
+                        and ev.get("explicit_opt_in") is not True):
                     problems.append(
                         f"event {i}: {device} on without explicit opt-in")
             for field in ("min_impulse", "cooldown_ms", "max_impulse",
@@ -225,3 +226,47 @@ def check_play_ops(events, *, require=DEFAULT_REQUIRE):
         if kind not in seen:
             problems.append(f"missing required evidence: {kind}")
     return problems
+
+
+def main(argv=None):
+    """No args: print the contract vocabulary.
+
+    ``check TRACE.json``: judge a saved trace (list, or {"events": [...]});
+    exit 0 = pass, 1 = violations, 2 = bad input.
+    """
+    import argparse
+    import pathlib
+    import sys
+
+    parser = argparse.ArgumentParser(
+        prog="btklib.play_ops",
+        description="Virtual boxing/cooking observation contract.")
+    sub = parser.add_subparsers(dest="command")
+    check = sub.add_parser("check", help="validate a JSON event trace")
+    check.add_argument(
+        "trace", help="JSON file: a list of events or {\"events\": [...]}")
+    check.add_argument("--require", default=",".join(DEFAULT_REQUIRE),
+                       help="comma-separated evidence kinds (empty = partial)")
+    args = parser.parse_args(argv)
+    if args.command != "check":
+        print("via:", " ".join(sorted(VIA)))
+        print("activities:", " ".join(sorted(ACTIVITIES)))
+        print("events:", " ".join(sorted(KNOWN)))
+        return 0
+    from btklib.json_structure import parse_json
+
+    try:
+        payload = parse_json(pathlib.Path(args.trace).read_bytes())
+        events = payload["events"] if isinstance(payload, dict) else payload
+        require = tuple(s for s in args.require.split(",") if s)
+        problems = check_play_ops(events, require=require)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+        print(f"play_ops: {error}", file=sys.stderr)
+        return 2
+    for problem in problems:
+        print(problem)
+    return 1 if problems else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
