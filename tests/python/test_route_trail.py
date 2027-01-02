@@ -319,6 +319,37 @@ def test_run_plan_rejects_bad_viewport_before_the_runtime(monkeypatch, bad):
         route_trail.run_plan([step], page_checks="yes")
 
 
+@pytest.mark.parametrize(("field", "bad", "message"), [
+    ("backend", "unknown", "invalid backend"),
+    ("backend", [], "invalid backend"),
+    ("backend", {}, "invalid backend"),
+    ("browser", "unknown", "invalid backend"),
+    ("browser", [], "invalid backend"),
+    ("page_checks", None, "page_checks"),
+    ("page_checks", "true", "page_checks"),
+    ("page_checks", 1, "page_checks"),
+])
+def test_worker_and_parent_reject_invalid_runtime_options_before_dispatch(monkeypatch, field, bad, message):
+    import builtins
+
+    original_import = builtins.__import__
+
+    def guard(name, *args, **kwargs):
+        if name.startswith("playwright"):
+            pytest.fail("invalid options reached browser import")
+        return original_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", guard)
+    monkeypatch.setattr(subprocess, "run", lambda *a, **kw: pytest.fail("runtime started"))
+    steps = [{"emoji": "🏠", "route": "/", "url": BASE}]
+    request = {"backend": "python", "browser": "chromium", "steps": steps,
+               "timeout_ms": 1000, field: bad}
+    with pytest.raises(ValueError, match=message):
+        route_trail._worker(request)
+    with pytest.raises(ValueError, match=message):
+        route_trail.run_plan(steps, **{field: bad})
+
+
 @pytest.mark.parametrize(("backend", "failure"), [
     ("python", None),
     ("python", ValueError),
