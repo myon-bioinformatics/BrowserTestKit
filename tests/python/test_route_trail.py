@@ -1,12 +1,13 @@
 """Route trails: shared navigation, execution, URL contracts and real-browser runs."""
 
-import asyncio, copy, importlib.util, json, subprocess, sys
+import asyncio, copy, json, subprocess, sys
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, Mock
 
 import pytest
 
+from btklib import route_trail
 from btklib.vendor_sources import cli_args
 from btklib.json_structure import parse_toon
 import fleet_check
@@ -38,11 +39,6 @@ def test_node_launcher_preserves_python_cli(tool, invalid, tmp_path):
 
 
 # ═══ · route trail ═══════════════════════════════════════════════════════════════════════════════════════
-
-spec = importlib.util.spec_from_file_location("route_trail", ROOT / "btklib" / "route_trail.py")
-route_trail = importlib.util.module_from_spec(spec)
-assert spec.loader
-spec.loader.exec_module(route_trail)
 
 ROUTE_FIXTURE = ROOT / "fixtures" / "route_trail.toon"
 CATALOG = parse_toon(ROUTE_FIXTURE.read_text(encoding="utf-8"))
@@ -406,10 +402,8 @@ def test_worker_closes_browser_before_exiting_playwright(monkeypatch, backend, f
 
 # ═══ · route trail execution ═════════════════════════════════════════════════════════════════════════════
 
-spec_route_trail_execution=importlib.util.spec_from_file_location('trail_execution',ROOT/'btklib/route_trail.py')
-m=importlib.util.module_from_spec(spec_route_trail_execution);spec_route_trail_execution.loader.exec_module(m)
 # CATALOG is loaded once from the canonical native fixture above.
-REG=m.load_registry(json.dumps(CATALOG))
+REG=route_trail.load_registry(json.dumps(CATALOG))
 LEGACY={'🏠':'/','🗺':'/hub'}
 class Page:
     def __init__(self):self.url='about:blank';self.visits=[]
@@ -420,7 +414,7 @@ class AsyncPage(Page):
     async def wait_for_url(self,predicate,**kwargs):return super().wait_for_url(predicate,**kwargs)
 
 def test_ids_and_emojis_produce_identical_plans_and_keep_metadata():
-    a=m.resolve('@home ↔ @hub',REG);b=m.resolve('🏠 ↔ 🗺',REG)
+    a=route_trail.resolve('@home ↔ @hub',REG);b=route_trail.resolve('🏠 ↔ 🗺',REG)
     assert a==b and [r['id'] for r in a]==['home','hub','home']
     assert a[1]['title']=='Hub' and a[1]['ready']['text']=='🗺️ Hub'
     a[0]['ready']['text']='mutated'
@@ -437,28 +431,28 @@ def test_ids_and_emojis_produce_identical_plans_and_keep_metadata():
 ])
 def test_invalid_catalogs_rejected(mutation):
     d=copy.deepcopy(CATALOG);mutation(d)
-    with pytest.raises(ValueError):m.load_registry(json.dumps(d))
+    with pytest.raises(ValueError):route_trail.load_registry(json.dumps(d))
 
 def test_full_plan_validation_precedes_navigation():
     p=Page()
-    with pytest.raises(ValueError):m.walk(p,'🏠 → 🦄',LEGACY)
-    with pytest.raises(ValueError):m.walk(p,'🏠',LEGACY,base='javascript:bad')
+    with pytest.raises(ValueError):route_trail.walk(p,'🏠 → 🦄',LEGACY)
+    with pytest.raises(ValueError):route_trail.walk(p,'🏠',LEGACY,base='javascript:bad')
     assert p.visits==[]
-    with pytest.raises(ValueError):m.validate_steps(m.resolve('🏠',LEGACY),0)
-    with pytest.raises(ValueError):m.resolve('→'.join(['🏠']*1001),LEGACY)
+    with pytest.raises(ValueError):route_trail.validate_steps(route_trail.resolve('🏠',LEGACY),0)
+    with pytest.raises(ValueError):route_trail.resolve('→'.join(['🏠']*1001),LEGACY)
 
 
 def test_hooks_are_ordered_and_caller_page_remains_owned():
     p=Page();seen=[]
-    result=m.walk(p,'🏠 ↔ 🗺',LEGACY,ready=lambda p,s:seen.append(('ready',s['index'])),check=lambda p,s:seen.append(('check',s['index'])))
+    result=route_trail.walk(p,'🏠 ↔ 🗺',LEGACY,ready=lambda p,s:seen.append(('ready',s['index'])),check=lambda p,s:seen.append(('check',s['index'])))
     assert result['ok'] and result['completed']==3
     assert seen==[('ready',0),('check',0),('ready',1),('check',1),('ready',2),('check',2)]
-    assert m.walk(p,'🏠',LEGACY)['ok'] and len(p.visits)==4
+    assert route_trail.walk(p,'🏠',LEGACY)['ok'] and len(p.visits)==4
     assert all(s['verification']=='url' for s in result['steps'])
 
 
 def test_pause_and_custom_navigation_keep_same_page():
-    p=Page();it=m.walk_steps(p,'🏠 → 🗺',LEGACY,navigate=lambda p,s:p.goto(s['url']))
+    p=Page();it=route_trail.walk_steps(p,'🏠 → 🗺',LEGACY,navigate=lambda p,s:p.goto(s['url']))
     assert next(it)['index']==0 and len(p.visits)==1
     p.retained='keep';assert next(it)['index']==1 and p.retained=='keep'
     with pytest.raises(StopIteration):next(it)
@@ -467,7 +461,7 @@ def test_pause_and_custom_navigation_keep_same_page():
 def test_failed_check_preserves_only_verified_prefix():
     p=Page()
     def check(p,s):return s['index']!=1
-    with pytest.raises(m.TrailExecutionError) as caught:m.walk(p,'🏠 → 🗺 → 🏠',LEGACY,check=check)
+    with pytest.raises(route_trail.TrailExecutionError) as caught:route_trail.walk(p,'🏠 → 🗺 → 🏠',LEGACY,check=check)
     r=caught.value.receipt
     assert r['completed']==1 and r['total']==3 and not r['ok']
     assert r['error']['index']==1 and r['error']['phase']=='verify'
@@ -476,88 +470,88 @@ def test_failed_check_preserves_only_verified_prefix():
 
 def test_sync_rejects_async_hook_without_silently_ignoring_it():
     async def hook(p,s):return True
-    with pytest.raises(m.TrailExecutionError,match='use awalk'):m.walk(Page(),'🏠',LEGACY,ready=hook)
+    with pytest.raises(route_trail.TrailExecutionError,match='use awalk'):route_trail.walk(Page(),'🏠',LEGACY,ready=hook)
 
 
 def test_async_iterator_awaits_hooks_and_preserves_page_state():
     async def run():
         p=AsyncPage();order=[]
         async def ready(p,s):await asyncio.sleep(0);order.append(s['index'])
-        it=m.awalk_steps(p,'🏠 → 🗺',LEGACY,ready=ready)
+        it=route_trail.awalk_steps(p,'🏠 → 🗺',LEGACY,ready=ready)
         assert (await anext(it))['index']==0 and p.visits==['http://localhost:8080/#/']
         p.retained='keep';assert (await anext(it))['index']==1 and p.retained=='keep'
         assert order==[0,1]
         with pytest.raises(StopAsyncIteration):await anext(it)
-        assert (await m.awalk(p,'🏠',LEGACY))['ok']
+        assert (await route_trail.awalk(p,'🏠',LEGACY))['ok']
     asyncio.run(run())
 
 
 def test_cleanup_failure_does_not_hide_primary_failure():
-    r=m._receipt([],2,{'phase':'ready','message':'primary'})
-    m._record_cleanup_failure(r, RuntimeError('cleanup'))
+    r=route_trail._receipt([],2,{'phase':'ready','message':'primary'})
+    route_trail._record_cleanup_failure(r, RuntimeError('cleanup'))
     assert r['error']['message']=='primary'
     assert r['cleanup_error']=='cleanup'
 
 
 def test_bridge_is_one_process_and_checks_receipt(monkeypatch):
-    steps=m.resolve('🏠 ↔ 🗺',LEGACY);calls=[]
+    steps=route_trail.resolve('🏠 ↔ 🗺',LEGACY);calls=[]
     def run(cmd,**kw):
         calls.append((cmd,kw));request=json.loads(kw['input']);rows=[{**s,'index':i,'status':'passed','verification':'url','observed_url':s['url']} for i,s in enumerate(request['steps'])]
-        return SimpleNamespace(stdout=json.dumps(m._receipt(rows,len(rows))),stderr='',returncode=0)
+        return SimpleNamespace(stdout=json.dumps(route_trail._receipt(rows,len(rows))),stderr='',returncode=0)
     monkeypatch.setattr(subprocess,'run',run)
-    result=m.run_plan(steps)
+    result=route_trail.run_plan(steps)
     assert result['ok'] and len(calls)==1 and calls[0][0][0]==sys.executable and 'cwd' not in calls[0][1]
     assert calls[0][1]['timeout']==120 and 'shell' not in calls[0][1]
 
 
 def _verified_receipt(plan):
-    return m._receipt([{**step, 'index': i, 'status': 'passed',
+    return route_trail._receipt([{**step, 'index': i, 'status': 'passed',
                         'verification': 'url+marker' if step.get('ready') else 'url',
                         'observed_url': step['url']}
                        for i, step in enumerate(copy.deepcopy(plan))], len(plan))
 
 
 def test_receipt_replay_accepts_complete_and_failed_prefix_without_navigation():
-    plan = m.resolve('@home ↔ @hub', REG)
+    plan = route_trail.resolve('@home ↔ @hub', REG)
     receipt = _verified_receipt(plan)
     before = copy.deepcopy((plan, receipt))
-    assert m.validate_receipt(plan, receipt) == receipt
-    prefix = m._receipt(receipt['steps'][:1], len(plan), {
+    assert route_trail.validate_receipt(plan, receipt) == receipt
+    prefix = route_trail._receipt(receipt['steps'][:1], len(plan), {
         'phase': 'ready', 'message': 'missing marker', 'index': 1, 'route': plan[1]['route']})
-    assert not m.validate_receipt(plan, prefix)['ok']
-    cleanup = m._receipt(receipt['steps'], len(plan), {'phase': 'cleanup', 'message': 'close failed'})
-    assert not m.validate_receipt(plan, cleanup)['ok']
+    assert not route_trail.validate_receipt(plan, prefix)['ok']
+    cleanup = route_trail._receipt(receipt['steps'], len(plan), {'phase': 'cleanup', 'message': 'close failed'})
+    assert not route_trail.validate_receipt(plan, cleanup)['ok']
     assert (plan, receipt) == before
 
 
 def test_empty_exception_message_preserves_failed_prefix_in_replay_and_bridge(monkeypatch):
     page = Page()
-    plan = m.resolve('🏠 ↔ 🗺', LEGACY)
+    plan = route_trail.resolve('🏠 ↔ 🗺', LEGACY)
 
     def check(page, step):
         if step['index'] == 1:
             raise AssertionError()
 
-    with pytest.raises(m.TrailExecutionError) as caught:
-        m.walk(page, '🏠 ↔ 🗺', LEGACY, check=check)
+    with pytest.raises(route_trail.TrailExecutionError) as caught:
+        route_trail.walk(page, '🏠 ↔ 🗺', LEGACY, check=check)
     receipt = caught.value.receipt
     assert receipt['completed'] == 1 and not receipt['ok']
     assert receipt['error'] == {'index': 1, 'route': '/hub', 'phase': 'verify',
                                 'message': '', 'type': 'AssertionError'}
-    assert m.validate_receipt(plan, receipt) is receipt
+    assert route_trail.validate_receipt(plan, receipt) is receipt
     monkeypatch.setattr(subprocess, 'run', lambda *a, **kw: SimpleNamespace(
         stdout=json.dumps(receipt), stderr='', returncode=1))
-    assert m.run_plan(plan) == {**receipt, 'backend': 'python', 'browser': 'chromium', 'exit_code': 1}
+    assert route_trail.run_plan(plan) == {**receipt, 'backend': 'python', 'browser': 'chromium', 'exit_code': 1}
     assert page.visits == [step['url'] for step in plan[:2]]
 
 
 def test_empty_cleanup_message_preserves_completed_steps_in_failed_receipt():
-    plan = m.resolve('🏠 ↔ 🗺', LEGACY)
-    receipt = m.walk(Page(), '🏠 ↔ 🗺', LEGACY)
+    plan = route_trail.resolve('🏠 ↔ 🗺', LEGACY)
+    receipt = route_trail.walk(Page(), '🏠 ↔ 🗺', LEGACY)
     verified = copy.deepcopy(receipt['steps'])
 
-    m._record_cleanup_failure(receipt, RuntimeError())
-    assert m.validate_receipt(plan, receipt) is receipt
+    route_trail._record_cleanup_failure(receipt, RuntimeError())
+    assert route_trail.validate_receipt(plan, receipt) is receipt
     assert not receipt['ok'] and receipt['completed'] == len(plan)
     assert receipt['steps'] == verified
     assert receipt['error'] == {'phase': 'cleanup', 'message': ''}
@@ -573,9 +567,9 @@ def test_empty_cleanup_message_preserves_completed_steps_in_failed_receipt():
     {'phase': 'verify', 'message': False},
 ])
 def test_failure_receipt_requires_nonempty_phase_and_string_message(error):
-    plan = m.resolve('🏠 ↔ 🗺', LEGACY)
+    plan = route_trail.resolve('🏠 ↔ 🗺', LEGACY)
     with pytest.raises(ValueError, match='phase and message'):
-        m.validate_receipt(plan, m._receipt([], len(plan), error))
+        route_trail.validate_receipt(plan, route_trail._receipt([], len(plan), error))
 
 
 @pytest.mark.parametrize('mutate', [
@@ -597,16 +591,16 @@ def test_failure_receipt_requires_nonempty_phase_and_string_message(error):
     lambda r: r.update(exit_code=1),
 ])
 def test_receipt_mutations_are_rejected_by_replay_and_process_bridge(monkeypatch, mutate):
-    plan = m.resolve('@home ↔ @hub', REG)
+    plan = route_trail.resolve('@home ↔ @hub', REG)
     receipt = _verified_receipt(plan)
     original = copy.deepcopy((plan, receipt))
     changed = copy.deepcopy(receipt)
     mutate(changed)
     with pytest.raises(ValueError):
-        m.validate_receipt(plan, changed)
+        route_trail.validate_receipt(plan, changed)
     monkeypatch.setattr(subprocess, 'run', lambda *a, **kw: SimpleNamespace(
         stdout=json.dumps(changed), stderr='', returncode=0))
-    result = m.run_plan(plan)
+    result = route_trail.run_plan(plan)
     assert not result['ok'] and result['completed'] == 0 and result['error']['phase'] == 'protocol'
     assert (plan, receipt) == original
 
@@ -618,7 +612,7 @@ def test_receipt_mutations_are_rejected_by_replay_and_process_bridge(monkeypatch
 ])
 def test_invalid_or_stale_runtime_success_is_not_accepted(monkeypatch,raw):
     monkeypatch.setattr(subprocess,'run',lambda *a,**kw:SimpleNamespace(stdout=raw,stderr='failed runtime',returncode=0))
-    r=m.run_plan(m.resolve('🏠 ↔ 🗺',LEGACY));assert not r['ok'] and r['error']['phase']=='protocol'
+    r=route_trail.run_plan(route_trail.resolve('🏠 ↔ 🗺',LEGACY));assert not r['ok'] and r['error']['phase']=='protocol'
 
 
 
@@ -629,11 +623,11 @@ def test_invalid_or_stale_runtime_success_is_not_accepted(monkeypatch,raw):
     r'"extra":"\ud800",',
 ])
 def test_runtime_rejects_ambiguous_json_receipts(monkeypatch, prefix):
-    plan = m.resolve('🏠', LEGACY)
+    plan = route_trail.resolve('🏠', LEGACY)
     raw = '{' + prefix + json.dumps(_verified_receipt(plan))[1:]
     monkeypatch.setattr(subprocess, 'run', lambda *a, **kw: SimpleNamespace(
         stdout=raw, stderr='', returncode=0))
-    result = m.run_plan(plan)
+    result = route_trail.run_plan(plan)
     assert not result['ok'] and result['completed'] == 0
     assert result['error']['phase'] == 'protocol'
 
@@ -643,7 +637,7 @@ def test_runtime_rejects_invalid_utf8(monkeypatch):
         assert kwargs['errors'] == 'strict'
         raise UnicodeDecodeError('utf-8', b'\xff', 0, 1, 'invalid start byte')
     monkeypatch.setattr(subprocess, 'run', run)
-    result = m.run_plan(m.resolve('🏠', LEGACY))
+    result = route_trail.run_plan(route_trail.resolve('🏠', LEGACY))
     assert not result['ok'] and result['error']['phase'] == 'protocol'
 
 
@@ -655,8 +649,8 @@ def test_runtime_rejects_invalid_utf8(monkeypatch):
 def test_worker_rejects_ambiguous_json_before_dispatch(monkeypatch, capsys, raw):
     import io
     monkeypatch.setattr(sys, 'stdin', io.StringIO(raw))
-    monkeypatch.setattr(m, '_worker', lambda request: pytest.fail('invalid JSON reached worker'))
-    assert m._worker_main() == 1
+    monkeypatch.setattr(route_trail, '_worker', lambda request: pytest.fail('invalid JSON reached worker'))
+    assert route_trail._worker_main() == 1
     result = json.loads(capsys.readouterr().out)
     assert not result['ok'] and result['completed'] == result['total'] == 0
     assert result['error']['phase'] == 'setup'
@@ -671,7 +665,7 @@ def test_worker_rejects_ambiguous_json_before_dispatch(monkeypatch, capsys, raw)
 def test_worker_malformed_json_reports_setup_failure(monkeypatch, capsys, raw):
     import io
     monkeypatch.setattr(sys, 'stdin', io.StringIO(raw))
-    assert m._worker_main() == 1
+    assert route_trail._worker_main() == 1
     result = json.loads(capsys.readouterr().out)
     assert not result['ok'] and result['completed'] == 0
     assert result['total'] == 0 and result['error']['phase'] == 'setup'
@@ -680,15 +674,15 @@ def test_worker_malformed_json_reports_setup_failure(monkeypatch, capsys, raw):
 def test_overall_deadline_and_cli_failure_are_reported(monkeypatch,capsys):
     def timeout(*a,**kw):raise subprocess.TimeoutExpired(a[0],kw['timeout'])
     monkeypatch.setattr(subprocess,'run',timeout)
-    assert m.main(['@home','--registry',str(ROOT/'fixtures/route_trail.toon'),'--run','--json'])==1
+    assert route_trail.main(['@home','--registry',str(ROOT/'fixtures/route_trail.toon'),'--run','--json'])==1
     r=json.loads(capsys.readouterr().out);assert not r['ok'] and r['error']['phase']=='process'
 
 
 @pytest.mark.parametrize('trail', ['🏠 ↔ 🌍', '🏠 ↔ @world', '@home ↔ 🌍', '🏠→@world→🏠'])
 def test_emoji_and_id_arguments_are_interchangeable(trail, capsys):
-    assert m.main([trail, '--registry', str(ROOT/'fixtures/route_trail.toon'), '--json']) == 0
+    assert route_trail.main([trail, '--registry', str(ROOT/'fixtures/route_trail.toon'), '--json']) == 0
     rows = json.loads(capsys.readouterr().out)
-    assert rows == m.resolve('@home ↔ @world', REG)
+    assert rows == route_trail.resolve('@home ↔ @world', REG)
 
 
 def test_multicodepoint_emoji_is_a_whole_identity():
@@ -697,23 +691,14 @@ def test_multicodepoint_emoji_is_a_whole_identity():
         {'id':'flag','emoji':'🇯🇵','route':'/flag'},
         {'id':'key','emoji':'1️⃣','route':'/key'},
     ]}
-    registry = m.load_registry(json.dumps(catalog))
-    assert [s['route'] for s in m.resolve('👩🏽‍💻 → 🇯🇵 → 1️⃣', registry)] == ['/coder','/flag','/key']
+    registry = route_trail.load_registry(json.dumps(catalog))
+    assert [s['route'] for s in route_trail.resolve('👩🏽‍💻 → 🇯🇵 → 1️⃣', registry)] == ['/coder','/flag','/key']
     with pytest.raises(ValueError, match='unknown'):
-        m.resolve('👩‍💻', registry)  # Skin tone and ZWJ are not discarded.
+        route_trail.resolve('👩‍💻', registry)  # Skin tone and ZWJ are not discarded.
 
 
 # ═══ · execution url contract ════════════════════════════════════════════════════════════════════════════
-# Expected URL decisions and preflight side effects for the route trail.
-
-def load(name):
-    spec = importlib.util.spec_from_file_location(name, ROOT / 'btklib' / (name + '.py'))
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-trail = load('route_trail')
+# Expected URL decisions and preflight side effects for the route route_trail.
 
 def python_calls(fn, cases):
     out = []
@@ -765,10 +750,10 @@ def step(url):
 @pytest.mark.parametrize('url,expected', [(u, True) for u in VALID] + [(u, False) for u in INVALID])
 def test_python_expected_url_decisions(url, expected):
     if expected:
-        assert trail.validate_steps([step(url)]) == [step(url)]
+        assert route_trail.validate_steps([step(url)]) == [step(url)]
     else:
         with pytest.raises(ValueError, match='execution URLs'):
-            trail.validate_steps([step(url)])
+            route_trail.validate_steps([step(url)])
 
 
 def test_port_boundaries_have_expected_decisions():
@@ -777,13 +762,13 @@ def test_port_boundaries_have_expected_decisions():
     expected = [port in (1, 65534, 65535) for _ in range(3)
                 for port in (0, 1, 65534, 65535, 65536, 99999)]
     cases = [[[step(u)]] for u in urls]
-    assert [r['ok'] for r in python_calls(trail.validate_steps, cases)] == expected
+    assert [r['ok'] for r in python_calls(route_trail.validate_steps, cases)] == expected
 
 
 @pytest.mark.parametrize('bad_url', INVALID)
 def test_invalid_later_step_prevents_python_navigation_and_process(monkeypatch, bad_url):
     plan = [step('http://localhost/'), step(bad_url)]
-    monkeypatch.setattr(trail, 'resolve', lambda *a, **kw: plan)
+    monkeypatch.setattr(route_trail, 'resolve', lambda *a, **kw: plan)
     class Page:
         def goto(self, *a, **kw):
             pytest.fail('navigation began before whole-plan validation')
@@ -791,9 +776,9 @@ def test_invalid_later_step_prevents_python_navigation_and_process(monkeypatch, 
         pytest.fail('runtime subprocess began before whole-plan validation')
     monkeypatch.setattr(subprocess, 'run', run)
     with pytest.raises(ValueError):
-        trail.walk(Page(), 'unused', {})
+        route_trail.walk(Page(), 'unused', {})
     with pytest.raises(ValueError):
-        asyncio.run(trail.awalk(Page(), 'unused', {}))
+        asyncio.run(route_trail.awalk(Page(), 'unused', {}))
     for backend in ('python', 'python-async'):
         with pytest.raises(ValueError):
-            trail.run_plan(plan, backend=backend)
+            route_trail.run_plan(plan, backend=backend)
