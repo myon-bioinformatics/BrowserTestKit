@@ -19,8 +19,8 @@ real-device evidence.
 """
 from __future__ import annotations
 
-import math
 from collections.abc import Mapping
+from sys import float_info
 
 VIA = frozenset({"mouse", "touch", "keyboard", "hand", "text"})
 ACTIONS = frozenset({"select", "place", "swap", "cancel", "reject"})
@@ -109,8 +109,7 @@ def check_placement_ops(events, *, require=DEFAULT_REQUIRE):
             problems.append(f"event {i}: page error {ev.get('message')!r}")
         elif kind == "viewport":
             width = ev.get("width")
-            if type(width) not in (int, float) or not math.isfinite(width) \
-                    or width <= 0:
+            if type(width) not in (int, float) or not 0 < width <= float_info.max:
                 problems.append(
                     f"event {i}: viewport width must be finite and positive")
             seen.add("viewport")
@@ -266,7 +265,7 @@ def check_placement_ops(events, *, require=DEFAULT_REQUIRE):
             if clock is not None:
                 if not isinstance(clock, Mapping) or any(
                         not isinstance(s, str) or type(v) not in (int, float)
-                        or not math.isfinite(v) or v < 0
+                        or not 0 <= v <= float_info.max
                         for s, v in clock.items()):
                     problems.append(
                         f"event {i}: clock must map sides to finite seconds >= 0")
@@ -297,9 +296,10 @@ def main(argv=None):
     exit 0 = pass, 1 = violations, 2 = bad input.
     """
     import argparse
-    import json
     import pathlib
     import sys
+
+    from btklib.json_structure import parse_json
 
     parser = argparse.ArgumentParser(
         prog="btklib.placement_ops",
@@ -317,7 +317,7 @@ def main(argv=None):
         print("events:", " ".join(sorted(KNOWN)))
         return 0
     try:
-        payload = json.loads(pathlib.Path(args.trace).read_text(encoding="utf-8"))
+        payload = parse_json(pathlib.Path(args.trace).read_bytes())
         events = payload["events"] if isinstance(payload, dict) else payload
         require = tuple(s for s in args.require.split(",") if s)
         problems = check_placement_ops(events, require=require)
