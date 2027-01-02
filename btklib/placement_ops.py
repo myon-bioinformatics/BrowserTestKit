@@ -174,6 +174,9 @@ def check_placement_ops(events, *, require=DEFAULT_REQUIRE):
                 cell = _cell(ev.get("cell"))
                 if cell is None:
                     problems.append(f"event {i}: reject needs the attempted cell")
+                elif board is None:
+                    problems.append(f"event {i}: reject before board size observed")
+                    continue
                 elif inside(cell) and occupant(cell, exclude=oid) is None:
                     problems.append(
                         f"event {i}: reject of legal cell {cell} for {oid}")
