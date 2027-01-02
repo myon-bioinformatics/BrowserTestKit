@@ -131,6 +131,8 @@ def check_placement_ops(events, *, require=DEFAULT_REQUIRE):
             if not isinstance(oid, str) or not oid \
                     or not isinstance(shape, str) or not shape:
                 problems.append(f"event {i}: object needs id and shape digest")
+            elif "cell" not in ev:
+                problems.append(f"event {i}: object needs an explicit cell or null")
             elif raw is not None and cell is None:
                 problems.append(f"event {i}: object cell must be [x, y] or null")
             elif oid in shapes:
@@ -221,6 +223,10 @@ def check_placement_ops(events, *, require=DEFAULT_REQUIRE):
                 continue
             # Objects registered after the snapshot keep their cell.
             expected = {oid: stack[-1].get(oid, cells[oid]) for oid in shapes}
+            occupied = [cell for cell in expected.values() if cell is not None]
+            if len(occupied) != len(set(occupied)):
+                problems.append(f"event {i}: {kind} restores an occupied cell")
+                continue
             observed = _cells_snapshot(ev.get("cells"), shapes)
             if observed != expected:
                 problems.append(
