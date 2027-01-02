@@ -552,6 +552,53 @@ def test_browser_observes_lines_and_rejects_size_paint_and_compositing_faults(te
         page.close()
 
 
+@pytest.mark.browser
+@pytest.mark.parametrize("width", (320, 1280))
+@pytest.mark.parametrize("dark", (False, True))
+def test_css_background_requires_painted_layout_surface(text_browser, width, dark):
+    page = text_browser.new_page(viewport={"width": width, "height": 720})
+    ink, ground = ("#ffffff", "#000000") if dark else ("#000000", "#ffffff")
+    try:
+        # The two internal SVG nodes expose computed background-color and
+        # positive geometry, but do not paint that color behind their text.
+        page.set_content(f"""<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
+          <body style="margin:0;background:{ink}">
+          <div class="ground" style="background:{ground};width:288px">
+            <svg width="288" height="120" style="display:block">
+              <text class="label" x="12" y="40" font-size="20" fill="{ink}">HTML ABC</text>
+            </svg>
+          </div>
+          <svg class="ground" width="288" height="120" style="display:block;background:{ground}">
+            <text class="label" x="12" y="40" font-size="20" fill="{ink}">SVG ABC</text>
+          </svg>
+          <svg width="288" height="120" style="display:block">
+            <g class="ground" style="background:{ground}">
+              <rect width="288" height="120" fill="none"/>
+              <text class="label" x="12" y="40" font-size="20" fill="{ink}">GROUP ABC</text>
+            </g>
+          </svg>
+          <svg width="288" height="120" style="display:block">
+            <svg class="ground" width="288" height="120" style="background:{ground}">
+              <text class="label" x="12" y="40" font-size="20" fill="{ink}">INNER ABC</text>
+            </svg>
+          </svg></body>""")
+        receipt = observe_svg_text(page.locator(".label"), background_selector=".ground",
+                                   minimum_css_px=12, minimum_contrast=4.5)
+        assert receipt["count"] == 4 and receipt["status"] == "unsupported", receipt
+        items = receipt["items"]
+        assert [row["label"] for row in items] == ["HTML ABC", "SVG ABC", "GROUP ABC", "INNER ABC"]
+        assert [row["status"] for row in items] == ["pass", "pass", "unsupported", "unsupported"], receipt
+        assert all(row["background"] == items[0]["background"] for row in items)
+        for row in items[2:]:
+            assert row["background_box"]["width"] > 0 and row["background_box"]["height"] > 0
+            assert not row["background_visible"]
+            assert "css_background_not_svg_paint" in row["unsupported"]
+            assert row["contrast_ratio"] is None
+            assert evaluate(row)["status"] == "unsupported"
+    finally:
+        page.close()
+
+
 def test_invalid_background_kind_rejects_before_browser_access():
     with pytest.raises(ValueError, match="background_kind"):
         observe_svg_text(object(), background_selector="#ground", background_kind="guess",
