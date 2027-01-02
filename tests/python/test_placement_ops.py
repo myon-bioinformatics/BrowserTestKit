@@ -144,6 +144,36 @@ class PlacementOpsTest(unittest.TestCase):
         ]
         self.assertTrue(check_placement_ops(trace, require=()))
 
+    def test_history_restore_cannot_collide_with_later_registration(self):
+        base = prefix() + [op("chair", "mouse", "select"),
+                           op("chair", "mouse", "place", cell=[2, 0])]
+        undone = {"chair": [0, 0], "table": [1, 0], "lamp": None}
+        redone = {"chair": [2, 0], "table": [1, 0], "lamp": None}
+        for kind, before, target, occupied_cell in (
+            ("undo", base, undone, [0, 0]),
+            ("redo", base + [ev("undo", via="keyboard", cells=undone)],
+             redone, [2, 0]),
+        ):
+            for cell in (occupied_cell, [3, 0], None):
+                with self.subTest(kind=kind, cell=cell):
+                    trace = before + [
+                        ev("object", id="new", shape="new-v1", cell=cell),
+                        ev(kind, via="keyboard", cells=dict(target, new=cell)),
+                    ]
+                    problems = check_placement_ops(trace, require=())
+                    if cell == occupied_cell:
+                        self.assertTrue(any("occupied cell" in p for p in problems),
+                                        problems)
+                    else:
+                        self.assertEqual(problems, [])
+
+    def test_missing_object_cell_is_not_explicit_stowage(self):
+        trace = clean_trace()
+        del trace[4]["cell"]
+        self.assertTrue(any("explicit cell" in p
+                            for p in check_placement_ops(trace)))
+        self.assertEqual(check_placement_ops(clean_trace()), [])
+
     def test_save_reload_must_match_placement(self):
         for kind in ("save", "reload"):
             trace = prefix() + [ev(kind, objects=dict(SHAPES),
