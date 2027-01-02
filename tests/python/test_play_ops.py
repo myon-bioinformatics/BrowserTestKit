@@ -170,5 +170,37 @@ class TraceShapeTest(unittest.TestCase):
                                            require=())))
 
 
+    def test_malformed_event_names_report_violations(self):
+        for bad in ([], {}):
+            prefix = [cooking_session(), ev("ingredient", id="egg")]
+            cases = [
+                ([ev(bad)], "unknown type"),
+                ([boxing_session(activity=bad)], "unknown activity"),
+                ([boxing_session(), hit(0, 2, 10, 5, via=bad)], "hit via"),
+            ]
+            for field, message in (("action", "unknown cook action"),
+                                   ("id", "unknown ingredient"),
+                                   ("via", "cook via")):
+                fields = dict(id="egg", action="grab", via="touch")
+                fields[field] = bad
+                cases.append((prefix + [ev("cook", **fields)], message))
+            for trace, message in cases:
+                with self.subTest(bad=bad, message=message):
+                    self.assertTrue(any(message in p for p in
+                                        check_play_ops(trace, require=())))
+
+    def test_malformed_require_cannot_disable_evidence(self):
+        trace = [boxing_session()]
+        for require in ("", b"", bytearray(), {}, None, (["session"],), ("",)):
+            with self.subTest(require=require):
+                self.assertTrue(any("require must" in p for p in
+                                    check_play_ops(trace, require=require)))
+        for require in ((), [], ("session",), ["session"], iter(["session"])):
+            with self.subTest(require=require):
+                self.assertEqual(check_play_ops(trace, require=require), [])
+        self.assertEqual(check_play_ops(trace, require=("hit",)),
+                         ["missing required evidence: hit"])
+
+
 if __name__ == "__main__":
     unittest.main()
