@@ -456,12 +456,14 @@ def _worker_main():
         raw = sys.stdin.read(2 * 1024 * 1024 + 1)
         if len(raw.encode('utf-8')) > 2 * 1024 * 1024:
             raise ValueError('execution plan exceeds 2 MiB')
-        request = json.loads(raw)
+        from btklib.json_structure import parse_json
+        request = parse_json(raw)
         result = _worker(request)
     except TrailExecutionError as exc:
         result = exc.receipt
     except Exception as exc:
-        result = _receipt([], len(request.get('steps', [])) if isinstance(request, dict) else 0,
+        steps = request.get('steps') if isinstance(request, dict) else None
+        result = _receipt([], len(steps) if isinstance(steps, list) else 0,
                           {'phase': 'setup', 'message': str(exc)[:2000], 'type': type(exc).__name__})
     print(json.dumps(result, ensure_ascii=False))
     return 0 if result['ok'] else 1
@@ -530,11 +532,14 @@ def run_plan(steps, *, backend='python', browser='chromium', timeout_ms=10000, r
     cmd = [sys.executable, str(Path(__file__).resolve()), '--worker']
     try:
         child = subprocess.run(cmd, input=json.dumps(request, ensure_ascii=False), capture_output=True,
-                               text=True, encoding='utf-8', errors='replace', timeout=run_timeout, check=False)
+                               text=True, encoding='utf-8', errors='strict', timeout=run_timeout, check=False)
+    except UnicodeError as exc:
+        return _receipt([], len(steps), {'phase': 'protocol', 'message': str(exc)[:2000]})
     except (OSError, subprocess.TimeoutExpired) as exc:
         return _receipt([], len(steps), {'phase': 'process', 'message': str(exc)[:2000], 'type': type(exc).__name__})
     try:
-        result = json.loads(child.stdout)
+        from btklib.json_structure import parse_json
+        result = parse_json(child.stdout)
         validate_receipt(steps, result)
     except (ValueError, TypeError):
         return _receipt([], len(steps), {'phase': 'protocol', 'message': 'runtime did not return a valid receipt: ' + child.stderr[-1000:]})
