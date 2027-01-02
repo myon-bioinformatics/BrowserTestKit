@@ -292,12 +292,12 @@ python -S -m btklib.hit_probe factorize test-results/hit-probe/map.json --rank 3
 
 Stdlib-only (`python -S`). Pages are named by their emoji identity, and a trail is walked in order: `A → B` goes to B, `A ↔ B` goes to B and back (ASCII `->` / `<->` also work). The registry is a JSON object or any source file with `'/route': '🏠'` pairs, such as flutter_navigation_basic's generated `page_identities.g.dart` (`--map pageEmojis`; values that are routes, i.e. alias maps, are skipped).
 
-The `page_identities.g.dart` example needs a flutter_navigation_basic checkout; `fixtures/route_trail_registry.json` works without one.
+The `page_identities.g.dart` example needs a flutter_navigation_basic checkout; `fixtures/route_trail.toon` works without one.
 
 ```bash
 python -S -m btklib.route_trail '🏠 → 🗺 → 🌍 ↔ 🕶' --registry lib/shared/navigation/page_identities.g.dart \
   --map pageEmojis --base https://myon-bioinformatics.github.io/flutter_navigation_basic/
-python -S -m btklib.route_trail '🏠 ↔ 🗺' --registry fixtures/route_trail_registry.json --json   # emoji, route, url
+python -S -m btklib.route_trail '🏠 ↔ 🗺' --registry fixtures/route_trail.toon --json   # identity, route, URL, and readiness metadata
 ```
 
 - Emoji are compared without variation selectors (`EMOJI_VARIATION_SELECTOR`); an emoji naming two routes after that is a registry error.

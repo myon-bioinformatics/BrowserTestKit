@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, MagicMock, Mock
 import pytest
 
 from btklib.vendor_sources import cli_args
+from btklib.json_structure import parse_toon
 import fleet_check
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -21,7 +22,7 @@ def test_node_launcher_preserves_python_cli(tool, invalid, tmp_path):
     """The replacement Node entry point preserves output, errors and exit codes."""
     if tool == "route_trail":
         args = ["🦄" if invalid else "🏠 ↔ 🗺", "--registry",
-                str(ROOT / "fixtures/route_trail_registry.json"), "--json"]
+                str(ROOT / "fixtures/route_trail.toon"), "--json"]
     else:
         saved = tmp_path / "map.json"
         saved.write_text(json.dumps({"map": ["110", "110"]}), encoding="utf-8")
@@ -43,7 +44,10 @@ route_trail = importlib.util.module_from_spec(spec)
 assert spec.loader
 spec.loader.exec_module(route_trail)
 
-REGISTRY = route_trail.load_registry((ROOT / "fixtures" / "route_trail_registry.json").read_text(encoding="utf-8"))
+ROUTE_FIXTURE = ROOT / "fixtures" / "route_trail.toon"
+CATALOG = parse_toon(ROUTE_FIXTURE.read_text(encoding="utf-8"))
+LEGACY_JSON = json.dumps({row["route"]: row["emoji"] for row in CATALOG["pages"]}, ensure_ascii=False)
+REGISTRY = route_trail.load_registry(LEGACY_JSON)
 DART = """const pageEmojis = <String, String>{
   '/': '🏠',
   '/hub': '🗺️',
@@ -63,6 +67,26 @@ const pageRouteAliases = <String, String>{
 ])
 def test_trail_grammar(trail, routes):
     assert [r["route"] for r in route_trail.resolve(trail, REGISTRY)] == routes
+
+
+def test_one_native_catalog_preserves_both_registry_contracts():
+    native = route_trail.load_registry(ROUTE_FIXTURE.read_text(), name=str(ROUTE_FIXTURE))
+    assert native == route_trail.load_registry(json.dumps(CATALOG))
+    assert route_trail.load_registry(ROUTE_FIXTURE.read_text()) == native
+    for trail in ("🏠→🗺", "🏠↔🗺", "🗺️→🌍→🕒", "🏠→🗺→🌍↔🕒"):
+        for hashing in (True, False):
+            rich = route_trail.resolve(trail, native, hash_routing=hashing)
+            legacy = route_trail.resolve(trail, REGISTRY, hash_routing=hashing)
+            assert [{key: row[key] for key in ("emoji", "route", "url")} for row in rich] == legacy
+    assert route_trail.resolve("@home↔@hub", native) == route_trail.resolve("🏠↔🗺", native)
+    assert not (ROOT / "fixtures/route_trail_registry.json").exists()
+    assert not (ROOT / "fixtures/route_trail_execution.json").exists()
+
+
+@pytest.mark.parametrize("text", ["schema: wrong\npages[0]:\n", "schema: route-trail/1\npages[2]:\n", "schema: route-trail/1\nschema: route-trail/1\npages[0]:\n"])
+def test_malformed_native_catalog_is_not_a_legacy_map(text):
+    with pytest.raises(ValueError):
+        route_trail.load_registry(text, name="bad.toon")
 
 
 def test_variation_selector_is_ignored_both_ways():
@@ -105,8 +129,14 @@ def test_bad_trails(trail, message):
         route_trail.resolve(trail, REGISTRY)
 
 
-def test_cli(tmp_path, capsys):
-    registry = str(ROOT / "fixtures" / "route_trail_registry.json")
+@pytest.mark.parametrize("native", [False, True])
+def test_cli(tmp_path, capsys, native):
+    if native:
+        registry = str(ROUTE_FIXTURE)
+    else:
+        saved = tmp_path / "legacy.json"
+        saved.write_text(LEGACY_JSON, encoding="utf-8")
+        registry = str(saved)
     assert route_trail.main(["🏠 ↔ 🗺", "--registry", registry, "--base", "https://x/"]) == 0
     assert capsys.readouterr().out.splitlines() == ["https://x/#/", "https://x/#/hub", "https://x/#/"]
     assert route_trail.main(["🗺", "--registry", registry, "--json"]) == 0
@@ -129,7 +159,7 @@ BROWSER_CASES = (
 
 
 def registry():
-    return route_trail.load_registry((ROOT / "fixtures" / "route_trail_execution.json").read_text())
+    return route_trail.load_registry((ROOT / "fixtures" / "route_trail.toon").read_text())
 
 
 @pytest.mark.browser
@@ -227,7 +257,7 @@ def test_async_walk(browser_name, device_name, tmp_path):
 @pytest.mark.parametrize("backend", ("python", "python-async"))
 def test_cli_run_from_stdlib_parent(backend):
     child = cli_args.run_cli(ROOT / "btklib/route_trail.py", "🏠 ↔ 🌍",
-                             "--registry", ROOT / "fixtures/route_trail_execution.json", "--base", BASE,
+                             "--registry", ROOT / "fixtures/route_trail.toon", "--base", BASE,
                              "--run", "--backend", backend, "--json", python_options=("-S",), timeout=30)
     assert child.returncode == 0, child.stdout + child.stderr
     result = json.loads(child.stdout)
@@ -261,7 +291,7 @@ def test_run_plan_viewport_and_page_checks(tmp_path, backend):
 
 @pytest.mark.parametrize("viewport", ("wide", "390", "390x", "x844"))
 def test_cli_rejects_a_malformed_viewport(viewport):
-    child = cli_args.run_cli(ROOT / "btklib/route_trail.py", "🏠", "--registry", ROOT / "fixtures/route_trail_execution.json",
+    child = cli_args.run_cli(ROOT / "btklib/route_trail.py", "🏠", "--registry", ROOT / "fixtures/route_trail.toon",
                              "--run", "--viewport", viewport, "--page-checks", python_options=("-S",), timeout=30)
     assert child.returncode == 2 and "--viewport must be WxH" in child.stderr
 
@@ -335,7 +365,7 @@ def test_worker_closes_browser_before_exiting_playwright(monkeypatch, backend, f
 spec_route_trail_execution=importlib.util.spec_from_file_location('trail_execution',ROOT/'btklib/route_trail.py')
 m=importlib.util.module_from_spec(spec_route_trail_execution);spec_route_trail_execution.loader.exec_module(m)
 m=importlib.util.module_from_spec(spec_route_trail_execution);spec_route_trail_execution.loader.exec_module(m)
-CATALOG=json.loads((ROOT/'fixtures/route_trail_execution.json').read_text())
+# CATALOG is loaded once from the canonical native fixture above.
 REG=m.load_registry(json.dumps(CATALOG))
 LEGACY={'🏠':'/','🗺':'/hub'}
 class Page:
@@ -551,13 +581,13 @@ def test_invalid_or_stale_runtime_success_is_not_accepted(monkeypatch,raw):
 def test_overall_deadline_and_cli_failure_are_reported(monkeypatch,capsys):
     def timeout(*a,**kw):raise subprocess.TimeoutExpired(a[0],kw['timeout'])
     monkeypatch.setattr(subprocess,'run',timeout)
-    assert m.main(['@home','--registry',str(ROOT/'fixtures/route_trail_execution.json'),'--run','--json'])==1
+    assert m.main(['@home','--registry',str(ROOT/'fixtures/route_trail.toon'),'--run','--json'])==1
     r=json.loads(capsys.readouterr().out);assert not r['ok'] and r['error']['phase']=='process'
 
 
 @pytest.mark.parametrize('trail', ['🏠 ↔ 🌍', '🏠 ↔ @world', '@home ↔ 🌍', '🏠→@world→🏠'])
 def test_emoji_and_id_arguments_are_interchangeable(trail, capsys):
-    assert m.main([trail, '--registry', str(ROOT/'fixtures/route_trail_execution.json'), '--json']) == 0
+    assert m.main([trail, '--registry', str(ROOT/'fixtures/route_trail.toon'), '--json']) == 0
     rows = json.loads(capsys.readouterr().out)
     assert rows == m.resolve('@home ↔ @world', REG)
 

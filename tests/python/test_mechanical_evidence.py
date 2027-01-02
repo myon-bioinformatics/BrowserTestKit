@@ -58,7 +58,7 @@ def test_check_plan_rejects_interactive_steps():
 
 
 def test_shots_from_trail_uses_route_trail():
-    registry = (ROOT / "fixtures/route_trail_registry.json").read_text(encoding="utf-8")
+    registry = (ROOT / "fixtures/route_trail.toon").read_text(encoding="utf-8")
     shots = mechanical.shots_from_trail(
         "🏠 → 🗺", registry, base="http://127.0.0.1:9/", hash_routing=True, viewport="400x300"
     )
