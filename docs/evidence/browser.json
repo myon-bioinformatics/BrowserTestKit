@@ -2,7 +2,7 @@
   "schema": "btk-evidence-gif/2",
   "gif": "browser.gif",
   "bytes": 115112,
-  "sha256": "ab4d4db05ebc44b2312b78111e207090014760b8f7a47d89426de8b0d616d79d",
+  "sha256": "7a75b572bc876673f69f32a30bc9e913ea8f471736519bcc0d1998007d701247",
   "frames": 17,
   "canvas": "720x512",
   "browser": "chromium 161.0.8219.4",
@@ -10,15 +10,15 @@
     "source": "playwright",
     "path": null
   },
-  "recorded": "2026-12-27",
-  "commit": "21b85ad1fa075b5bf7584751d7a92bbe84cf43c9",
+  "recorded": "2027-01-02",
+  "commit": "8577292b93623fc29144b4cd66aac5a06840171b",
   "stills": {
     "dir": null,
     "files": []
   },
   "encoder": {
     "module": "PySaiyanWeBoo gif.js",
-    "web_ui": "96ee0ad234a84bb01bb7d4b1a77fe67c65fed115",
+    "web_ui": "e52fe245fc73be5ff8ca2146ac6485ffe4fe26d1",
     "bytes": 115112,
     "frames": 17,
     "colors": 255,
@@ -28,12 +28,12 @@
     "merged": 0,
     "buckets": 13904,
     "overBudget": false,
-    "encodeMs": 217,
+    "encodeMs": 213,
     "images": 17,
     "reused": 0,
     "patches": 0,
     "synthesized": 0,
-    "capture_s": 10.8
+    "capture_s": 11.0
   },
   "limits": {
     "colors": 255,
@@ -146,7 +146,7 @@
       "status": "pass",
       "errors": [],
       "allowed": [
-        "console: Failed to find a valid digest in the 'integrity' attribute for resource 'http://127.0.0.1:46579/vendor/js/seedrandom.js' with computed SHA-384 integrity 'Qj6XJWUAR0RXLEb7I9aNoEMBOPRraB1dFw5WXtFDYrLgA3N/qQWVtz9YLeo0IZV+'. The resource has been blocked. @ http://127.0.0.1:46579/fixtures/platform_probe.html"
+        "console: Failed to find a valid digest in the 'integrity' attribute for resource 'http://127.0.0.1:37105/vendor/js/seedrandom.js' with computed SHA-384 integrity 'Qj6XJWUAR0RXLEb7I9aNoEMBOPRraB1dFw5WXtFDYrLgA3N/qQWVtz9YLeo0IZV+'. The resource has been blocked. @ http://127.0.0.1:37105/fixtures/platform_probe.html"
       ],
       "external": [],
       "generator": null,
@@ -163,7 +163,7 @@
       "errors": [],
       "allowed": [],
       "external": [],
-      "generator": "pysaiyanweboo 96ee0ad234a84bb01bb7d4b1a77fe67c65fed115",
+      "generator": "pysaiyanweboo acd87e7005ca67a6126138cde50d3b1d65f98acf",
       "overlay": null
     },
     {
@@ -175,7 +175,7 @@
       "errors": [],
       "allowed": [],
       "external": [],
-      "generator": "pysaiyanweboo 96ee0ad234a84bb01bb7d4b1a77fe67c65fed115",
+      "generator": "pysaiyanweboo acd87e7005ca67a6126138cde50d3b1d65f98acf",
       "overlay": null
     }
   ],
