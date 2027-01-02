@@ -117,6 +117,24 @@ class PlacementOpsTest(unittest.TestCase):
                             op("chair", "touch", "place", cell=[2, 0])]
         self.assertEqual(check_placement_ops(trace, require=()), [])
 
+    def test_reject_requires_previously_observed_board(self):
+        stowed = ev("object", id="lamp", shape="lamp-v1", cell=None)
+        board = ev("board", cols=8, rows=8)
+        attempt = [
+            op("lamp", "touch", "select"),
+            op("lamp", "touch", "reject", cell=[8, 0]),
+            op("lamp", "touch", "cancel"),
+        ]
+        # A later board observation cannot justify an earlier rejection.
+        for suffix in ([], [board]):
+            with self.subTest(suffix=suffix):
+                problems = check_placement_ops(
+                    [stowed, *attempt, *suffix], require=())
+                self.assertTrue(any("reject before board size" in p
+                                    for p in problems), problems)
+        self.assertEqual(check_placement_ops(
+            [stowed, board, *attempt], require=("reject",)), [])
+
     def test_swap_needs_two_placed_objects(self):
         for other in ("lamp", "chair", "ghost"):
             trace = prefix() + [op("chair", "hand", "select"),
