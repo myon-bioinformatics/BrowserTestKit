@@ -377,7 +377,6 @@ def test_worker_closes_browser_before_exiting_playwright(monkeypatch, backend, f
 
 spec_route_trail_execution=importlib.util.spec_from_file_location('trail_execution',ROOT/'btklib/route_trail.py')
 m=importlib.util.module_from_spec(spec_route_trail_execution);spec_route_trail_execution.loader.exec_module(m)
-m=importlib.util.module_from_spec(spec_route_trail_execution);spec_route_trail_execution.loader.exec_module(m)
 # CATALOG is loaded once from the canonical native fixture above.
 REG=m.load_registry(json.dumps(CATALOG))
 LEGACY={'🏠':'/','🗺':'/hub'}
@@ -589,6 +588,49 @@ def test_receipt_mutations_are_rejected_by_replay_and_process_bridge(monkeypatch
 def test_invalid_or_stale_runtime_success_is_not_accepted(monkeypatch,raw):
     monkeypatch.setattr(subprocess,'run',lambda *a,**kw:SimpleNamespace(stdout=raw,stderr='failed runtime',returncode=0))
     r=m.run_plan(m.resolve('🏠 ↔ 🗺',LEGACY));assert not r['ok'] and r['error']['phase']=='protocol'
+
+
+
+@pytest.mark.parametrize('prefix', [
+    '"ok":false,',
+    '"extra":NaN,',
+    '"extra":1e400,',
+    r'"extra":"\ud800",',
+])
+def test_runtime_rejects_ambiguous_json_receipts(monkeypatch, prefix):
+    plan = m.resolve('🏠', LEGACY)
+    raw = '{' + prefix + json.dumps(_verified_receipt(plan))[1:]
+    monkeypatch.setattr(subprocess, 'run', lambda *a, **kw: SimpleNamespace(
+        stdout=raw, stderr='', returncode=0))
+    result = m.run_plan(plan)
+    assert not result['ok'] and result['completed'] == 0
+    assert result['error']['phase'] == 'protocol'
+
+
+def test_runtime_rejects_invalid_utf8(monkeypatch):
+    def run(*args, **kwargs):
+        assert kwargs['errors'] == 'strict'
+        raise UnicodeDecodeError('utf-8', b'\xff', 0, 1, 'invalid start byte')
+    monkeypatch.setattr(subprocess, 'run', run)
+    result = m.run_plan(m.resolve('🏠', LEGACY))
+    assert not result['ok'] and result['error']['phase'] == 'protocol'
+
+
+@pytest.mark.parametrize('raw', [
+    '{"steps":[],"steps":[]}',
+    '{"steps":[],"extra":NaN}',
+    '{"steps":null}',
+    '{"steps":42}',
+    '{"steps":{}}',
+    '{"steps":"not a plan"}',
+])
+def test_worker_malformed_json_reports_setup_failure(monkeypatch, capsys, raw):
+    import io
+    monkeypatch.setattr(sys, 'stdin', io.StringIO(raw))
+    assert m._worker_main() == 1
+    result = json.loads(capsys.readouterr().out)
+    assert not result['ok'] and result['completed'] == 0
+    assert result['total'] == 0 and result['error']['phase'] == 'setup'
 
 
 def test_overall_deadline_and_cli_failure_are_reported(monkeypatch,capsys):
