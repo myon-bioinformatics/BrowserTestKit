@@ -118,6 +118,19 @@ def test_bad_registries(text, message):
         route_trail.load_registry(text)
 
 
+@pytest.mark.parametrize(("text", "options", "message"), [
+    ('{"/a":"🏠","/a":"🌍"}', {}, "duplicate JSON key"),
+    ('{"map":{"/a":"🏠","/a":"🌍"}}', {"map_name": "map"}, "duplicate JSON key"),
+    (r'{"/a":"\ud800"}', {}, "unpaired surrogate"),
+    ('{"map":{"/a":"🏠"},"ignored":NaN}', {"map_name": "map"}, "non-finite"),
+    ('{"map":{"/a":"🏠"},"ignored":1e999}', {"map_name": "map"}, "non-finite"),
+    ('[{"/a":"🏠"}]', {"name": "bad.json"}, "must be an object"),
+])
+def test_json_registry_rejects_ambiguous_input(text, options, message):
+    with pytest.raises(ValueError, match=message):
+        route_trail.load_registry(text, **options)
+
+
 @pytest.mark.parametrize(("trail", "message"), [
     ("🏠 → 🦄", "unknown page emoji: 🦄"),
     ("→ 🏠", "alternate"),
