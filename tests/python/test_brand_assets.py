@@ -121,6 +121,16 @@ def test_fixture_icons_are_local_and_match_declared_dimensions():
 
 
 def test_each_large_mark_has_its_documented_home():
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    assert not (BRAND / "README.md").exists()
+    assert readme.count("## Artwork and icon usage") == 1
+    assert "[Artwork and icon usage](#artwork-and-icon-usage)" in readme
+    assert "docs/assets/brand/manifest.toon" in readme
+    for claim in ("No GitHub account avatar or repository settings are changed",
+                  "no background removal, redrawing, or generated details",
+                  "Pillow instructions above document that authoring procedure, not a runtime or",
+                  "No asset is skipped", "fixture's visible body"):
+        assert claim in readme
     # ♻️ published by Pages from CaChereCyCle (guide_brand and the marks/ build step)
     assert 'src="https://myon-bioinformatics.github.io/BrowserTestKit/icon.png"' in (ROOT / "README.md").read_text(encoding="utf-8")
     assert 'src="https://myon-bioinformatics.github.io/BrowserTestKit/marks/camera-validation.png"' in (ROOT / "docs/screenshot-evidence.md").read_text(encoding="utf-8")
