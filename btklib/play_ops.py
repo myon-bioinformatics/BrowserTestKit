@@ -48,6 +48,14 @@ def check_play_ops(events, *, require=DEFAULT_REQUIRE):
     nonempty partial trace. Unknown or malformed events are
     violations, never silently skipped.
     """
+    if isinstance(require, (str, bytes, bytearray, Mapping)):
+        return ["require must be an iterable of evidence names"]
+    try:
+        require = tuple(require)
+    except TypeError:
+        return ["require must be an iterable of evidence names"]
+    if any(not isinstance(name, str) or not name for name in require):
+        return ["require must contain nonempty evidence names"]
     problems = []
     if not isinstance(events, (list, tuple)) or not events:
         return ["trace must be a nonempty list of events"]
@@ -65,7 +73,7 @@ def check_play_ops(events, *, require=DEFAULT_REQUIRE):
             problems.append(f"event {i}: not a mapping")
             continue
         kind = ev.get("type")
-        if kind not in KNOWN:
+        if not isinstance(kind, str) or kind not in KNOWN:
             problems.append(f"event {i}: unknown type {kind!r}")
             continue
         if kind == "error":
@@ -87,7 +95,8 @@ def check_play_ops(events, *, require=DEFAULT_REQUIRE):
                 problems.append(f"event {i}: duplicate session")
                 continue
             session = ev
-            if ev.get("activity") not in ACTIVITIES:
+            activity = ev.get("activity")
+            if not isinstance(activity, str) or activity not in ACTIVITIES:
                 problems.append(f"event {i}: unknown activity")
             if ev.get("safety_notice") is not True:
                 problems.append(
@@ -121,7 +130,8 @@ def check_play_ops(events, *, require=DEFAULT_REQUIRE):
         if kind == "hit":
             if session.get("activity") != "boxing":
                 problems.append(f"event {i}: hit outside a boxing session")
-            if ev.get("via") not in VIA:
+            via = ev.get("via")
+            if not isinstance(via, str) or via not in VIA:
                 problems.append(f"event {i}: hit via must be a known input")
             impulse = _number(ev.get("impulse"))
             swing = _number(ev.get("swing_deg"))
@@ -183,13 +193,14 @@ def check_play_ops(events, *, require=DEFAULT_REQUIRE):
         if action in ("delete", "remove"):
             problems.append(f"event {i}: ingredients are never deleted")
             continue
-        if action not in COOK_ACTIONS:
+        if not isinstance(action, str) or action not in COOK_ACTIONS:
             problems.append(f"event {i}: unknown cook action {action!r}")
             continue
-        if oid not in ingredients:
+        if not isinstance(oid, str) or oid not in ingredients:
             problems.append(f"event {i}: cook for unknown ingredient {oid!r}")
             continue
-        if ev.get("via", "touch") not in VIA:
+        via = ev.get("via", "touch")
+        if not isinstance(via, str) or via not in VIA:
             problems.append(f"event {i}: cook via must be a known input")
         if action == "toss_in":
             in_pan[oid] = True
