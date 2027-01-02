@@ -619,6 +619,19 @@ def test_runtime_rejects_invalid_utf8(monkeypatch):
 @pytest.mark.parametrize('raw', [
     '{"steps":[],"steps":[]}',
     '{"steps":[],"extra":NaN}',
+    '{"steps":[{"index":99,"index":0}]}',
+])
+def test_worker_rejects_ambiguous_json_before_dispatch(monkeypatch, capsys, raw):
+    import io
+    monkeypatch.setattr(sys, 'stdin', io.StringIO(raw))
+    monkeypatch.setattr(m, '_worker', lambda request: pytest.fail('invalid JSON reached worker'))
+    assert m._worker_main() == 1
+    result = json.loads(capsys.readouterr().out)
+    assert not result['ok'] and result['completed'] == result['total'] == 0
+    assert result['error']['phase'] == 'setup'
+
+
+@pytest.mark.parametrize('raw', [
     '{"steps":null}',
     '{"steps":42}',
     '{"steps":{}}',
