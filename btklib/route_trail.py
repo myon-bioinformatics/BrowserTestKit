@@ -37,20 +37,22 @@ def load_registry(text: str, *, name: str | None = None, map_name: str | None = 
             raise ValueError("expected route-trail/1 TOON with pages, not a named map")
         return _catalog(data)
     if (name or "").endswith(".json") or text.lstrip().startswith("{"):
+        from btklib.json_structure import parse_json
         try:
-            data = json.loads(text)
+            data = parse_json(text)
         except ValueError as exc:
-            raise ValueError('invalid JSON registry') from exc
-        if isinstance(data, dict) and ('schema' in data or 'pages' in data):
+            raise ValueError(f'invalid JSON registry: {exc}') from exc
+        if not isinstance(data, dict):
+            raise ValueError('JSON registry must be an object')
+        if 'schema' in data or 'pages' in data:
             if map_name is not None:
                 raise ValueError('--map is not used with route-trail/1')
             return _catalog(data)
-        if isinstance(data, dict):
-            if map_name is not None:
-                data = data.get(map_name)
-                if not isinstance(data, dict):
-                    raise ValueError(f"map not found: {map_name}")
-            pairs = [(k, v) if str(k).startswith("/") else (v, k) for k, v in data.items()]
+        if map_name is not None:
+            data = data.get(map_name)
+            if not isinstance(data, dict):
+                raise ValueError(f"map not found: {map_name}")
+        pairs = [(k, v) if str(k).startswith("/") else (v, k) for k, v in data.items()]
     if pairs is None:
         if map_name is not None:
             start = text.find(map_name)
