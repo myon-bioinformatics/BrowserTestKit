@@ -454,6 +454,44 @@ def test_stalled_animation_frames_finish_as_incomplete_and_cancel_pending_work(c
 
 
 @pytest.mark.browser
+@pytest.mark.parametrize("first_frame", [False, True])
+def test_watchdog_waits_for_monotonic_deadline_after_early_timer(checkpoint_page, first_frame):
+    # A browser's reported clock can lag the native timer by one millisecond.
+    # Simulate the discrepancy deterministically, without changing the sample window.
+    page = checkpoint_page
+    page.locator("#a").evaluate("e => e.style.visibility = 'hidden'")
+    page.evaluate("""first => {
+      let clock = 0, calls = 0;
+      const schedule = window.setTimeout.bind(window);
+      Object.defineProperty(performance, 'now', {configurable:true, value:() => clock});
+      window.watchdogDelays = [];
+      window.cancelledFrames = [];
+      window.setTimeout = (callback, delay) => {
+        window.watchdogDelays.push(delay);
+        return schedule(() => { clock += delay >= 1000 ? delay - 1 : delay; callback(); }, 0);
+      };
+      window.requestAnimationFrame = callback => {
+        if (first && calls++ === 0) {
+          queueMicrotask(() => callback(performance.now()));
+          return 424241;
+        }
+        return 424242;
+      };
+      window.cancelAnimationFrame = id => window.cancelledFrames.push(id);
+    }""", first_frame)
+    result = pa.layout_checkpoint(page, ["#a"], targets=[], duration_ms=16)
+    deadline = 1000 + 16 * int(first_frame)
+    assert not result["ok"] and not result["complete"]
+    assert "sampling_timeout" in result["failed"]
+    assert result["frames"] == int(first_frame) and result["sampled_ms"] == 0
+    assert result["elapsed_ms"] == result["max_frame_gap_ms"] == deadline
+    assert page.evaluate("window.watchdogDelays") == ([1000, 1016, 1] if first_frame else [1000, 1])
+    assert 424242 in page.evaluate("window.cancelledFrames")
+    if first_frame:
+        assert "invisible:#a" in result["failed"]
+
+
+@pytest.mark.browser
 def test_scaled_svg_text_uses_viewport_geometry_not_css_scroll_boxes(checkpoint_page):
     page = checkpoint_page
     page.set_content("""<!doctype html><style>body{margin:0}</style>

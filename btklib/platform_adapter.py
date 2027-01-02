@@ -401,7 +401,17 @@ FRAME_LAYOUT_JS = """cfg => new Promise((resolve, reject) => {
   // The observation window starts at its first sampled frame, not invocation.
   // Bound startup separately, then allow the requested sample window and the
   // same one-second watchdog slack. Neither a missing nor stalled stream passes.
-  let timer = setTimeout(() => finish(false), 1000);
+  let timer;
+  const watchUntil = deadline => {
+    const check = () => {
+      if (finished) return;
+      const remaining = deadline - performance.now();
+      if (remaining > 0) timer = setTimeout(check, Math.ceil(remaining));
+      else finish(false);
+    };
+    timer = setTimeout(check, Math.max(0, Math.ceil(deadline - performance.now())));
+  };
+  watchUntil(start + 1000);
   const sampleFrame = () => {
     if (finished) return;
     try {
@@ -410,7 +420,7 @@ FRAME_LAYOUT_JS = """cfg => new Promise((resolve, reject) => {
       if (firstAt === undefined) {
         firstAt = now;
         clearTimeout(timer);
-        timer = setTimeout(() => finish(false), cfg.duration_ms + 1000);
+        watchUntil(firstAt + cfg.duration_ms + 1000);
       }
       lastAt = now;
       frame++;
