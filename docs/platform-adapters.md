@@ -50,6 +50,14 @@ other listed element. Ordinary DOM controls must also be unclipped and unobscure
 Do not list a container together with its child (intentional nesting is not overlap).
 The rules are property checks rather than cross-engine pixel equality.
 
+A consumer that keeps its pages as a spec table (adapter id to `page`,
+optional `fragment`, `elements` and `click`) builds the documents with
+`btklib.adapter_spec.build_adapter` / `build_adapter_set` instead of writing
+the schema fields itself; the selectors and postconditions stay app-owned,
+and `load_adapters` still validates the result when it is read back. The
+builder is standard-library only, so a consumer that prints adapters without
+BrowserTestKit installed can vendor that one file unchanged.
+
 `click.target` must be listed in `elements`. `click.observe`, `attribute`, `before`
 and `after` describe an application-state transition. `attribute: textContent`
 observes exact text; other values observe a DOM attribute. JSON `null` means an
