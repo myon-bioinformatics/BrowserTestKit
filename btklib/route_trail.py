@@ -376,6 +376,14 @@ def _viewport(value):
     return dict(value)
 
 
+def _runtime_options(backend, browser, viewport, page_checks):
+    if backend not in ('python', 'python-async') or browser not in ('chromium', 'firefox', 'webkit'):
+        raise ValueError('invalid backend or browser')
+    if type(page_checks) is not bool:
+        raise ValueError('page_checks must be a boolean')
+    return _viewport(viewport)
+
+
 _FIT = '[document.documentElement.scrollWidth, window.innerWidth]'
 
 
@@ -393,12 +401,11 @@ def _page_checks(page, errors):
 
 def _worker(request):
     steps = validate_steps(request['steps'], request['timeout_ms'])
-    engine = request['browser']
-    if engine not in {'chromium', 'firefox', 'webkit'}:
-        raise ValueError('invalid browser')
-    viewport, checked = _viewport(request.get('viewport')), request.get('page_checks') is True
+    backend, engine = request['backend'], request['browser']
+    checked = request.get('page_checks', False)
+    viewport = _runtime_options(backend, engine, request.get('viewport'), checked)
     options = {'viewport': viewport} if viewport else {}
-    if request['backend'] == 'python-async':
+    if backend == 'python-async':
         import asyncio
         from playwright.async_api import async_playwright
         async def run():
@@ -521,14 +528,11 @@ def run_plan(steps, *, backend='python', browser='chromium', timeout_ms=10000, r
     import subprocess
     from pathlib import Path
     validate_steps(steps, timeout_ms)
-    if backend not in {'python', 'python-async'} or browser not in {'chromium', 'firefox', 'webkit'}:
-        raise ValueError('invalid backend or browser')
+    viewport = _runtime_options(backend, browser, viewport, page_checks)
     if type(run_timeout) is not int or not 1 <= run_timeout <= 3600:
         raise ValueError('run_timeout must be 1..3600 seconds')
-    if type(page_checks) is not bool:
-        raise ValueError('page_checks must be a boolean')
     request = {'steps': steps, 'backend': backend, 'browser': browser, 'timeout_ms': timeout_ms,
-               'viewport': _viewport(viewport), 'page_checks': page_checks}
+               'viewport': viewport, 'page_checks': page_checks}
     cmd = [sys.executable, str(Path(__file__).resolve()), '--worker']
     try:
         child = subprocess.run(cmd, input=json.dumps(request, ensure_ascii=False), capture_output=True,
