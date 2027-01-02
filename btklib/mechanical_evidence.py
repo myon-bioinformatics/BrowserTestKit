@@ -16,7 +16,7 @@ Encoding uses PySaiyanWeBoo's ``gif.js`` ``Encoder`` under Node (no DOM, no Play
         --shot '🏠|/index.html|800x600' --force
     python -m btklib.mechanical_evidence out/pages.gif --paged-html pages.html --pdf out/pages.pdf
     python -m btklib.mechanical_evidence out/trail.gif --serve fixtures \\
-        --trail '🏠 → 🗺' --registry fixtures/route_trail_registry.json --hash-routing
+        --trail '🏠 → 🗺' --registry fixtures/route_trail.toon --hash-routing
 """
 from __future__ import annotations
 

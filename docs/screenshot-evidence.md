@@ -198,7 +198,7 @@ python -m btklib.mechanical_evidence out/demo.gif --serve fixtures \
   --shot '🏠|/index.html|800x600' --force
 python -m btklib.mechanical_evidence out/pages.gif --paged-html pages.html --pdf out/pages.pdf --force
 python -m btklib.mechanical_evidence out/trail.gif --serve fixtures \
-  --trail '🏠 → 🗺' --registry fixtures/route_trail_registry.json --force
+  --trail '🏠 → 🗺' --registry fixtures/route_trail.toon --force
 ```
 
 Judgment: GIF header + receipt digests; with `--stills` and `--sha`, stills also

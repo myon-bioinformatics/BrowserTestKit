@@ -1,0 +1,6 @@
+schema: route-trail/1
+pages[4]{id,emoji,title,route,ready{selector,text}}:
+  home,🏠,Home,/,"#page",🏠 Home
+  hub,🗺️,Hub,/hub,"#page",🗺️ Hub
+  world,🌍,World,/screen1,"#page",🌍 World
+  time,🕒,Time,/tools/time,"#page",🕒 Time

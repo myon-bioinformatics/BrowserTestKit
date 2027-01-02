@@ -3622,7 +3622,7 @@ def _check_sequence_args(args: argparse.Namespace, after_action: dict | None) ->
 
 
 # Emoji routes. A routes file maps each route to one emoji (the format of
-# fixtures/route_trail_registry.json). Ordered trails belong to route_trail.py.
+# fixtures/route_trail.toon). Ordered trails belong to route_trail.py.
 ROUTE_POOL = ("🏠", "🗺", "🌍", "🕒", "🔎", "📄", "📁", "💬", "🔔", "⭐",
               "🧭", "🧪", "📊", "🛒", "👤", "🔑", "📝", "🎯", "🚪", "🧩",
               "💡", "🔗", "🎨", "🧾", "🗓", "🔐", "📣", "📷", "🎵", "🏆")

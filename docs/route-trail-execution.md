@@ -119,7 +119,7 @@ Flutter Navigation Basic's JSON/emoji identity workflow. No Flutter or Dart
 runtime is needed; application identities/readiness live in the consumer catalog.
 Existing Dart map parsing remains a source-text compatibility adapter.
 
-`fixtures/route_trail_execution.json` is the shared portable catalog. Its delayed
+`fixtures/route_trail.toon` is the shared native TOON portable catalog. Its delayed
 hash router proves marker waits, forward/return visits and retained document
 state. Python tests cover sync/async on desktop Chromium/Firefox/WebKit and
 mobile emulation using Playwright's Pixel 7 (Chromium) and iPhone 13 (WebKit)

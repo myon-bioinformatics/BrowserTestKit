@@ -2,8 +2,8 @@
 
 A trail names pages by their emoji identity: `A → B` goes from A to B, `A ↔ B`
 goes to B and back to A (ASCII `->` and `<->` work too; spaces are ignored).
-The emoji -> route registry is read from a JSON object ({route: emoji} or
-{emoji: route}) or from a source file with a map literal ('/route': '🏠'), such
+The emoji -> route registry is read from a native TOON route-trail/1 catalog, a JSON object
+({route: emoji} or {emoji: route}), or from a source file with a map literal ('/route': '🏠'), such
 as a generated Dart/TS registry; `--map NAME` limits reading to one named map.
 
 Emoji are compared without variation selectors (U+FE0E/U+FE0F), so a typed 🗺
@@ -14,6 +14,10 @@ Exit codes: 0 OK, 1 execution failure, 2 input error (unknown emoji, bad trail o
 from __future__ import annotations
 
 import argparse, copy, ipaddress, json, re, sys
+from pathlib import Path
+
+if __name__ == "__main__" and not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 GO, ROUND = "→", "↔"
 _PAIR = re.compile(r"""['"](/[^'"]*)['"]\s*:\s*['"]([^'"]+)['"]""")
@@ -26,6 +30,12 @@ def norm(emoji: str) -> str:
 def load_registry(text: str, *, name: str | None = None, map_name: str | None = None) -> dict:
     """Return {normalized emoji: route}. JSON when it parses as an object, else map-literal pairs."""
     pairs = None
+    if (name or "").endswith(".toon") or text.lstrip().startswith("schema: route-trail/1"):
+        from btklib.json_structure import parse_toon
+        data = parse_toon(text)
+        if not isinstance(data, dict) or map_name is not None:
+            raise ValueError("expected route-trail/1 TOON with pages, not a named map")
+        return _catalog(data)
     if (name or "").endswith(".json") or text.lstrip().startswith("{"):
         try:
             data = json.loads(text)
@@ -538,7 +548,7 @@ def main(argv=None) -> int:
         return _worker_main()
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("trail", help="e.g. '🏠 → 🗺 ↔ 🌍' (or ASCII -> and <->)")
-    parser.add_argument("--registry", required=True, help="JSON registry or a source file with '/route': 'emoji' pairs")
+    parser.add_argument("--registry", required=True, help="JSON/TOON registry or a source file with '/route': 'emoji' pairs")
     parser.add_argument("--map", dest="map_name", help="read only this named map (e.g. pageEmojis)")
     parser.add_argument("--base", default="http://localhost:8080/")
     parser.add_argument("--path-routing", action="store_true", help="BASE/route instead of BASE#route")
